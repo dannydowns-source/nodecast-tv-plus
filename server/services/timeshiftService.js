@@ -500,8 +500,17 @@ function createTimeshiftService(dependencies = {}) {
         persistSegments(capture, recoveredSegments, new Set(recoveredSegments.map(segment => segment.segmentName)));
         captures.set(capture.key, capture);
         save(capture);
-        await startProcess(capture);
-        return capture;
+        try {
+            await startProcess(capture);
+            return capture;
+        } catch (error) {
+            // A source may change after recovery validation but before FFmpeg starts.
+            // Do not leave a failed in-memory capture or stale persisted record behind.
+            if (captures.get(capture.key) === capture) {
+                await stopCapture(capture, 'source_changed').catch(() => {});
+            }
+            throw error;
+        }
     }
 
     async function createCapture(resolved) {
