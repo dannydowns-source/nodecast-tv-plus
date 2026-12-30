@@ -38,7 +38,7 @@ class TimeshiftControls {
     }
 
     static supports(channel) {
-        return channel?.sourceId != null && channel?.streamId != null && String(channel.streamId) !== '';
+        return channel?.type !== 'archive' && channel?.sourceId != null && channel?.streamId != null && String(channel.streamId) !== '';
     }
 
     async start(channel, onFailure) {
