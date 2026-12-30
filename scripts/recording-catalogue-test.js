@@ -18,6 +18,16 @@ async function main() {
         assert.equal((await restarted.read()).find(row => row.id === rows[0].id).protected, true);
         await restarted.setProtected(rows[0].id, false, {id:'admin', role:'admin'});
         assert.equal((await restarted.read()).find(row => row.id === rows[0].id).protected, false);
+        assert.equal((await restarted.listFor({id:'other'})).length, 0);
+        assert.equal((await restarted.listFor({id:'admin', role:'admin'})).length, 20);
+        const id = rows[0].id;
+        assert.throws(() => restarted.mediaPath('../outside'), /Invalid recording ID/);
+        await restarted.transition(id, 'pending', 'recording');
+        await assert.rejects(restarted.transition(id, 'recording', 'completed'), /ENOENT/);
+        await fs.writeFile(restarted.mediaPath(id), Buffer.alloc(188));
+        const completed = await restarted.transition(id, 'recording', 'completed');
+        assert.equal(completed.sizeBytes, 188);
+        await assert.rejects(restarted.transition(id, 'recording', 'failed'), /state changed/);
         await fs.writeFile(restarted.filename, '{invalid');
         await assert.rejects(restarted.create({title:'New', ownerId:'owner'}));
         assert.equal(await fs.readFile(restarted.filename, 'utf8'), '{invalid');
