@@ -157,6 +157,9 @@ function createTimeshiftService(dependencies = {}) {
     const clearSegmentIndex = dependencies.clearSegmentIndex || (captureKey => {
         getDb().prepare('DELETE FROM timeshift_segments WHERE capture_key = ?').run(captureKey);
     });
+    const loadCaptureRecord = dependencies.loadCaptureRecord || (captureKey => getDb().prepare(
+        'SELECT * FROM timeshift_captures WHERE capture_key = ?'
+    ).get(captureKey));
     const persist = dependencies.persist || (record => getDb().prepare(
         'INSERT INTO timeshift_captures (capture_key, source_id, connection_revision, source_type, item_id, generation_id, state, directory_name, started_at, updated_at, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key) DO UPDATE SET generation_id = excluded.generation_id, state = excluded.state, directory_name = excluded.directory_name, updated_at = excluded.updated_at, error_code = excluded.error_code'
     ).run(
@@ -394,6 +397,69 @@ function createTimeshiftService(dependencies = {}) {
         return { sourceId, source, channel, mediaUrl: authorizedUrl, connectionRevision, key };
     }
 
+    async function recoverCapture(resolved) {
+        const record = loadCaptureRecord(resolved.key);
+        if (!record) return null;
+        const matches = record.source_id === resolved.sourceId
+            && record.connection_revision === resolved.connectionRevision
+            && record.source_type === resolved.source.type
+            && String(record.item_id) === String(resolved.channel.item_id)
+            && typeof record.generation_id === 'string'
+            && /^[a-f0-9-]{36}$/i.test(record.generation_id)
+            && record.directory_name === resolved.key;
+        const captureRoot = path.join(rootDirectory, resolved.key);
+        const directory = matches ? path.join(captureRoot, record.generation_id) : null;
+        const playlistPath = directory ? path.join(directory, 'index.m3u8') : null;
+        let playlist = null;
+        if (playlistPath) {
+            try {
+                const stat = await fileSystem.stat(playlistPath);
+                if (stat.isFile()) playlist = await fileSystem.readFile(playlistPath, 'utf8');
+            } catch {
+                playlist = null;
+            }
+        }
+        if (!matches || !playlist || parsePlaylistWindow(playlist).segmentCount < 1) {
+            await fileSystem.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
+            clearSegmentIndex(resolved.key);
+            return null;
+        }
+        const parsed = parsePlaylistWindow(playlist);
+        const capture = {
+            key: resolved.key,
+            sourceId: resolved.sourceId,
+            connectionRevision: resolved.connectionRevision,
+            sourceType: resolved.source.type,
+            itemId: String(resolved.channel.item_id),
+            mediaUrl: resolved.mediaUrl,
+            generationId: record.generation_id,
+            directory,
+            playlistPath,
+            state: 'reconnecting',
+            startedAt: Number(record.started_at) || now(),
+            viewers: new Map(),
+            child: null,
+            monitorTimer: null,
+            quotaTimer: null,
+            restartTimer: null,
+            idleTimer: null,
+            reconnectAttempt: 1,
+            processEnded: false,
+            stopping: false,
+            errorCode: null,
+            bufferStartMs: parsed.bufferStartMs,
+            liveEdgeMs: parsed.liveEdgeMs,
+            segmentCount: parsed.segmentCount,
+            discontinuityCount: 0,
+            lastIndexedPlaylist: playlist,
+            indexedSegmentNames: new Set(parsePlaylistSegments(playlist).map(segment => segment.segmentName))
+        };
+        captures.set(capture.key, capture);
+        save(capture);
+        await startProcess(capture);
+        return capture;
+    }
+
     async function createCapture(resolved) {
         const capture = {
             key: resolved.key,
@@ -471,7 +537,7 @@ function createTimeshiftService(dependencies = {}) {
             }
             let promise = pending.get(resolved.key);
             if (!promise) {
-                promise = createCapture(resolved).finally(() => {
+                promise = (async () => await recoverCapture(resolved) || await createCapture(resolved))().finally(() => {
                     pending.delete(resolved.key);
                     pendingSources.delete(resolved.key);
                 });
