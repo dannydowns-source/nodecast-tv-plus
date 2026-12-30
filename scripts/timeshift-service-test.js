@@ -146,6 +146,75 @@ async function main() {
         fs.rmSync(rootDirectory, { recursive: true, force: true });
     }
 
+    // A reconnect can be in asynchronous directory creation when shutdown starts.
+    // It must re-check lifecycle state before spawning a second FFmpeg process.
+    const raceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-race-'));
+    let mkdirCalls = 0;
+    let releaseDelayedMkdir;
+    let signalDelayedMkdir;
+    const delayedMkdirStarted = new Promise(resolve => { signalDelayedMkdir = resolve; });
+    let delayedMkdirPromise;
+    const restartCallbacks = [];
+    let raceSpawnCount = 0;
+    const raceService = createTimeshiftService({
+        getSource: async () => ({
+            id: 45,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: 1,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async (_sourceId, itemId) => ({
+            item_id: itemId,
+            stream_url: 'https://provider.example/live/' + itemId + '.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: raceRoot,
+        config: { windowSeconds: 7200 },
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        setTimeout: callback => {
+            restartCallbacks.push(callback);
+            return { unref() {} };
+        },
+        clearTimeout: () => {},
+        fileSystem: {
+            rm: fs.promises.rm.bind(fs.promises),
+            mkdir: async (...args) => {
+                mkdirCalls += 1;
+                if (mkdirCalls === 2) {
+                    delayedMkdirPromise = new Promise(resolve => { releaseDelayedMkdir = resolve; });
+                    signalDelayedMkdir();
+                    await delayedMkdirPromise;
+                }
+                return fs.promises.mkdir(...args);
+            }
+        },
+        spawnTool: () => {
+            raceSpawnCount += 1;
+            return new FakeChild();
+        }
+    });
+    try {
+        await raceService.attachChannel({ sourceId: 45, itemId: 'channel-race', viewerId: 7 });
+        const raceCapture = Array.from(raceService._captures.values())[0];
+        raceCapture.child.emit('close', 1);
+        assert.equal(restartCallbacks.length, 1, 'An ended provider process must schedule a reconnect.');
+        restartCallbacks[0]();
+        await delayedMkdirStarted;
+        await raceService.shutdown();
+        releaseDelayedMkdir();
+        await delayedMkdirPromise;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(raceSpawnCount, 1, 'Shutdown during reconnect directory creation must prevent a second FFmpeg spawn.');
+    } finally {
+        releaseDelayedMkdir?.();
+        await raceService.shutdown();
+        fs.rmSync(raceRoot, { recursive: true, force: true });
+    }
+
     console.log('Timeshift service tests passed.');
 }
 
