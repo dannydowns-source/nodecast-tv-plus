@@ -504,8 +504,9 @@ function createTimeshiftService(dependencies = {}) {
     }
 
     async function stopCapture(capture, reason) {
-        if (capture.stopping) return;
+        if (capture.stopPromise) return capture.stopPromise;
         capture.stopping = true;
+        const operation = (async () => {
         if (capture.idleTimer) cancel(capture.idleTimer);
         if (capture.restartTimer) cancel(capture.restartTimer);
         if (capture.monitorTimer) clearInterval(capture.monitorTimer);
@@ -549,6 +550,13 @@ function createTimeshiftService(dependencies = {}) {
         }
         if (captures.get(capture.key) === capture) captures.delete(capture.key);
         if (reason === 'idle') await removeCaptureStorage(capture);
+        })();
+        capture.stopPromise = operation;
+        try {
+            return await operation;
+        } finally {
+            if (capture.stopPromise === operation) capture.stopPromise = null;
+        }
     }
 
     async function getStatus({ captureId, viewerId, viewerLeaseId } = {}) {
