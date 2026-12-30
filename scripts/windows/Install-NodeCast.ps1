@@ -1,0 +1,46 @@
+#Requires -Version 5.1
+[CmdletBinding()]
+param([ValidateRange(1024,65535)][int]$Port=3000,[switch]$EnableLan,[switch]$NoStartup)
+$ErrorActionPreference='Stop'
+$source=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+$app=Join-Path $root 'app'
+$data=Join-Path $root 'data'
+$task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$node=(Get-Command node.exe -ErrorAction Stop).Source
+$npm=(Get-Command npm.cmd -ErrorAction Stop).Source
+$major=[int](& $node -p 'process.versions.node.split(".")[0]')
+if($major -lt 20){throw 'Install Node.js 22 LTS or newer before continuing.'}
+if($EnableLan){
+ $principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+ if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'LAN firewall configuration requires an elevated PowerShell.'}
+}
+if(Test-Path $app){throw 'Existing installation detected. Upgrade support is not yet available; preserve your data directory.'}
+if(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue){throw "Port $Port is already in use."}
+New-Item -ItemType Directory -Force -Path $app,$data | Out-Null
+foreach($name in @('server','public','scripts','package.json','package-lock.json')){
+ Copy-Item -LiteralPath (Join-Path $source $name) -Destination $app -Recurse
+}
+Push-Location $app
+try{
+ & $npm ci --omit=dev
+ if($LASTEXITCODE -ne 0){throw 'npm dependency installation failed.'}
+ & $node -e "require('better-sqlite3')(':memory:').close()"
+ if($LASTEXITCODE -ne 0){throw 'SQLite native dependency failed.'}
+ & $node -e "const p=require('ffmpeg-static');if(!p)process.exit(1);const r=require('child_process').spawnSync(p,['-version']);process.exit(r.status===0?0:1)"
+ if($LASTEXITCODE -ne 0){throw 'Bundled FFmpeg is unavailable.'}
+}finally{Pop-Location}
+$config=@{node=$node;app=$app;data=$data;port=$Port;host= $(if($EnableLan){'0.0.0.0'}else{'127.0.0.1'})}
+$config | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $root 'config.json')
+$runner=Join-Path $app 'scripts/windows/Start-NodeCast.ps1'
+if($EnableLan){
+ New-NetFirewallRule -Name $task -DisplayName 'NodeCast Enhanced (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Program $node -Profile Private -RemoteAddress LocalSubnet | Out-Null
+}
+if(!$NoStartup){
+ $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -File "'+$runner+'"') -WorkingDirectory $app
+ $trigger=New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
+ $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+ Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -RunLevel Limited -Force | Out-Null
+ Start-ScheduledTask -TaskName $task
+}
+Write-Host "Installed to $app. Data: $data. Open http://localhost:$Port after startup."
