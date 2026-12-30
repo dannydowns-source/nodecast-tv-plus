@@ -73,7 +73,7 @@
         "test:timeshift-identity": "node scripts/timeshift-identity-test.js",
         "test:timeshift": "node scripts/timeshift-identity-test.js && node scripts/timeshift-service-test.js && node scripts/timeshift-playlist-test.js && node scripts/timeshift-client-test.js && node scripts/timeshift-controls-test.js && npm run test:timeshift:ffmpeg",
         "test:timeshift:ffmpeg": "node scripts/timeshift-ffmpeg-integration-test.js",
-        "test:recording-storage": "node scripts/recording-storage-policy-test.js"
+        "test:recording-storage": "node scripts/recording-storage-policy-test.js && node scripts/recording-catalogue-test.js"
     },
     "dependencies": {
         "@ffprobe-installer/ffprobe": "^2.1.2",
