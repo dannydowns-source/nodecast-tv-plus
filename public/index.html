@@ -208,6 +208,11 @@
 
                 <!-- Bottom Bar: Controls -->
                 <div class="watch-bottom-bar">
+                  <div class="watch-progress-container hidden" id="player-dvr-row">
+                    <span id="player-dvr-status" class="watch-time" role="status"></span>
+                    <input type="range" class="watch-progress" id="player-dvr-seek" min="0" max="1000" value="1000" aria-label="Seek within live buffer" disabled>
+                    <button class="watch-btn quality-control-btn" id="player-dvr-live" type="button" disabled>Go live</button>
+                  </div>
                   <div class="watch-controls">
                     <button class="watch-btn watch-btn-lg" id="btn-play" title="Play/Pause">
                       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
@@ -220,6 +225,7 @@
                       </svg>
                     </button>
 
+                    <button class="watch-btn quality-control-btn" id="player-dvr-toggle" type="button" aria-pressed="false" disabled>Enable DVR</button>
                     <div class="watch-spacer"></div>
 
                     <button class="watch-btn" id="btn-mute" title="Mute">
@@ -1763,8 +1769,9 @@
   <script src="js/components/PlaybackQuality.js?v=1"></script>
   <script src="js/components/CaptionTracks.js?v=1"></script>
   <script src="js/components/HlsAudioRecovery.js?v=1"></script>
-  <script src="js/components/TimeshiftClient.js?v=1"></script>
-  <script src="js/components/VideoPlayer.js?v=20"></script>
+  <script src="js/components/TimeshiftClient.js?v=2"></script>
+  <script src="js/components/TimeshiftControls.js?v=1"></script>
+  <script src="js/components/VideoPlayer.js?v=21"></script>
   <script src="js/components/ChannelList.js?v=10"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>
