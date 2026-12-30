@@ -77,7 +77,7 @@ function buildFfmpegArgs(options = {}) {
         '-hls_list_size', String(listSize),
         '-hls_delete_threshold', '2',
         '-hls_start_number_source', 'epoch',
-        '-hls_flags', 'delete_segments+omit_endlist+program_date_time+temp_file',
+        '-hls_flags', 'append_list+delete_segments+omit_endlist+program_date_time+temp_file',
         '-hls_segment_filename', segmentPattern,
         playlistPath
     ];
@@ -289,21 +289,19 @@ function createTimeshiftService(dependencies = {}) {
         }
 
         if (capture.reconnectAttempt > 0) capture.discontinuityCount += 1;
-        capture.generationId = crypto.randomUUID();
-        clearSegmentIndex(capture.key);
-        capture.lastIndexedPlaylist = null;
-        capture.indexedSegmentNames = new Set();
+        // Keep one generation and its rolling playlist across upstream reconnects.
+        // FFmpeg's append_list flag resumes the existing playlist instead of
+        // destroying the buffer collected before the interruption.
+        if (!capture.generationId) {
+            capture.generationId = crypto.randomUUID();
+            clearSegmentIndex(capture.key);
+            capture.lastIndexedPlaylist = null;
+            capture.indexedSegmentNames = new Set();
+        }
         const captureRoot = path.join(rootDirectory, capture.key);
-        // A source change or shutdown may begin while filesystem operations are
-        // pending. Re-check lifecycle state before creating or launching a process.
-        await fileSystem.rm(captureRoot, { recursive: true, force: true });
-        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         const directory = path.join(captureRoot, capture.generationId);
         await fileSystem.mkdir(directory, { recursive: true });
-        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) {
-            await fileSystem.rm(directory, { recursive: true, force: true }).catch(() => {});
-            return;
-        }
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         capture.directory = directory;
         capture.playlistPath = path.join(directory, 'index.m3u8');
         capture.state = capture.reconnectAttempt > 0 ? 'reconnecting' : 'warming_up';
