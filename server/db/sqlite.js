@@ -181,6 +181,21 @@ function initSchema() {
             ON timeshift_captures(source_id, updated_at);
     `);
 
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS timeshift_segments (
+            capture_key TEXT NOT NULL,
+            generation_id TEXT NOT NULL,
+            segment_name TEXT NOT NULL,
+            program_time_ms INTEGER,
+            duration_ms INTEGER NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            indexed_at INTEGER NOT NULL,
+            PRIMARY KEY (capture_key, generation_id, segment_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_timeshift_segments_window
+            ON timeshift_segments(capture_key, generation_id, program_time_ms);
+    `);
+
     // User Favorites (per-user)
     db.exec(`
         CREATE TABLE IF NOT EXISTS favorites (
