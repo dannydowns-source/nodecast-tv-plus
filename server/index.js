@@ -353,6 +353,7 @@ server = app.listen(PORT, async () => {
         return;
     }
 
+    require('./routes/recordings').startScheduler();
     releaseUpdateService.start();
 
     // Catalogue readiness is tracked independently of optional background work.
