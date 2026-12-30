@@ -139,7 +139,7 @@ function parsePlaylistWindow(playlist) {
 function createTimeshiftService(dependencies = {}) {
     const getSource = dependencies.getSource || (id => sources.getById(id));
     const getChannel = dependencies.getChannel || ((sourceId, itemId) => getDb().prepare(
-        'SELECT item_id, stream_url FROM playlist_items WHERE source_id = ? AND type = ? AND item_id = ? LIMIT 1'
+        'SELECT item_id, stream_url, data FROM playlist_items WHERE source_id = ? AND type = ? AND item_id = ? LIMIT 1'
     ).get(sourceId, 'live', itemId));
     const authorizeUrl = dependencies.authorizeUrl || authorizeMediaUrl;
     const spawnTool = dependencies.spawnTool || spawnMediaTool;
