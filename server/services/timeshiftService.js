@@ -101,9 +101,9 @@ function parsePlaylistSegments(playlist) {
         } else if (line.startsWith('#EXTINF:')) {
             const parsed = Number.parseFloat(line.slice(8));
             durationMs = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) : null;
-        } else if (line && !line.startsWith('#') && SEGMENT_NAME_PATTERN.test(line.trim())) {
+        } else if (line && !line.startsWith('#') && SEGMENT_NAME_PATTERN.test(line.trim().split(/[\\/]/).pop())) {
             segments.push({
-                segmentName: line.trim(),
+                segmentName: line.trim().split(/[\\/]/).pop(),
                 programTimeMs,
                 durationMs: durationMs || 0
             });
