@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { readRecordingStorage, planRecordingEviction, isEvictable } = require('./recordingStoragePolicy');
 const { randomUUID } = require('node:crypto');
 
 class RecordingCatalogue {
@@ -8,6 +9,7 @@ class RecordingCatalogue {
         this.directory = path.resolve(directory);
         this.filename = path.join(this.directory, 'recordings.json');
         this.tail = Promise.resolve();
+        this.playback = new Map();
     }
     async read() {
         let raw;
@@ -75,6 +77,56 @@ class RecordingCatalogue {
     async listFor(actor) {
         if (!actor || actor.id == null) throw new Error('Authentication required');
         return (await this.read()).filter(row => actor.role === 'admin' || row.ownerId === actor.id);
+    }
+    // All playback callers must acquire a lease before opening the media file.
+    acquirePlayback(id, actor) {
+        if (!actor || actor.id == null) throw new Error('Authentication required');
+        const run = this.tail.then(async () => {
+            const row = (await this.read()).find(item => item.id === id);
+            if (!row || row.state !== 'completed' || (actor.role !== 'admin' && row.ownerId !== actor.id))
+                throw new Error('Recording not found');
+            const filename = this.mediaPath(id);
+            const stat = await fs.lstat(filename);
+            if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid recording media');
+            this.playback.set(id, (this.playback.get(id) || 0) + 1);
+            let released = false;
+            return { filename, release: () => {
+                if (released) return;
+                released = true;
+                const count = this.playback.get(id) || 0;
+                if (count <= 1) this.playback.delete(id);
+                else this.playback.set(id, count - 1);
+            }};
+        });
+        this.tail = run.catch(() => {});
+        return run;
+    }
+    // Internal single-manager operation. Do not expose as an unrestricted API.
+    async reclaim(incomingBytes, options = {}, statfs = fs.statfs) {
+        const removed = [];
+        for (;;) {
+            const result = await this.transaction(async rows => {
+                const recordings = rows.map(row => ({ ...row, inUse: this.playback.has(row.id) }));
+                const snapshot = await readRecordingStorage(this.directory, { ...options, recordings }, statfs);
+                const plan = planRecordingEviction({ ...options, totalBytes: snapshot.totalBytes,
+                    availableBytes: snapshot.availableBytes, recordings, incomingBytes });
+                if (!plan.canFit || !plan.evictIds.length) return { done: true, canFit: plan.canFit, reason: plan.reason };
+                const id = plan.evictIds[0];
+                const index = rows.findIndex(row => row.id === id);
+                const row = rows[index];
+                if (!row || !isEvictable({ ...row, inUse: this.playback.has(id) }))
+                    throw new Error('Recording no longer eligible');
+                const filename = this.mediaPath(id);
+                const stat = await fs.lstat(filename);
+                if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== row.sizeBytes)
+                    throw new Error('Recording media changed; reclamation stopped');
+                await fs.unlink(filename);
+                rows.splice(index, 1);
+                return { done: false, id };
+            });
+            if (result.done) return { canFit: result.canFit, reason: result.reason, removed };
+            removed.push(result.id);
+        }
     }
     setProtected(id, value, actor) {
         if (typeof value !== 'boolean' || !actor || actor.id == null) throw new Error('Invalid protection request');
