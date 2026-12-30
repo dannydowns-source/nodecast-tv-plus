@@ -3,22 +3,23 @@
 **Working branch:** `nodecast-enhanced/timeshift-foundation`  
 **Repository:** `dannydowns-source/nodecast-tv-plus`  
 **Upstream:** `MikaelKW/nodecast-tv-plus`  
-**Product target:** Windows-hosted NodeCast server with browser playback, a native Android TV client, and a shared 120-minute rolling live-TV timeshift buffer.
+**Product target:** Windows-hosted NodeCast server with browser playback, a native Android TV client, a shared 120-minute rolling live-TV timeshift buffer, and a TV-first programme guide.
 
-This document is the project source of truth for milestone scope and acceptance criteria. Percentages represent verified implementation progress, not estimates of elapsed effort.
+This document is the project source of truth for milestone scope and acceptance criteria. Percentages are engineering estimates based on implemented scope and available test evidence, not elapsed effort or a claim of release readiness.
 
 ## Milestones
 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
 | 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
-| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 50% |
-| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 10% |
-| 4 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
-| 5 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
-| 6 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
+| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 60% |
+| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 40% |
+| 4 | Enhanced EPG and TV guide | Programme information upper-left, active live video upper-right, navigable channel/time grid below; browser and Android TV remote-first experiences | 0% |
+| 5 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
+| 6 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
+| 7 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
 
-**Overall progress:** 27% (weighted equally across six milestones; milestone 1 is complete, milestone 2 is in progress, and milestone 3 has started).
+**Overall progress:** 29% (equally weighted across seven milestones; milestone 1 is complete, milestone 2 and milestone 3 are in progress, and the requested enhanced guide is now scheduled as milestone 4).
 
 ## Verified repository baseline
 
@@ -73,6 +74,15 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Capture processes and timers are stopped cleanly during application shutdown.
 - Tests cover concurrency, ownership, retention, restart recovery, invalid URLs, provider interruptions and cleanup.
 
+### Enhanced EPG and TV guide (Milestone 4)
+- Design an original NodeCast guide using the requested TV-first layout: selected-programme information in the upper-left, an upper-right preview of the currently playing live channel, and the scrollable channel/time grid below.
+- Show programme title, channel, start/end time, description, and current/next programme status when supplied by the EPG.
+- Highlight the focused programme independently from the currently tuned channel. Browsing programme information should not interrupt playback or start another provider connection.
+- Reuse the active player and timeshift lease when switching between full-screen live playback and the guide; do not start a second recording just to show a preview.
+- Retain existing EPG group/favourites/search filters, lazy programme loading and virtualized channel rows. Handle empty EPG data and loading states gracefully.
+- Support keyboard/D-pad navigation, visible focus, programme selection, channel tuning, returning to full-screen playback, and mobile-friendly layout. Android implementation will reuse the same interaction model in milestone 6.
+- Do not copy another application's proprietary interface exactly; create a distinct NodeCast visual treatment.
+
 ### Client and delivery
 - Existing non-timeshift live playback continues to work.
 - Browser playback offers understandable timeshift controls.
@@ -87,3 +97,7 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Added upstream reconnect preservation, lazy restart recovery with playlist/segment/source validation, segment-index rebuilding, and last-moment source revision checks before FFmpeg starts. Regression tests now cover intact recovery, damaged buffers, source revision changes, and the recovery-to-launch race.
 - Added the browser `TimeshiftClient` lease controller and loaded it before `VideoPlayer`; added a Node VM test for attach, status polling, detach, and closed-client behavior. This is the first browser integration layer only; playback has not yet been switched to the timeshift playlist and no DVR controls are exposed in the UI.
 - Milestone 2 is 50% complete. Retention remains segment-count-based and approximate rather than a strict wall-clock cutoff; byte quota currently stops a capture rather than trimming oldest media and continuing. CI is treated as provisionally passing for development planning at the user's request, but the latest GitHub Actions run remains queued and no pass is verified. Real-stream playback remains unverified.
+
+- Added a duration-based served HLS window that advances media and discontinuity sequences when dropping older complete segments. It leaves FFmpeg's count-based disk cleanup unchanged, so physical retention and byte-based rolling eviction still need work. The maximum is based on summed EXTINF durations, not elapsed wall-clock time across reconnect gaps.
+- Added opt-in browser DVR controls, seek within media seekable ranges, Go Live, startup/fatal-error fallback and stale-attachment cleanup. Ordinary live playback remains the default. Local playlist, lease-controller and DVR-controls unit tests passed; a synthetic FFmpeg-generated 12-second HLS playlist was trimmed to 6 seconds and ffprobe verified that duration. The full backend suite, browser end-to-end playback, real IPTV streams, Windows and Android have not been verified.
+- Added Milestone 4 at Danny's request: enhanced TV guide with programme information upper-left, live video upper-right and channel/time grid below. Existing delivery milestones are renumbered 5–7. The implementation scope is documented above; guide code has not yet been changed.
