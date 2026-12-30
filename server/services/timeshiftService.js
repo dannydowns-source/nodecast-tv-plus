@@ -567,6 +567,15 @@ function createTimeshiftService(dependencies = {}) {
         await Promise.allSettled(pendingForSource);
         const matching = Array.from(captures.values()).filter(capture => capture.sourceId === normalizedSourceId);
         await Promise.all(matching.map(capture => stopCapture(capture, 'source_changed')));
+
+        const db = getDb();
+        const staleRows = db.prepare('SELECT capture_key FROM timeshift_captures WHERE source_id = ?').all(normalizedSourceId);
+        await Promise.all(staleRows.map(row => fs.rm(
+            path.join(rootDirectory, row.capture_key),
+            { recursive: true, force: true }
+        )));
+        db.prepare('DELETE FROM timeshift_segments WHERE capture_key IN (SELECT capture_key FROM timeshift_captures WHERE source_id = ?)').run(normalizedSourceId);
+        db.prepare('DELETE FROM timeshift_captures WHERE source_id = ?').run(normalizedSourceId);
         return matching.length;
     }
 
