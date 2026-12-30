@@ -18,7 +18,7 @@ async function main() {
     };
     const channel = { sourceId: 7, streamId: 'nine' };
     const player = { video, currentChannel: channel, hls: { liveSyncPosition: 190 } };
-    const elements = { toggle: element(), row: element(), seek: element(), goLive: element(), status: element() };
+    const elements = { toggle: element(), row: element(), seek: element(), goLive: element(), status: element(), disk: element(), diskMeter: element(), diskLabel: element() };
     let update;
     let closed = 0;
     let failed = 0;
@@ -40,9 +40,11 @@ async function main() {
     const starting = controls.start(channel, () => failed++);
     update({ state: 'live', segmentCount: 2 });
     assert.equal(controls.ready, false);
-    update({ state: 'live', segmentCount: 3 });
+    update({ state: 'live', segmentCount: 3, disk: { availablePercent: 31.45 } });
     assert.equal(await starting, '/lease/playlist');
     assert.equal(elements.status.textContent, '-0:40');
+    assert.equal(elements.diskMeter.value, 31.45);
+    assert.equal(elements.diskLabel.textContent, '31.4% disk free');
     controls.seek(250); // Target 122.5 lies in a gap; seek to 125.
     assert.equal(video.currentTime, 125);
     controls.goLive();
