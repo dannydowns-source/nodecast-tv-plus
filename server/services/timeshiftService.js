@@ -137,19 +137,19 @@ function createTimeshiftService(dependencies = {}) {
     const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
     const config = Object.freeze({ ...getTimeshiftConfig(), ...(dependencies.config || {}) });
     const now = dependencies.now || Date.now;
-    const persistSegments = dependencies.persistSegments || ((capture, segments) => {
+    const persistSegments = dependencies.persistSegments || ((capture, segments, activeNames) => {
         const db = getDb();
         const insert = db.prepare('INSERT INTO timeshift_segments (capture_key, generation_id, segment_name, program_time_ms, duration_ms, size_bytes, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key, generation_id, segment_name) DO UPDATE SET program_time_ms = excluded.program_time_ms, duration_ms = excluded.duration_ms, size_bytes = excluded.size_bytes, indexed_at = excluded.indexed_at');
         const remove = db.prepare('DELETE FROM timeshift_segments WHERE capture_key = ? AND generation_id = ? AND segment_name = ?');
         const existing = db.prepare('SELECT segment_name FROM timeshift_segments WHERE capture_key = ? AND generation_id = ?').all(capture.key, capture.generationId);
-        const activeNames = new Set(segments.map(segment => segment.segmentName));
+        const retainedNames = activeNames || new Set(segments.map(segment => segment.segmentName));
         db.transaction(() => {
             for (const segment of segments) {
                 insert.run(capture.key, capture.generationId, segment.segmentName, segment.programTimeMs,
                     segment.durationMs, segment.sizeBytes, now());
             }
             for (const row of existing) {
-                if (!activeNames.has(row.segment_name)) remove.run(capture.key, capture.generationId, row.segment_name);
+                if (!retainedNames.has(row.segment_name)) remove.run(capture.key, capture.generationId, row.segment_name);
             }
         })();
     });
@@ -206,17 +206,24 @@ function createTimeshiftService(dependencies = {}) {
             const parsed = parsePlaylistWindow(playlist);
             if (!parsed || parsed.segmentCount < 1) return;
             if (playlist !== capture.lastIndexedPlaylist) {
-                const segments = [];
-                for (const segment of parsePlaylistSegments(playlist)) {
+                const segments = parsePlaylistSegments(playlist);
+                const indexedNames = new Set();
+                const newSegments = [];
+                for (const segment of segments) {
                     try {
                         const stat = await fs.stat(path.join(capture.directory, segment.segmentName));
-                        if (stat.isFile()) segments.push({ ...segment, sizeBytes: stat.size });
+                        if (!stat.isFile()) continue;
+                        indexedNames.add(segment.segmentName);
+                        if (!capture.indexedSegmentNames.has(segment.segmentName)) {
+                            newSegments.push({ ...segment, sizeBytes: stat.size });
+                        }
                     } catch {
                         // Ignore a segment that was concurrently retired by FFmpeg.
                     }
                 }
-                persistSegments(capture, segments);
-                capture.lastIndexedPlaylist = playlist;
+                persistSegments(capture, newSegments, indexedNames);
+                capture.indexedSegmentNames = indexedNames;
+                capture.lastIndexedPlaylist = indexedNames.size === segments.length ? playlist : null;
             }
             Object.assign(capture, parsed);
             if (capture.state === 'warming_up' || capture.state === 'reconnecting') {
@@ -284,6 +291,7 @@ function createTimeshiftService(dependencies = {}) {
         capture.generationId = crypto.randomUUID();
         clearSegmentIndex(capture.key);
         capture.lastIndexedPlaylist = null;
+        capture.indexedSegmentNames = new Set();
         const captureRoot = path.join(rootDirectory, capture.key);
         // A reconnect starts a clean HLS generation. This intentionally resets
         // the seek window instead of splicing unrelated provider timestamps.
