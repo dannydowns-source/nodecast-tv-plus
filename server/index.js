@@ -37,6 +37,7 @@ const uncompressedMediaPaths = [
     '/api/remux',
     '/api/subtitle',
     '/api/transcode',
+    '/api/recordings',
     '/api/timeshift'
 ];
 app.use(compression({
@@ -217,6 +218,7 @@ async function shutdown(signal) {
     startupReadiness.stop();
     releaseUpdateService.stop();
     syncService.stopSyncTimer();
+    require('./routes/recordings').shutdown();
     await require('./services/timeshiftService').shutdown().catch(error => {
         console.error('[Timeshift] Shutdown failed:', error.message);
     });
@@ -295,6 +297,7 @@ app.use('/api/channels', require('./routes/channels'));
 app.use('/api/favorites', require('./routes/favorites'));
 app.use('/api/transcode', require('./routes/transcode'));
 app.use('/api/timeshift', require('./routes/timeshift'));
+app.use('/api/recordings', require('./routes/recordings'));
 app.use('/api/diagnostics', require('./routes/diagnostics'));
 app.use('/api/remux', require('./routes/remux'));
 app.use('/api/probe', require('./routes/probe'));
