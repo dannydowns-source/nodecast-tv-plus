@@ -69,6 +69,7 @@ class RecordingLibrary {
             title.textContent=row.title+' — '+row.state+(row.protected?' · Protected':'');
             item.append(title);
             const base='/'+encodeURIComponent(row.id);
+            if (row.state==='scheduled') item.append(this.button('Cancel schedule',async()=>{await this.api('/schedule'+base,'DELETE');await this.refresh();}));
             if (row.state==='recording') item.append(this.button('Stop',async()=>{await this.api(base+'/stop','POST');await this.refresh();}));
             if (row.state==='completed') {
                 item.append(this.button(row.protected?'Unprotect':'Protect',async()=>{
