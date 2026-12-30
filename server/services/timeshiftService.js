@@ -465,12 +465,19 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
+    async function stopSource(sourceId) {
+        const matching = Array.from(captures.values()).filter(capture => capture.sourceId === Number(sourceId));
+        await Promise.all(matching.map(capture => stopCapture(capture, 'source_changed')));
+        return matching.length;
+    }
+
     async function shutdown() {
         shuttingDown = true;
+        await Promise.allSettled(Array.from(pending.values()));
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { attachChannel, detachViewer, getStatus, getPlaylist, getSegmentPath, shutdown, _captures: captures };
+    return { attachChannel, detachViewer, getStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();
