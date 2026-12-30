@@ -1167,6 +1167,17 @@ class VideoPlayer {
             this.currentUrl = streamUrl;
             this.timeshiftControls?.render();
 
+            if (channel?.type === 'archive') {
+                // Archive URLs are authenticated same-origin endpoints, not
+                // upstream URLs. Never send them to live probe/remux services.
+                this.getCaptionTracks().useNative();
+                this.video.src = streamUrl;
+                this.updateNowPlaying(channel);
+                this.updateTranscodeStatus('hidden');
+                await this.startVideoPlayback(playId);
+                return;
+            }
+
             if (timeshift && this.timeshiftControls && window.TimeshiftControls.supports(channel)) {
                 const onFailure = () => {
                     if (this._playId !== playId || !this.timeshiftControls?.client) return;
