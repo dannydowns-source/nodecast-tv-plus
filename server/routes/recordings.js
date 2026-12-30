@@ -8,6 +8,8 @@ const { resolveChannel } = require('../services/timeshiftService');
 const { readRecordingStorage } = require('../services/recordingStoragePolicy');
 const fs = require('node:fs/promises');
 const router = express.Router();
+const { RecordingScheduler } = require('../services/recordingScheduler');
+let scheduler;
 let recorder;
 function service() {
     if (!recorder) recorder = new PermanentRecorder(path.join(dataDir, 'recordings'));
@@ -32,6 +34,20 @@ router.get('/storage', handle(async (req,res) => {
     const disk = await readRecordingStorage(s.catalogue.directory, {...s.storage, recordings});
     res.json({availablePercent:disk.availablePercent,totalBytes:disk.totalBytes,
         availableBytes:disk.availableBytes, reserveBytes:disk.reserveBytes});
+}));
+function schedules() {
+    if (!scheduler) scheduler = new RecordingScheduler(service().catalogue, async (row,durationSeconds)=>{
+        const resolved=await resolveChannel(row.sourceId,row.itemId);
+        return service().start({title:row.title,ownerId:row.ownerId,mediaUrl:resolved.mediaUrl,durationSeconds});
+    });
+    return scheduler;
+}
+router.post('/schedule',handle(async(req,res)=>{
+    await resolveChannel(req.body?.sourceId,req.body?.itemId);
+    res.status(201).json(await schedules().schedule(req.user.id,req.body));
+}));
+router.delete('/schedule/:id',handle(async(req,res)=>{
+    res.json(await schedules().cancel(req.user.id,req.params.id));
 }));
 router.post('/start', handle(async (req,res) => {
     const { sourceId, itemId, title, durationSeconds } = req.body || {};
@@ -59,5 +75,6 @@ router.get('/:id/media', handle(async (req,res) => {
         else if (error) res.destroy();
     });
 }));
-router.shutdown = () => recorder?.shutdown();
+router.startScheduler = () => schedules().start();
+router.shutdown = () => { scheduler?.stop(); recorder?.shutdown(); };
 module.exports = router;
