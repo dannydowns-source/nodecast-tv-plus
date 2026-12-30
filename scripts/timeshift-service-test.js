@@ -409,6 +409,61 @@ async function main() {
         fs.rmSync(launchValidationRoot, { recursive: true, force: true });
     }
 
+    // A source revision change between recovery validation and FFmpeg launch must clean up the restored capture.
+    const recoveryRaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-recovery-race-'));
+    let recoveryRaceReads = 0;
+    let recoveryRaceSpawns = 0;
+    const recoveryRaceService = createTimeshiftService({
+        loadCaptureRecord: captureKey => {
+            const directory = path.join(recoveryRaceRoot, captureKey, recoveryGeneration);
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
+            fs.writeFileSync(path.join(directory, 'seg1234567890.ts'), 'persisted-before-race');
+            return {
+                capture_key: captureKey,
+                source_id: 52,
+                connection_revision: 1,
+                source_type: 'm3u',
+                item_id: 'channel-recovery-race',
+                generation_id: recoveryGeneration,
+                directory_name: captureKey,
+                started_at: startedAt
+            };
+        },
+        getSource: async () => ({
+            id: 52,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: ++recoveryRaceReads < 3 ? 1 : 2,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async () => ({
+            item_id: 'channel-recovery-race',
+            stream_url: 'https://provider.example/live/recovery-race.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: recoveryRaceRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: () => {
+            recoveryRaceSpawns += 1;
+            return new FakeChild();
+        }
+    });
+    try {
+        await assert.rejects(
+            recoveryRaceService.attachChannel({ sourceId: 52, itemId: 'channel-recovery-race', viewerId: 14 }),
+            /Source changed/
+        );
+        assert.equal(recoveryRaceSpawns, 0, 'A source change before recovered FFmpeg launch must prevent spawning.');
+        assert.equal(recoveryRaceService._captures.size, 0, 'A failed recovery must not leave a stale capture in memory.');
+    } finally {
+        await recoveryRaceService.shutdown();
+        fs.rmSync(recoveryRaceRoot, { recursive: true, force: true });
+    }
+
     // A reconnect can be in asynchronous directory creation when shutdown starts.
     // It must re-check lifecycle state before spawning a second FFmpeg process.
     const raceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-race-'));
