@@ -11,11 +11,14 @@ const { resolveFFmpegPath } = require('./ffmpegBinary');
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 const { createCaptureKey } = require('./timeshiftIdentity');
 const { trimPlaylist } = require('./timeshiftPlaylist');
+const { readRecordingStorage } = require('./recordingStoragePolicy');
 
 const SEGMENT_SECONDS = 4;
 const DEFAULT_WINDOW_MINUTES = 120;
 const MAX_WINDOW_MINUTES = 120;
 const DEFAULT_IDLE_STOP_MS = 60_000;
+const DEFAULT_VIEWER_LEASE_MS = 3 * 60_000;
+const VIEWER_SWEEP_INTERVAL_MS = 15_000;
 const DEFAULT_MAX_ACTIVE_CAPTURES = 4;
 const DEFAULT_MAX_CAPTURE_BYTES = 20 * 1024 * 1024 * 1024;
 const MAX_CAPTURE_BYTES = 100 * 1024 * 1024 * 1024;
@@ -40,6 +43,11 @@ function getTimeshiftConfig(environment = process.env) {
         DEFAULT_IDLE_STOP_MS,
         10 * 60 * 1000
     );
+    const viewerLeaseMs = boundedInteger(
+        environment.NODECAST_TIMESHIFT_VIEWER_LEASE_MS,
+        DEFAULT_VIEWER_LEASE_MS,
+        15 * 60 * 1000
+    );
     const maxActiveCaptures = boundedInteger(
         environment.NODECAST_TIMESHIFT_MAX_CAPTURES,
         DEFAULT_MAX_ACTIVE_CAPTURES,
@@ -54,6 +62,7 @@ function getTimeshiftConfig(environment = process.env) {
         windowMinutes,
         windowSeconds: windowMinutes * 60,
         idleStopMs,
+        viewerLeaseMs,
         maxActiveCaptures,
         maxCaptureBytes
     });
@@ -168,12 +177,48 @@ function createTimeshiftService(dependencies = {}) {
         record.sourceType, record.itemId, record.generationId, record.state,
         record.captureKey, record.startedAt, record.updatedAt, record.errorCode
     ));
+    const deleteCaptureRecord = dependencies.deleteCaptureRecord || (captureKey => {
+        clearSegmentIndex(captureKey);
+        getDb().prepare('DELETE FROM timeshift_captures WHERE capture_key = ?').run(captureKey);
+    });
     const schedule = dependencies.setTimeout || setTimeout;
     const cancel = dependencies.clearTimeout || clearTimeout;
+    const scheduleInterval = dependencies.setInterval || setInterval;
+    const cancelInterval = dependencies.clearInterval || clearInterval;
     const captures = new Map();
     const pending = new Map();
     const pendingSources = new Map();
     let shuttingDown = false;
+    let storageCheckedAt = -Infinity;
+    let storageSnapshot = null;
+    let storagePending = null;
+
+    async function getStorageStatus() {
+        if (storagePending) return storagePending;
+        if (now() - storageCheckedAt < 15000) return storageSnapshot;
+        storagePending = (async () => {
+            try {
+                await fs.mkdir(rootDirectory, { recursive: true });
+                const snapshot = await readRecordingStorage(rootDirectory);
+                storageSnapshot = {
+                    totalBytes: snapshot.totalBytes,
+                    availableBytes: snapshot.availableBytes,
+                    availablePercent: snapshot.availablePercent,
+                    usedPercent: snapshot.usedPercent
+                };
+            } catch {
+                // Do not fail playback if filesystem statistics are unavailable.
+                storageSnapshot = null;
+            }
+            storageCheckedAt = now();
+            return storageSnapshot;
+        })();
+        try {
+            return await storagePending;
+        } finally {
+            storagePending = null;
+        }
+    }
 
     function statusOf(capture) {
         return {
@@ -206,12 +251,24 @@ function createTimeshiftService(dependencies = {}) {
 
     async function refreshPlaylist(capture) {
         if (capture.stopping || captures.get(capture.key) !== capture || !capture.playlistPath) return;
+        if (capture.refreshPromise) return capture.refreshPromise;
+        const operation = refreshPlaylistSnapshot(capture);
+        capture.refreshPromise = operation;
+        try {
+            await operation;
+        } finally {
+            if (capture.refreshPromise === operation) capture.refreshPromise = null;
+        }
+    }
+
+    async function refreshPlaylistSnapshot(capture) {
+        const child = capture.child;
         try {
             const playlist = trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds);
             const parsed = parsePlaylistWindow(playlist);
-            if (!parsed || parsed.segmentCount < 1) return;
+            if (parsed.segmentCount < 1 || capture.stopping || captures.get(capture.key) !== capture) return;
+            const segments = parsePlaylistSegments(playlist);
             if (playlist !== capture.lastIndexedPlaylist) {
-                const segments = parsePlaylistSegments(playlist);
                 const indexedNames = new Set();
                 const newSegments = [];
                 for (const segment of segments) {
@@ -226,12 +283,19 @@ function createTimeshiftService(dependencies = {}) {
                         // Ignore a segment that was concurrently retired by FFmpeg.
                     }
                 }
+                if (capture.stopping || captures.get(capture.key) !== capture) return;
                 persistSegments(capture, newSegments, indexedNames);
                 capture.indexedSegmentNames = indexedNames;
                 capture.lastIndexedPlaylist = indexedNames.size === segments.length ? playlist : null;
             }
             Object.assign(capture, parsed);
-            if (capture.state === 'warming_up' || capture.state === 'reconnecting') {
+            // A previous generation's playable buffer does not mean the
+            // upstream has recovered. Wait until this child publishes a new
+            // segment, including after a server restart.
+            const latestName = segments.at(-1)?.segmentName;
+            if (child && capture.child === child && !capture.processEnded
+                && latestName && latestName !== capture.lastSegmentBeforeReconnect
+                && (capture.state === 'warming_up' || capture.state === 'reconnecting')) {
                 capture.state = 'live';
                 capture.errorCode = null;
                 capture.reconnectAttempt = 0;
@@ -268,7 +332,7 @@ function createTimeshiftService(dependencies = {}) {
         capture.errorCode = error ? safeErrorCode(error) : 'UPSTREAM_ENDED';
         capture.state = 'reconnecting';
         save(capture);
-        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
+        if (capture.monitorTimer) cancelInterval(capture.monitorTimer);
         capture.monitorTimer = null;
         capture.reconnectAttempt += 1;
         const delay = Math.min(3000 * (2 ** Math.min(capture.reconnectAttempt - 1, 4)), 30000);
@@ -314,6 +378,15 @@ function createTimeshiftService(dependencies = {}) {
         capture.processEnded = false;
         save(capture);
 
+        if (capture.reconnectAttempt > 0) {
+            try {
+                const previousPlaylist = await fs.readFile(capture.playlistPath, 'utf8');
+                capture.lastSegmentBeforeReconnect = parsePlaylistSegments(previousPlaylist).at(-1)?.segmentName || null;
+            } catch {
+                capture.lastSegmentBeforeReconnect = null;
+            }
+        }
+
         // Revalidate immediately before every FFmpeg launch, including reconnects
         // and persisted-capture recovery. A source may have changed while the
         // capture directory or saved playlist was being inspected.
@@ -355,11 +428,11 @@ function createTimeshiftService(dependencies = {}) {
             });
             handleProcessEnd(capture, error);
         });
-        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
-        capture.monitorTimer = setInterval(() => refreshPlaylist(capture).catch(() => {}), 1000);
+        if (capture.monitorTimer) cancelInterval(capture.monitorTimer);
+        capture.monitorTimer = scheduleInterval(() => refreshPlaylist(capture).catch(() => {}), 1000);
         capture.monitorTimer.unref && capture.monitorTimer.unref();
-        if (capture.quotaTimer) clearInterval(capture.quotaTimer);
-        capture.quotaTimer = setInterval(() => enforceCaptureQuota(capture).catch(() => {}), QUOTA_CHECK_INTERVAL_MS);
+        if (capture.quotaTimer) cancelInterval(capture.quotaTimer);
+        capture.quotaTimer = scheduleInterval(() => enforceCaptureQuota(capture).catch(() => {}), QUOTA_CHECK_INTERVAL_MS);
         capture.quotaTimer.unref && capture.quotaTimer.unref();
     }
 
@@ -609,7 +682,12 @@ function createTimeshiftService(dependencies = {}) {
             error.statusCode = 503;
             throw error;
         }
-        capture.viewers.set(viewerLeaseId, viewerKey);
+        capture.viewers.set(viewerLeaseId, { viewerId: viewerKey, lastSeenAt: now() });
+        expireViewers(capture);
+        if (!capture.viewerTimer) {
+            capture.viewerTimer = scheduleInterval(() => expireViewers(capture), VIEWER_SWEEP_INTERVAL_MS);
+            capture.viewerTimer.unref?.();
+        }
         if (capture.idleTimer) {
             cancel(capture.idleTimer);
             capture.idleTimer = null;
@@ -617,34 +695,50 @@ function createTimeshiftService(dependencies = {}) {
         return { ...statusOf(capture), viewerLeaseId };
     }
 
+    function scheduleIdleStop(capture) {
+        if (capture.viewers.size !== 0 || capture.idleTimer || capture.stopping || shuttingDown
+            || captures.get(capture.key) !== capture) return;
+        capture.idleTimer = schedule(() => {
+            capture.idleTimer = null;
+            if (capture.viewers.size === 0) stopCapture(capture, 'idle').catch(() => {});
+        }, config.idleStopMs);
+        capture.idleTimer.unref?.();
+    }
+
+    function expireViewers(capture) {
+        if (capture.stopping || captures.get(capture.key) !== capture) return;
+        const cutoff = now() - config.viewerLeaseMs;
+        for (const [leaseId, lease] of capture.viewers) {
+            if (lease.lastSeenAt <= cutoff) capture.viewers.delete(leaseId);
+        }
+        scheduleIdleStop(capture);
+    }
+
     function requireViewer(captureId, viewerId, viewerLeaseId) {
         const capture = captures.get(String(captureId));
-        if (!capture || capture.stopping || capture.viewers.get(String(viewerLeaseId)) !== String(viewerId)) {
+        if (capture && !capture.stopping) expireViewers(capture);
+        const lease = capture?.viewers.get(String(viewerLeaseId));
+        if (!capture || capture.stopping || !lease || lease.viewerId !== String(viewerId)) {
             const error = new Error('Timeshift capture not found');
             error.statusCode = 404;
             throw error;
         }
+        // Playlist, segment and status requests all count as activity. A
+        // paused browser renews via status; a crashed client eventually expires.
+        lease.lastSeenAt = now();
         return capture;
     }
 
     async function detachViewer({ captureId, viewerId, viewerLeaseId } = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         capture.viewers.delete(String(viewerLeaseId));
-        if (capture.viewers.size === 0 && !capture.idleTimer) {
-            capture.idleTimer = schedule(() => {
-                capture.idleTimer = null;
-                if (capture.viewers.size === 0) stopCapture(capture, 'idle').catch(() => {});
-            }, config.idleStopMs);
-            capture.idleTimer.unref && capture.idleTimer.unref();
-        }
+        scheduleIdleStop(capture);
         return statusOf(capture);
     }
 
     async function removeCaptureStorage(capture) {
         await fs.rm(path.join(rootDirectory, capture.key), { recursive: true, force: true });
-        const db = getDb();
-        db.prepare('DELETE FROM timeshift_segments WHERE capture_key = ?').run(capture.key);
-        db.prepare('DELETE FROM timeshift_captures WHERE capture_key = ?').run(capture.key);
+        deleteCaptureRecord(capture.key);
     }
 
     async function stopCapture(capture, reason) {
@@ -653,8 +747,12 @@ function createTimeshiftService(dependencies = {}) {
         const operation = (async () => {
         if (capture.idleTimer) cancel(capture.idleTimer);
         if (capture.restartTimer) cancel(capture.restartTimer);
-        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
-        if (capture.quotaTimer) clearInterval(capture.quotaTimer);
+        if (capture.monitorTimer) cancelInterval(capture.monitorTimer);
+        if (capture.quotaTimer) cancelInterval(capture.quotaTimer);
+        if (capture.viewerTimer && (reason !== 'storage_limit' || capture.viewers.size === 0)) {
+            cancelInterval(capture.viewerTimer);
+            capture.viewerTimer = null;
+        }
         capture.idleTimer = null;
         capture.restartTimer = null;
         capture.monitorTimer = null;
@@ -673,6 +771,7 @@ function createTimeshiftService(dependencies = {}) {
                 };
                 child.once('close', finish);
                 child.kill('SIGTERM');
+                if (settled) return;
                 forceTimer = schedule(() => {
                     if (child.exitCode === null) child.kill('SIGKILL');
                     finish();
@@ -680,20 +779,21 @@ function createTimeshiftService(dependencies = {}) {
                 forceTimer.unref && forceTimer.unref();
             });
         }
+        if (capture.refreshPromise) await capture.refreshPromise.catch(() => {});
         capture.state = reason === 'shutdown' ? 'interrupted' : reason === 'storage_limit' ? 'failed' : 'stopped';
         capture.errorCode = reason === 'storage_limit' ? 'STORAGE_LIMIT_EXCEEDED' : null;
         save(capture);
         if (reason === 'storage_limit') {
             if (capture.viewers.size === 0) {
-                if (captures.get(capture.key) === capture) captures.delete(capture.key);
                 await removeCaptureStorage(capture);
+                if (captures.get(capture.key) === capture) captures.delete(capture.key);
                 return;
             }
             capture.stopping = false;
             return;
         }
-        if (captures.get(capture.key) === capture) captures.delete(capture.key);
         if (reason === 'idle') await removeCaptureStorage(capture);
+        if (captures.get(capture.key) === capture) captures.delete(capture.key);
         })();
         capture.stopPromise = operation;
         try {
@@ -706,7 +806,7 @@ function createTimeshiftService(dependencies = {}) {
     async function getStatus({ captureId, viewerId, viewerLeaseId } = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         await refreshPlaylist(capture);
-        return statusOf(capture);
+        return { ...statusOf(capture), disk: await getStorageStatus() };
     }
 
     async function getPlaylist({ captureId, viewerId, viewerLeaseId } = {}) {
@@ -758,7 +858,7 @@ function createTimeshiftService(dependencies = {}) {
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { attachChannel, detachViewer, getStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
+    return { attachChannel, detachViewer, getStatus, getStorageStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();
@@ -766,6 +866,7 @@ const instance = createTimeshiftService();
 module.exports = {
     DEFAULT_WINDOW_MINUTES,
     MAX_WINDOW_MINUTES,
+    DEFAULT_VIEWER_LEASE_MS,
     DEFAULT_MAX_ACTIVE_CAPTURES,
     DEFAULT_MAX_CAPTURE_BYTES,
     SEGMENT_SECONDS,
