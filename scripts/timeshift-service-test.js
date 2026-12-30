@@ -103,14 +103,15 @@ async function main() {
         assert.equal(viewerTwo.viewerCount, 2);
         assert.equal(spawnCount, 1, 'Concurrent viewers must share one FFmpeg process.');
 
-        const currentStatus = await service.getStatus({ captureId: viewerOne.captureId, viewerId: 2 });
+        const currentStatus = await service.getStatus({ captureId: viewerOne.captureId, viewerId: 2, viewerLeaseId: viewerTwo.viewerLeaseId });
         assert.equal(currentStatus.segmentCount, 1);
-        const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1 });
+        const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
         assert.ok(currentPlaylist.includes('seg1234567890.ts'));
 
         const segmentPath = await service.getSegmentPath({
             captureId: viewerOne.captureId,
             viewerId: 2,
+            viewerLeaseId: viewerTwo.viewerLeaseId,
             segmentName: 'seg1234567890.ts'
         });
         assert.ok(segmentPath && fs.existsSync(segmentPath));
@@ -120,10 +121,10 @@ async function main() {
             segmentName: '../secret.ts'
         }), null);
 
-        const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1 });
+        const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
         assert.equal(afterDetach.viewerCount, 1, 'Detaching one viewer must not stop the shared capture.');
         await assert.rejects(
-            service.getStatus({ captureId: viewerOne.captureId, viewerId: 1 }),
+            service.getStatus({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId }),
             /not found/
         );
 
