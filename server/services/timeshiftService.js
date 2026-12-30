@@ -447,7 +447,8 @@ function createTimeshiftService(dependencies = {}) {
         const viewerKey = String(viewerId);
         const viewerLeaseId = crypto.randomUUID();
         let capture = captures.get(resolved.key);
-        if (!capture || capture.stopping || ['failed', 'stopped', 'unavailable'].includes(capture.state)) {
+        if (!capture || capture.stopping || (capture.state === 'failed' && capture.viewers.size === 0)) {
+            if (capture && captures.get(capture.key) === capture) await stopCapture(capture, 'idle');
             if (!pending.has(resolved.key) && captures.size + pending.size >= config.maxActiveCaptures) {
                 const error = new Error('Too many timeshift captures are already running');
                 error.statusCode = 429;
@@ -538,6 +539,11 @@ function createTimeshiftService(dependencies = {}) {
         capture.errorCode = reason === 'storage_limit' ? 'STORAGE_LIMIT_EXCEEDED' : null;
         save(capture);
         if (reason === 'storage_limit') {
+            if (capture.viewers.size === 0) {
+                if (captures.get(capture.key) === capture) captures.delete(capture.key);
+                await removeCaptureStorage(capture);
+                return;
+            }
             capture.stopping = false;
             return;
         }
