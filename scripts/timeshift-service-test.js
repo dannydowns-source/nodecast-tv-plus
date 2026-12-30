@@ -36,6 +36,8 @@ async function main() {
     assert.equal(config.windowMinutes, 120, 'The configured rolling window must never exceed 120 minutes.');
     assert.equal(config.windowSeconds, 7200);
     assert.equal(config.idleStopMs, 1500);
+    assert.equal(config.viewerLeaseMs, 180_000);
+    assert.equal(getTimeshiftConfig({ NODECAST_TIMESHIFT_VIEWER_LEASE_MS: '9999999' }).viewerLeaseMs, 900_000);
     assert.equal(config.maxActiveCaptures, 4);
     assert.equal(config.maxCaptureBytes, 20 * 1024 * 1024 * 1024);
 
@@ -115,6 +117,7 @@ async function main() {
 
         const currentStatus = await service.getStatus({ captureId: viewerOne.captureId, viewerId: 2, viewerLeaseId: viewerTwo.viewerLeaseId });
         assert.equal(currentStatus.segmentCount, 1);
+        assert.ok(currentStatus.disk && currentStatus.disk.availablePercent >= 0 && currentStatus.disk.availablePercent <= 100);
         const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
         assert.ok(currentPlaylist.includes('seg1234567890.ts'));
 
@@ -145,6 +148,79 @@ async function main() {
     } finally {
         await service.shutdown();
         fs.rmSync(rootDirectory, { recursive: true, force: true });
+    }
+
+    // A failed browser teardown must not leave permanent recording leases.
+    const expiryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-expiry-'));
+    let clock = 1000;
+    const intervals = [];
+    const timeouts = [];
+    const expiredChildren = [];
+    const deletedKeys = [];
+    const expiryService = createTimeshiftService({
+        loadCaptureRecord: () => null,
+        getSource: async () => ({ id: 44, type: 'm3u', enabled: true, connectionRevision: 1 }),
+        getChannel: async (_sourceId, itemId) => ({ item_id: itemId, stream_url: 'https://provider.example/live/' + itemId }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: expiryRoot,
+        config: { viewerLeaseMs: 2000, idleStopMs: 1000 },
+        now: () => clock,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        deleteCaptureRecord: key => deletedKeys.push(key),
+        setTimeout: (callback, ms) => {
+            const timer = { callback, ms, canceled: false, unref() {} };
+            timeouts.push(timer);
+            return timer;
+        },
+        clearTimeout: timer => { timer.canceled = true; },
+        setInterval: (callback, ms) => {
+            const timer = { callback, ms, canceled: false, unref() {} };
+            intervals.push(timer);
+            return timer;
+        },
+        clearInterval: timer => { timer.canceled = true; },
+        spawnTool: () => {
+            const child = new FakeChild();
+            expiredChildren.push(child);
+            return child;
+        }
+    });
+    try {
+        const first = await expiryService.attachChannel({ sourceId: 44, itemId: 'expiry', viewerId: 1 });
+        const second = await expiryService.attachChannel({ sourceId: 44, itemId: 'expiry', viewerId: 2 });
+        const capture = expiryService._captures.get(first.captureId);
+        const firstCredentials = { captureId: first.captureId, viewerId: 1, viewerLeaseId: first.viewerLeaseId };
+        const secondCredentials = { captureId: second.captureId, viewerId: 2, viewerLeaseId: second.viewerLeaseId };
+        const sweep = intervals.find(timer => timer.ms === 15000);
+        assert.ok(sweep);
+        clock = 2000;
+        await expiryService.getStatus(firstCredentials);
+        clock = 3000;
+        sweep.callback();
+        assert.equal(capture.viewers.size, 1);
+        await assert.rejects(expiryService.getStatus(secondCredentials), /not found/);
+        assert.equal(expiredChildren[0].killed, false);
+        assert.equal(timeouts.length, 0, 'Do not stop a capture while another viewer is active.');
+        clock = 3500;
+        await assert.rejects(expiryService.getStatus({ ...firstCredentials, viewerId: 2 }), /not found/);
+        clock = 4000;
+        sweep.callback();
+        assert.equal(capture.viewers.size, 0, 'A wrong viewer must not renew another viewer lease.');
+        const idle = timeouts.find(timer => timer.ms === 1000);
+        assert.ok(idle);
+        idle.callback();
+        await capture.stopPromise;
+        assert.equal(expiredChildren[0].killed, true);
+        assert.equal(expiryService._captures.size, 0);
+        assert.equal(fs.existsSync(capture.directory), false);
+        assert.deepEqual(deletedKeys, [first.captureId]);
+        assert.equal(sweep.canceled, true);
+    } finally {
+        await expiryService.shutdown();
+        fs.rmSync(expiryRoot, { recursive: true, force: true });
     }
 
     // Upstream reconnects must keep the same generation, directory, and pre-existing segments.
@@ -193,7 +269,12 @@ async function main() {
         const originalDirectory = capture.directory;
         const preservedSegment = path.join(originalDirectory, 'seg1234567890.ts');
         fs.writeFileSync(preservedSegment, 'pre-reconnect-segment');
+        fs.writeFileSync(capture.playlistPath, playlist);
+        const credentials = { captureId: lease.captureId, viewerId: 9, viewerLeaseId: lease.viewerLeaseId };
+        assert.equal((await reconnectService.getStatus(credentials)).state, 'live');
         reconnectChildren[0].emit('close', 1);
+        assert.equal((await reconnectService.getStatus(credentials)).state, 'reconnecting',
+            'A stale playable playlist does not mean the upstream has returned.');
         assert.equal(reconnectTimers.length, 1, 'An upstream interruption must schedule a reconnect.');
         reconnectTimers[0]();
         await secondSpawnStarted;
@@ -201,6 +282,12 @@ async function main() {
         assert.equal(capture.directory, originalDirectory, 'Reconnect must reuse the existing recording directory.');
         assert.equal(fs.readFileSync(preservedSegment, 'utf8'), 'pre-reconnect-segment', 'Reconnect must not erase segments captured before the interruption.');
         assert.ok(reconnectArgs[1].includes('append_list+delete_segments+omit_endlist+program_date_time+temp_file'), 'The resumed FFmpeg process must append to the rolling playlist.');
+        assert.equal((await reconnectService.getStatus(credentials)).state, 'reconnecting',
+            'Spawning a new child is not evidence of upstream recovery.');
+        fs.writeFileSync(path.join(capture.directory, 'seg1234567891.ts'), 'new-segment');
+        fs.writeFileSync(capture.playlistPath, playlist + '#EXTINF:4.0,\nseg1234567891.ts\n');
+        assert.equal((await reconnectService.getStatus(credentials)).state, 'live',
+            'A fresh segment must restore the live state.');
     } finally {
         await reconnectService.shutdown();
         fs.rmSync(reconnectRoot, { recursive: true, force: true });
