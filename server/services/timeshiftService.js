@@ -112,7 +112,13 @@ function createTimeshiftService(dependencies = {}) {
     const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
     const config = dependencies.config || getTimeshiftConfig();
     const now = dependencies.now || Date.now;
-    const persist = dependencies.persist || (() => {});
+    const persist = dependencies.persist || (record => getDb().prepare(
+        'INSERT INTO timeshift_captures (capture_key, source_id, connection_revision, source_type, item_id, generation_id, state, directory_name, started_at, updated_at, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key) DO UPDATE SET generation_id = excluded.generation_id, state = excluded.state, directory_name = excluded.directory_name, updated_at = excluded.updated_at, error_code = excluded.error_code'
+    ).run(
+        record.captureKey, record.sourceId, record.connectionRevision,
+        record.sourceType, record.itemId, record.generationId, record.state,
+        record.captureKey, record.startedAt, record.updatedAt, record.errorCode
+    ));
     const schedule = dependencies.setTimeout || setTimeout;
     const cancel = dependencies.clearTimeout || clearTimeout;
     const captures = new Map();
