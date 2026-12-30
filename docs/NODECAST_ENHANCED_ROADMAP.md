@@ -11,14 +11,14 @@ This document is the project source of truth for milestone scope and acceptance 
 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
-| 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 25% |
+| 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
 | 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 0% |
 | 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 0% |
 | 4 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
 | 5 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
 | 6 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
 
-**Overall progress:** 4% (weighted across milestones; milestone 1 is in progress).
+**Overall progress:** 17% (weighted equally across six milestones; milestone 1 is complete and milestone 2 has begun).
 
 ## Verified repository baseline
 
@@ -30,7 +30,11 @@ This document is the project source of truth for milestone scope and acceptance 
 - FFmpeg/FFprobe network access is routed through `mediaToolNetwork`, which applies outbound destination checks. New capture processes must preserve this security boundary.
 - Media URLs are authorized through `mediaAccess` and validated through the existing URL/outbound security services. The timeshift implementation must reuse these safeguards rather than launching FFmpeg directly against unchecked URLs.
 - The project already has a broad Node-based test suite, including transcode, media-tool-network, security, database, and playback tests.
-- The existing server uses SQLite for content data and a separate JSON-backed application database for several settings/source records. The final timeshift metadata design must be chosen after checking the current SQLite schema and migration conventions.
+- The existing server uses SQLite for content data and a separate JSON-backed application database for source configuration and settings. Timeshift metadata belongs in SQLite; segment media belongs on disk.
+- Live catalogue identity is `sourceId:type:providerId`. Source configuration has a `connectionRevision` that increments when type, URL, username or password changes.
+- Xtream live stream URLs are constructed server-side from source credentials and provider stream ID. M3U live URLs are stored on the catalogue row. M3U duplicate variants receive distinct generated IDs; the ID suffix incorporates channel metadata and stream URL.
+- The browser player is a custom `VideoPlayer` component with existing transcode-session creation and playback lease handling. Timeshift should be integrated as a separate playback mode rather than conflated with per-viewer transcoding.
+- Server shutdown is centralized in `server/index.js` for SIGTERM/SIGINT. The new capture manager must be explicitly stopped from this lifecycle.
 
 ## Timeshift design constraints
 
@@ -49,7 +53,7 @@ This document is the project source of truth for milestone scope and acceptance 
 
 The current `transcodeSession` service is a useful reference for FFmpeg process lifecycle, HLS segment handling, diagnostics and cleanup, but it is intentionally scoped to individual playback sessions. The new DVR service should be separate from that service and expose a channel-oriented interface to routes and clients.
 
-The first implementation decision still to verify is how channel/source IDs are represented consistently across Xtream and M3U catalogues, including variant channels and source credential revisions. The capture key must be stable across refreshes but must not accidentally combine two different provider accounts or stream variants.
+The channel identity audit is complete. The selected capture identity is a versioned one-way digest over source ID, source connection revision, source type and catalogue provider item ID; for M3U, also include a digest of the current per-channel stream URL. This distinguishes source accounts, M3U variants and changed channel URLs without persisting raw credentials or exposing provider URLs. The complete design is documented in `docs/TIMESHIFT_BACKEND_ARCHITECTURE.md`.
 
 ## Acceptance criteria
 
@@ -78,4 +82,5 @@ The first implementation decision still to verify is how channel/source IDs are 
 
 ## Change log
 
-- Initial audit started on the development branch. No application behavior has been changed yet; this commit records the verified baseline, design constraints and delivery gates.
+- Completed the source audit and documented the channel identity, storage, FFmpeg security, API authorization and lifecycle design in `docs/TIMESHIFT_BACKEND_ARCHITECTURE.md`. No application behavior has been changed yet.
+- Milestone 1 is complete. Milestone 2 has started; implementation progress remains 0% until backend code is committed and verified.
