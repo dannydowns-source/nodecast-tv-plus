@@ -73,6 +73,7 @@ async function main() {
     const children = [];
     let spawnCount = 0;
     const service = createTimeshiftService({
+        loadCaptureRecord: () => null,
         getSource: async () => ({
             id: 44,
             type: 'm3u',
@@ -154,6 +155,7 @@ async function main() {
     let secondSpawn;
     const secondSpawnStarted = new Promise(resolve => { secondSpawn = resolve; });
     const reconnectService = createTimeshiftService({
+        loadCaptureRecord: () => null,
         getSource: async () => ({
             id: 47,
             type: 'm3u',
@@ -204,6 +206,69 @@ async function main() {
         fs.rmSync(reconnectRoot, { recursive: true, force: true });
     }
 
+    // A fresh service instance must restore the persisted generation and playlist.
+    const recoveryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-recovery-'));
+    const recoveryGeneration = '123e4567-e89b-12d3-a456-426614174000';
+    let recoveredKey;
+    let recoverySpawnArgs;
+    const recoveryService = createTimeshiftService({
+        loadCaptureRecord: captureKey => {
+            recoveredKey = captureKey;
+            const directory = path.join(recoveryRoot, captureKey, recoveryGeneration);
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
+            fs.writeFileSync(path.join(directory, 'seg1234567890.ts'), 'persisted-before-restart');
+            return {
+                capture_key: captureKey,
+                source_id: 48,
+                connection_revision: 3,
+                source_type: 'm3u',
+                item_id: 'channel-restart',
+                generation_id: recoveryGeneration,
+                directory_name: captureKey,
+                started_at: startedAt
+            };
+        },
+        getSource: async () => ({
+            id: 48,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: 3,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async () => ({
+            item_id: 'channel-restart',
+            stream_url: 'https://provider.example/live/restart.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: recoveryRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: (_command, args) => {
+            recoverySpawnArgs = args;
+            return new FakeChild();
+        }
+    });
+    try {
+        const restoredLease = await recoveryService.attachChannel({
+            sourceId: 48,
+            itemId: 'channel-restart',
+            viewerId: 10
+        });
+        const restored = recoveryService._captures.get(restoredLease.captureId);
+        assert.ok(recoveredKey, 'Recovery must look up the saved capture record.');
+        assert.equal(restored.generationId, recoveryGeneration, 'Recovery must reuse the persisted generation.');
+        assert.ok(restored.directory.endsWith(path.join(recoveredKey, recoveryGeneration)));
+        assert.equal(restored.segmentCount, 1, 'Recovery must restore the existing playlist window.');
+        assert.equal(fs.readFileSync(path.join(restored.directory, 'seg1234567890.ts'), 'utf8'), 'persisted-before-restart');
+        assert.ok(recoverySpawnArgs.includes('append_list+delete_segments+omit_endlist+program_date_time+temp_file'));
+    } finally {
+        await recoveryService.shutdown();
+        fs.rmSync(recoveryRoot, { recursive: true, force: true });
+    }
+
     // A reconnect can be in asynchronous directory creation when shutdown starts.
     // It must re-check lifecycle state before spawning a second FFmpeg process.
     const raceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-race-'));
@@ -215,6 +280,7 @@ async function main() {
     const restartCallbacks = [];
     let raceSpawnCount = 0;
     const raceService = createTimeshiftService({
+        loadCaptureRecord: () => null,
         getSource: async () => ({
             id: 45,
             type: 'm3u',
@@ -279,6 +345,7 @@ async function main() {
     let sourceReads = 0;
     let staleSpawnCount = 0;
     const staleService = createTimeshiftService({
+        loadCaptureRecord: () => null,
         getSource: async () => {
             sourceReads += 1;
             return {
