@@ -324,7 +324,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal server error' });
 });
 
-server = app.listen(PORT, async () => {
+server = app.listen(PORT, process.env.NODECAST_BIND_HOST || '0.0.0.0', async () => {
     console.log(`NodeCast TV Plus server running on http://localhost:${PORT}`);
 
     // Load plugins
