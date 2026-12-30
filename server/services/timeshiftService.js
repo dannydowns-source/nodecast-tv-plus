@@ -16,6 +16,9 @@ const DEFAULT_WINDOW_MINUTES = 120;
 const MAX_WINDOW_MINUTES = 120;
 const DEFAULT_IDLE_STOP_MS = 60_000;
 const DEFAULT_MAX_ACTIVE_CAPTURES = 4;
+const DEFAULT_MAX_CAPTURE_BYTES = 20 * 1024 * 1024 * 1024;
+const MAX_CAPTURE_BYTES = 100 * 1024 * 1024 * 1024;
+const QUOTA_CHECK_INTERVAL_MS = 30_000;
 const SEGMENT_NAME_PATTERN = /^seg\d{6,12}\.ts$/;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -39,13 +42,20 @@ function getTimeshiftConfig(environment = process.env) {
     const maxActiveCaptures = boundedInteger(
         environment.NODECAST_TIMESHIFT_MAX_CAPTURES,
         DEFAULT_MAX_ACTIVE_CAPTURES,
+    DEFAULT_MAX_CAPTURE_BYTES,
         16
+    );
+    const maxCaptureBytes = boundedInteger(
+        environment.NODECAST_TIMESHIFT_MAX_BYTES,
+        DEFAULT_MAX_CAPTURE_BYTES,
+        MAX_CAPTURE_BYTES
     );
     return Object.freeze({
         windowMinutes,
         windowSeconds: windowMinutes * 60,
         idleStopMs,
-        maxActiveCaptures
+        maxActiveCaptures,
+        maxCaptureBytes
     });
 }
 
@@ -117,7 +127,7 @@ function createTimeshiftService(dependencies = {}) {
     const spawnTool = dependencies.spawnTool || spawnMediaTool;
     const ffmpegPath = dependencies.ffmpegPath === undefined ? resolveFFmpegPath().path : dependencies.ffmpegPath;
     const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
-    const config = dependencies.config || getTimeshiftConfig();
+    const config = Object.freeze({ ...getTimeshiftConfig(), ...(dependencies.config || {}) });
     const now = dependencies.now || Date.now;
     const persist = dependencies.persist || (record => getDb().prepare(
         'INSERT INTO timeshift_captures (capture_key, source_id, connection_revision, source_type, item_id, generation_id, state, directory_name, started_at, updated_at, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key) DO UPDATE SET generation_id = excluded.generation_id, state = excluded.state, directory_name = excluded.directory_name, updated_at = excluded.updated_at, error_code = excluded.error_code'
@@ -176,6 +186,25 @@ function createTimeshiftService(dependencies = {}) {
             }
         } catch {
             // The playlist is created asynchronously by FFmpeg during warmup.
+        }
+    }
+
+    async function enforceCaptureQuota(capture) {
+        if (capture.stopping || !capture.directory) return;
+        try {
+            const entries = await fs.readdir(capture.directory, { withFileTypes: true });
+            let totalBytes = 0;
+            for (const entry of entries) {
+                if (!entry.isFile() || !SEGMENT_NAME_PATTERN.test(entry.name)) continue;
+                const stat = await fs.stat(path.join(capture.directory, entry.name));
+                totalBytes += stat.size;
+                if (totalBytes > config.maxCaptureBytes) {
+                    await stopCapture(capture, 'storage_limit');
+                    return;
+                }
+            }
+        } catch {
+            // A directory can disappear during a reconnect; the next generation owns its quota check.
         }
     }
 
@@ -252,6 +281,9 @@ function createTimeshiftService(dependencies = {}) {
         if (capture.monitorTimer) clearInterval(capture.monitorTimer);
         capture.monitorTimer = setInterval(() => refreshPlaylist(capture).catch(() => {}), 1000);
         capture.monitorTimer.unref && capture.monitorTimer.unref();
+        if (capture.quotaTimer) clearInterval(capture.quotaTimer);
+        capture.quotaTimer = setInterval(() => enforceCaptureQuota(capture).catch(() => {}), QUOTA_CHECK_INTERVAL_MS);
+        capture.quotaTimer.unref && capture.quotaTimer.unref();
     }
 
     async function resolveChannel(sourceIdValue, itemIdValue) {
@@ -323,6 +355,7 @@ function createTimeshiftService(dependencies = {}) {
             viewers: new Set([String(viewerId)]),
             child: null,
             monitorTimer: null,
+            quotaTimer: null,
             restartTimer: null,
             idleTimer: null,
             reconnectAttempt: 0,
@@ -405,9 +438,11 @@ function createTimeshiftService(dependencies = {}) {
         if (capture.idleTimer) cancel(capture.idleTimer);
         if (capture.restartTimer) cancel(capture.restartTimer);
         if (capture.monitorTimer) clearInterval(capture.monitorTimer);
+        if (capture.quotaTimer) clearInterval(capture.quotaTimer);
         capture.idleTimer = null;
         capture.restartTimer = null;
         capture.monitorTimer = null;
+        capture.quotaTimer = null;
         const child = capture.child;
         capture.child = null;
         if (child && child.exitCode === null) {
@@ -429,9 +464,13 @@ function createTimeshiftService(dependencies = {}) {
                 forceTimer.unref && forceTimer.unref();
             });
         }
-        capture.state = reason === 'shutdown' ? 'interrupted' : 'stopped';
-        capture.errorCode = null;
+        capture.state = reason === 'shutdown' ? 'interrupted' : reason === 'storage_limit' ? 'failed' : 'stopped';
+        capture.errorCode = reason === 'storage_limit' ? 'STORAGE_LIMIT_EXCEEDED' : null;
         save(capture);
+        if (reason === 'storage_limit') {
+            capture.stopping = false;
+            return;
+        }
         if (captures.get(capture.key) === capture) captures.delete(capture.key);
     }
 
