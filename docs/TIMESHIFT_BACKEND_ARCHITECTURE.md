@@ -1,5 +1,14 @@
 # NodeCast Enhanced — Timeshift Backend Architecture
 
+## Retention guarantee and current implementation boundary
+
+The configured window is capped at 120 minutes. FFmpeg currently enforces a segment-count-based rolling playlist using a four-second target segment duration. This is an approximate time window: HLS segments can exceed the target when keyframes are sparse, so segment-count retention alone is not a strict wall-clock guarantee.
+
+Do not describe the current implementation as enforcing an exact 120-minute cutoff. A strict cutoff requires timestamp-aware playlist pruning that coordinates playlist publication, segment-file deletion, and concurrent viewers. Implement and test that as a separate retention-hardening task; never delete a segment while it is still referenced by the published playlist or an active viewer response.
+
+The per-capture byte quota is an independent safety limit. It currently stops a capture when the byte limit is exceeded; it does not yet reclaim the oldest media segments and continue recording. Treat this as a safe-stop policy, not rolling quota reclamation.
+
+
 **Status:** Design baseline for Milestone 2  
 **Working branch:** `nodecast-enhanced/timeshift-foundation`
 
