@@ -419,9 +419,33 @@ function createTimeshiftService(dependencies = {}) {
                 playlist = null;
             }
         }
-        if (!matches || !playlist || parsePlaylistWindow(playlist).segmentCount < 1) {
-            await fileSystem.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
-            clearSegmentIndex(resolved.key);
+        const playlistSegments = playlist ? parsePlaylistSegments(playlist) : [];
+        let allSegmentsPresent = playlistSegments.length > 0;
+        if (allSegmentsPresent) {
+            for (const segment of playlistSegments) {
+                try {
+                    const stat = await fileSystem.stat(path.join(directory, segment.segmentName));
+                    if (!stat.isFile()) {
+                        allSegmentsPresent = false;
+                        break;
+                    }
+                } catch {
+                    allSegmentsPresent = false;
+                    break;
+                }
+            }
+        }
+        const currentSource = matches ? await getSource(resolved.sourceId) : null;
+        const sourceStillMatches = currentSource
+            && currentSource.enabled
+            && currentSource.type === resolved.source.type
+            && sourceConnectionRevision(currentSource) === resolved.connectionRevision
+            && !(currentSource.contentVisibility && currentSource.contentVisibility.live === false);
+        if (!matches || !sourceStillMatches || !allSegmentsPresent) {
+            if (matches && sourceStillMatches) {
+                await fileSystem.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
+                clearSegmentIndex(resolved.key);
+            }
             return null;
         }
         const parsed = parsePlaylistWindow(playlist);
