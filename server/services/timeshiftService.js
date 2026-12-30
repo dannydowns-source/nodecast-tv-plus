@@ -167,6 +167,7 @@ function createTimeshiftService(dependencies = {}) {
     const cancel = dependencies.clearTimeout || clearTimeout;
     const captures = new Map();
     const pending = new Map();
+    const pendingSources = new Map();
     let shuttingDown = false;
 
     function statusOf(capture) {
@@ -409,11 +410,18 @@ function createTimeshiftService(dependencies = {}) {
             segmentCount: 0,
             discontinuityCount: 0
         };
-        await fs.mkdir(path.join(rootDirectory, capture.key), { recursive: true });
-        captures.set(capture.key, capture);
-        save(capture);
-        await startProcess(capture);
-        return capture;
+        const captureRoot = path.join(rootDirectory, capture.key);
+        try {
+            await fs.mkdir(captureRoot, { recursive: true });
+            captures.set(capture.key, capture);
+            save(capture);
+            await startProcess(capture);
+            return capture;
+        } catch (error) {
+            if (captures.get(capture.key) === capture) captures.delete(capture.key);
+            await fs.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
+            throw error;
+        }
     }
 
     async function attachChannel({ sourceId, itemId, viewerId } = {}) {
@@ -439,8 +447,12 @@ function createTimeshiftService(dependencies = {}) {
             }
             let promise = pending.get(resolved.key);
             if (!promise) {
-                promise = createCapture(resolved).finally(() => pending.delete(resolved.key));
+                promise = createCapture(resolved).finally(() => {
+                    pending.delete(resolved.key);
+                    pendingSources.delete(resolved.key);
+                });
                 pending.set(resolved.key, promise);
+                pendingSources.set(resolved.key, resolved.sourceId);
             }
             capture = await promise;
         }
@@ -548,7 +560,12 @@ function createTimeshiftService(dependencies = {}) {
     }
 
     async function stopSource(sourceId) {
-        const matching = Array.from(captures.values()).filter(capture => capture.sourceId === Number(sourceId));
+        const normalizedSourceId = Number(sourceId);
+        const pendingForSource = Array.from(pending.entries())
+            .filter(([key]) => pendingSources.get(key) === normalizedSourceId)
+            .map(([, promise]) => promise);
+        await Promise.allSettled(pendingForSource);
+        const matching = Array.from(captures.values()).filter(capture => capture.sourceId === normalizedSourceId);
         await Promise.all(matching.map(capture => stopCapture(capture, 'source_changed')));
         return matching.length;
     }
