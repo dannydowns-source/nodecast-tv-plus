@@ -135,6 +135,7 @@ function createTimeshiftService(dependencies = {}) {
     const spawnTool = dependencies.spawnTool || spawnMediaTool;
     const ffmpegPath = dependencies.ffmpegPath === undefined ? resolveFFmpegPath().path : dependencies.ffmpegPath;
     const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
+    const fileSystem = dependencies.fileSystem || fs;
     const config = Object.freeze({ ...getTimeshiftConfig(), ...(dependencies.config || {}) });
     const now = dependencies.now || Date.now;
     const persistSegments = dependencies.persistSegments || ((capture, segments, activeNames) => {
@@ -295,12 +296,12 @@ function createTimeshiftService(dependencies = {}) {
         const captureRoot = path.join(rootDirectory, capture.key);
         // A source change or shutdown may begin while filesystem operations are
         // pending. Re-check lifecycle state before creating or launching a process.
-        await fs.rm(captureRoot, { recursive: true, force: true });
+        await fileSystem.rm(captureRoot, { recursive: true, force: true });
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         const directory = path.join(captureRoot, capture.generationId);
-        await fs.mkdir(directory, { recursive: true });
+        await fileSystem.mkdir(directory, { recursive: true });
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) {
-            await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+            await fileSystem.rm(directory, { recursive: true, force: true }).catch(() => {});
             return;
         }
         capture.directory = directory;
