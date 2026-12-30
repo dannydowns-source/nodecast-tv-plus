@@ -100,9 +100,11 @@ class TimeshiftControls {
     // otherwise the native seekable end with a small safety margin.
     range() {
         const ranges = this.video.seekable;
-        if (!this.ready || !ranges?.length) return null;
+        const archive = this.player.currentChannel?.type === 'archive';
+        if ((!this.ready && !archive) || !ranges?.length) return null;
         const start = ranges.start(0);
         const end = ranges.end(ranges.length - 1);
+        if (archive) return Number.isFinite(start) && Number.isFinite(end) && end > start ? {start,live:end} : null;
         const sync = this.player.hls?.liveSyncPosition;
         const live = Math.min(end, Math.max(start, Number.isFinite(sync) ? sync : end - 1));
         return Number.isFinite(start) && Number.isFinite(end) && live > start ? { start, live } : null;
@@ -137,7 +139,9 @@ class TimeshiftControls {
         toggle.textContent = active ? 'Disable DVR' : 'Enable DVR';
         toggle.setAttribute('aria-pressed', String(active));
         toggle.disabled = !TimeshiftControls.supports(this.player.currentChannel);
-        row.classList.toggle('hidden', !active);
+        const archive = this.player.currentChannel?.type === 'archive';
+        row.classList.toggle('hidden', !active && !archive);
+        goLive.classList.toggle('hidden', archive);
         if (disk && diskMeter && diskLabel) {
             const freePercent = this.status?.disk?.availablePercent;
             const available = active && Number.isFinite(freePercent) && freePercent >= 0 && freePercent <= 100;
@@ -153,7 +157,10 @@ class TimeshiftControls {
         const range = this.range();
         seek.disabled = !range;
         goLive.disabled = !range;
-        if (!active) {
+        if (archive) {
+            status.textContent = range ? 'Replay · '+Math.floor(this.video.currentTime/60)+':'+String(Math.floor(this.video.currentTime%60)).padStart(2,'0') : 'Replay · seeking unavailable';
+            if(range && !this.dragging) seek.value=String(Math.round(1000*Math.max(0,Math.min(1,(this.video.currentTime-range.start)/(range.live-range.start)))));
+        } else if (!active) {
             status.textContent = '';
         } else if (!this.ready) {
             status.textContent = 'Building live buffer…';
