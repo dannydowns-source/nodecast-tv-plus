@@ -215,6 +215,10 @@ async function shutdown(signal) {
     forceExitTimer.unref();
     startupReadiness.stop();
     releaseUpdateService.stop();
+    syncService.stopSyncTimer();
+    await require('./services/timeshiftService').shutdown().catch(error => {
+        console.error('[Timeshift] Shutdown failed:', error.message);
+    });
     require('./services/mediaToolNetwork').stop().catch(() => {});
     authAudit.stopMaintenance();
     authAudit.flushPending();
@@ -289,6 +293,7 @@ app.use('/api/proxy', require('./routes/proxy'));
 app.use('/api/channels', require('./routes/channels'));
 app.use('/api/favorites', require('./routes/favorites'));
 app.use('/api/transcode', require('./routes/transcode'));
+app.use('/api/timeshift', require('./routes/timeshift'));
 app.use('/api/diagnostics', require('./routes/diagnostics'));
 app.use('/api/remux', require('./routes/remux'));
 app.use('/api/probe', require('./routes/probe'));
