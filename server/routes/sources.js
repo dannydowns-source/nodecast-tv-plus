@@ -210,6 +210,8 @@ router.put('/:id', auth.requireAdmin, async (req, res) => {
         const connectionChanged = (validatedUrl !== undefined && validatedUrl !== existing.url)
             || (username !== undefined && username !== existing.username)
             || (password !== undefined && password !== existing.password);
+        const liveVisibilityDisabled = contentVisibility?.live === false
+            && existing.contentVisibility?.live !== false;
         // Only submit fields present in this request. Filling absent fields from
         // the earlier read can undo a concurrent edit to the same source.
         const updates = {};
@@ -220,9 +222,13 @@ router.put('/:id', auth.requireAdmin, async (req, res) => {
         if (contentVisibility !== undefined) updates.contentVisibility = contentVisibility;
         const updated = await sources.update(req.params.id, updates);
         if (!updated) return res.status(404).json({ error: 'Source not found' });
-        if (connectionChanged) {
+        if (connectionChanged || liveVisibilityDisabled) {
+            // Stop active recordings when their source identity changes or Live TV
+            // is hidden. Only a connection change requires a catalogue resync.
             await require('../services/timeshiftService').stopSource(parseInt(req.params.id));
-            syncService.syncSource(parseInt(req.params.id)).catch(console.error);
+            if (connectionChanged) {
+                syncService.syncSource(parseInt(req.params.id)).catch(console.error);
+            }
         }
         res.json(maskSource(updated));
     } catch (err) {
