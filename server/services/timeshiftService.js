@@ -314,26 +314,25 @@ function createTimeshiftService(dependencies = {}) {
             // grace period for clients holding an earlier playlist snapshot.
             const manifest = await fs.readFile(capture.playlistPath, 'utf8');
             const names = new Set(parsePlaylistSegments(manifest).map(s=>s.segmentName));
+            const oldest = [...names].sort()[0];
             if (!names.size) return;
             let totalBytes = 0;
             for (const entry of entries) {
                 if (!entry.isFile() || !SEGMENT_NAME_PATTERN.test(entry.name)) continue;
                 const filename = path.join(capture.directory, entry.name);
-                const stat = await fs.lstat(filename);
+                const stat = await fs.lstat(filename).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+                if (!stat) continue;
                 if (!stat.isFile() || stat.nlink !== 1) continue;
                 if (!names.has(entry.name) && Date.now()-stat.mtimeMs > 120000 &&
-                    entry.name.localeCompare([...names].sort()[0]) < 0) {
+                    entry.name.localeCompare(oldest) < 0) {
                     const latest = await fs.readFile(capture.playlistPath, 'utf8');
                     if (latest === manifest && !capture.stopping) {
                         try { await fs.unlink(filename); continue; } catch {}
                     }
                 }
                 totalBytes += stat.size;
-                if (totalBytes > config.maxCaptureBytes) {
-                    await stopCapture(capture, 'storage_limit');
-                    return;
-                }
             }
+            if (totalBytes > config.maxCaptureBytes) await stopCapture(capture, 'storage_limit');
         } catch {
             // A directory can disappear during a reconnect; the next generation owns its quota check.
         }
@@ -555,6 +554,14 @@ function createTimeshiftService(dependencies = {}) {
                 clearSegmentIndex(resolved.key);
             }
             return null;
+        }
+        // No muxer has been launched for this recovered generation yet.
+        // Remove only known FFmpeg temporary files, never completed media.
+        for (const entry of await fs.readdir(directory, {withFileTypes:true})) {
+            if (!entry.isFile() || !/^(?:index\.m3u8|seg\d{6,12}\.ts)\.tmp$/.test(entry.name)) continue;
+            const filename = path.join(directory, entry.name);
+            const stat = await fs.lstat(filename).catch(()=>null);
+            if (stat?.isFile() && stat.nlink === 1 && now()-stat.mtimeMs > 120000) await fs.unlink(filename).catch(()=>{});
         }
         const servedPlaylist = trimPlaylist(playlist, config.windowSeconds);
         const parsed = parsePlaylistWindow(servedPlaylist);
