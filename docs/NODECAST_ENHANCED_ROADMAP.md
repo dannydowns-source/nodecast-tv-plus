@@ -84,6 +84,15 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Support keyboard/D-pad navigation, visible focus, programme selection, channel tuning, returning to full-screen playback, and mobile-friendly layout. Android implementation will reuse the same interaction model in milestone 7.
 - Do not copy another application's proprietary interface exactly; create a distinct NodeCast visual treatment.
 
+### Provider catch-up TV (Milestone 4, shared with Android milestone 7)
+- Detect Xtream archive capability and retention (tv_archive, tv_archive_duration), and M3U catchup, catchup-days and catchup-source metadata; preserve per-channel identity and provider limits.
+- Show a small clock/replay icon next to eligible channel names and archived programme cells; distinguish advertised capability from confirmed programme availability. Provide an appearance toggle and optional catch-up-only filter.
+- Per-source settings: type None / Auto / Xtream Codes / Flussonic, archive duration in days (auto or bounded override), signed start-time offset (hours/minutes/seconds), and output format Auto / HLS / MPEG-TS. Support explicit M3U templates where validated.
+- Retain past EPG entries for the effective archive window; navigate backward with remote/keyboard, select a past programme to play, restart current programme where supported, and return to live. Handle timezone/DST and provider-specific archive timestamps.
+- Use authenticated server-side archive URL resolution, existing outbound network checks and credential redaction. Do not expose raw archive URLs or bypass provider connection limits.
+- Test metadata detection, expired and missing archives, offsets, template validation, playback failures, and browser/Android navigation. Provider archive playback is separate from local rolling timeshift and saved DVR storage.
+- Reference: TiviMate 5.x community user guide and documented appearance setting; exact 6.x menu parity is not verified. Catch-up-only filtering and explicit format override are NodeCast enhancements.
+
 ### Saved DVR recordings and storage management (Milestone 5)
 - A dedicated recording library stores completed TV programmes separately from the transient, shared rolling-timeshift buffer. A recording can be scheduled or started explicitly; completed recordings must remain playable after channel changes and a server restart.
 - Show a continuously updated percentage and free/total bytes for the actual filesystem where recordings are stored. Also show recording usage, protected usage, and estimated recording headroom (the disk may contain unrelated files). Do not present recording-library usage as the actual disk capacity.
