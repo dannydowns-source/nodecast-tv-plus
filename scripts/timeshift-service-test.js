@@ -139,8 +139,8 @@ async function main() {
         );
 
         assert.ok(persisted.some(record => record.state === 'warming_up'));
-        await service.shutdown();
-        assert.equal(children[0].killed, true, 'Shutdown must stop the FFmpeg child.');
+        await Promise.all([service.shutdown(), service.shutdown()]);
+        assert.equal(children[0].killed, true, 'Concurrent shutdown requests must both await the FFmpeg child stopping.');
     } finally {
         await service.shutdown();
         fs.rmSync(rootDirectory, { recursive: true, force: true });
