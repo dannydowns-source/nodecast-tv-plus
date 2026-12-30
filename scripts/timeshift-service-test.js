@@ -36,6 +36,8 @@ async function main() {
     assert.equal(config.windowMinutes, 120, 'The configured rolling window must never exceed 120 minutes.');
     assert.equal(config.windowSeconds, 7200);
     assert.equal(config.idleStopMs, 1500);
+    assert.equal(config.maxActiveCaptures, 4);
+    assert.equal(config.maxCaptureBytes, 20 * 1024 * 1024 * 1024);
 
     const args = buildFfmpegArgs({
         url: 'https://provider.example/live/user/pass/99.m3u8',
@@ -118,6 +120,7 @@ async function main() {
         assert.equal(await service.getSegmentPath({
             captureId: viewerOne.captureId,
             viewerId: 2,
+            viewerLeaseId: viewerTwo.viewerLeaseId,
             segmentName: '../secret.ts'
         }), null);
 
