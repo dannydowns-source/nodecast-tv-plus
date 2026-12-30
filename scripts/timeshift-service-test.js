@@ -62,6 +62,11 @@ async function main() {
     assert.equal(parsed.segmentCount, 1);
     assert.equal(parsed.bufferStartMs, startedAt);
     assert.equal(parsed.liveEdgeMs, startedAt + 4000);
+    assert.equal(
+        parsePlaylistWindow(playlist.replace('seg1234567890.ts', '/var/tmp/capture/seg1234567890.ts')).segmentCount,
+        1,
+        'Absolute FFmpeg segment paths must normalize to safe local segment names.'
+    );
 
     const rootDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-test-'));
     const persisted = [];
