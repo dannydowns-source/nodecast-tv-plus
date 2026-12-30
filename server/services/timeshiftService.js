@@ -487,6 +487,13 @@ function createTimeshiftService(dependencies = {}) {
         return statusOf(capture);
     }
 
+    async function removeCaptureStorage(capture) {
+        await fs.rm(path.join(rootDirectory, capture.key), { recursive: true, force: true });
+        const db = getDb();
+        db.prepare('DELETE FROM timeshift_segments WHERE capture_key = ?').run(capture.key);
+        db.prepare('DELETE FROM timeshift_captures WHERE capture_key = ?').run(capture.key);
+    }
+
     async function stopCapture(capture, reason) {
         if (capture.stopping) return;
         capture.stopping = true;
@@ -527,6 +534,7 @@ function createTimeshiftService(dependencies = {}) {
             return;
         }
         if (captures.get(capture.key) === capture) captures.delete(capture.key);
+        if (reason === 'idle') await removeCaptureStorage(capture);
     }
 
     async function getStatus({ captureId, viewerId, viewerLeaseId } = {}) {
@@ -570,10 +578,9 @@ function createTimeshiftService(dependencies = {}) {
 
         const db = getDb();
         const staleRows = db.prepare('SELECT capture_key FROM timeshift_captures WHERE source_id = ?').all(normalizedSourceId);
-        await Promise.all(staleRows.map(row => fs.rm(
-            path.join(rootDirectory, row.capture_key),
-            { recursive: true, force: true }
-        )));
+        await Promise.all(staleRows.map(row => /^[a-f0-9]{64}$/.test(row.capture_key)
+            ? fs.rm(path.join(rootDirectory, row.capture_key), { recursive: true, force: true })
+            : Promise.resolve()));
         db.prepare('DELETE FROM timeshift_segments WHERE capture_key IN (SELECT capture_key FROM timeshift_captures WHERE source_id = ?)').run(normalizedSourceId);
         db.prepare('DELETE FROM timeshift_captures WHERE source_id = ?').run(normalizedSourceId);
         return matching.length;
