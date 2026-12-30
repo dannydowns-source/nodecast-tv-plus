@@ -269,6 +269,106 @@ async function main() {
         fs.rmSync(recoveryRoot, { recursive: true, force: true });
     }
 
+    // A persisted playlist with a missing segment must not be exposed; start a clean generation.
+    const damagedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-damaged-'));
+    const damagedGeneration = '123e4567-e89b-12d3-a456-426614174000';
+    let damagedSpawnArgs;
+    const damagedService = createTimeshiftService({
+        loadCaptureRecord: captureKey => ({
+            capture_key: captureKey,
+            source_id: 49,
+            connection_revision: 1,
+            source_type: 'm3u',
+            item_id: 'channel-damaged',
+            generation_id: damagedGeneration,
+            directory_name: captureKey,
+            started_at: startedAt
+        }),
+        getSource: async () => ({
+            id: 49,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: 1,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async () => ({
+            item_id: 'channel-damaged',
+            stream_url: 'https://provider.example/live/damaged.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: damagedRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: (_command, args) => {
+            damagedSpawnArgs = args;
+            return new FakeChild();
+        }
+    });
+    try {
+        const damagedKey = (await damagedService.attachChannel({
+            sourceId: 49,
+            itemId: 'channel-damaged',
+            viewerId: 11
+        })).captureId;
+        const replacement = damagedService._captures.get(damagedKey);
+        assert.notEqual(replacement.generationId, damagedGeneration, 'A damaged saved playlist must start a new generation.');
+        assert.equal(replacement.segmentCount, 0, 'Missing saved segments must not be advertised as seekable.');
+        assert.ok(damagedSpawnArgs, 'A clean replacement capture must start after recovery is rejected.');
+    } finally {
+        await damagedService.shutdown();
+        fs.rmSync(damagedRoot, { recursive: true, force: true });
+    }
+
+    // If the source revision changes during recovery, the stale recording must not start.
+    const changedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-changed-'));
+    let changedSourceReads = 0;
+    let changedSpawnCount = 0;
+    const changedService = createTimeshiftService({
+        loadCaptureRecord: captureKey => ({
+            capture_key: captureKey,
+            source_id: 50,
+            connection_revision: 1,
+            source_type: 'm3u',
+            item_id: 'channel-changed',
+            generation_id: recoveryGeneration,
+            directory_name: captureKey,
+            started_at: startedAt
+        }),
+        getSource: async () => ({
+            id: 50,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: ++changedSourceReads === 1 ? 1 : 2,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async () => ({
+            item_id: 'channel-changed',
+            stream_url: 'https://provider.example/live/changed.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: changedRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: () => {
+            changedSpawnCount += 1;
+            return new FakeChild();
+        }
+    });
+    try {
+        await assert.rejects(
+            changedService.attachChannel({ sourceId: 50, itemId: 'channel-changed', viewerId: 12 }),
+            /Source changed/
+        );
+        assert.equal(changedSpawnCount, 0, 'A persisted recording from an old source revision must never start FFmpeg.');
+    } finally {
+        await changedService.shutdown();
+        fs.rmSync(changedRoot, { recursive: true, force: true });
+    }
+
     // A reconnect can be in asynchronous directory creation when shutdown starts.
     // It must re-check lifecycle state before spawning a second FFmpeg process.
     const raceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-race-'));
