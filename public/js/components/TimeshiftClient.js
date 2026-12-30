@@ -62,8 +62,7 @@ class TimeshiftClient {
             const capture = this.capture;
             try {
                 const status = await this.request(
-                    capture.statusUrl + (capture.statusUrl.includes('?') ? '&' : '?')
-                        + 'leaseId=' + encodeURIComponent(capture.viewerLeaseId)
+capture.statusUrl
                 );
                 if (this.capture !== capture) return;
                 Object.assign(this.capture, status);
