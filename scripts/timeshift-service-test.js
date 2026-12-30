@@ -46,7 +46,7 @@ async function main() {
     });
     assert.equal(args[args.indexOf('-hls_list_size') + 1], '1800');
     assert.ok(args.includes('-protocol_whitelist'), 'FFmpeg inputs must use the media network checkpoint protocol policy.');
-    assert.ok(args.includes('delete_segments+omit_endlist+program_date_time+temp_file'));
+    assert.ok(args.includes('append_list+delete_segments+omit_endlist+program_date_time+temp_file'), 'Reconnects must append to the existing rolling playlist.');
     assert.equal(args[args.length - 1], path.join('/tmp/nodecast-timeshift', 'index.m3u8'));
 
     const startedAt = Date.now() - 4000;
@@ -144,6 +144,64 @@ async function main() {
     } finally {
         await service.shutdown();
         fs.rmSync(rootDirectory, { recursive: true, force: true });
+    }
+
+    // Upstream reconnects must keep the same generation, directory, and pre-existing segments.
+    const reconnectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-reconnect-'));
+    const reconnectTimers = [];
+    const reconnectChildren = [];
+    const reconnectArgs = [];
+    let secondSpawn;
+    const secondSpawnStarted = new Promise(resolve => { secondSpawn = resolve; });
+    const reconnectService = createTimeshiftService({
+        getSource: async () => ({
+            id: 47,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: 1,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async (_sourceId, itemId) => ({
+            item_id: itemId,
+            stream_url: 'https://provider.example/live/' + itemId + '.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: reconnectRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        setTimeout: callback => {
+            reconnectTimers.push(callback);
+            return { unref() {} };
+        },
+        clearTimeout: () => {},
+        spawnTool: (_command, spawnArgs) => {
+            reconnectArgs.push(spawnArgs);
+            const child = new FakeChild();
+            reconnectChildren.push(child);
+            if (reconnectChildren.length === 2) secondSpawn();
+            return child;
+        }
+    });
+    try {
+        const lease = await reconnectService.attachChannel({ sourceId: 47, itemId: 'channel-reconnect', viewerId: 9 });
+        const capture = reconnectService._captures.get(lease.captureId);
+        const originalGeneration = capture.generationId;
+        const originalDirectory = capture.directory;
+        const preservedSegment = path.join(originalDirectory, 'seg1234567890.ts');
+        fs.writeFileSync(preservedSegment, 'pre-reconnect-segment');
+        reconnectChildren[0].emit('close', 1);
+        assert.equal(reconnectTimers.length, 1, 'An upstream interruption must schedule a reconnect.');
+        reconnectTimers[0]();
+        await secondSpawnStarted;
+        assert.equal(capture.generationId, originalGeneration, 'Reconnect must retain the active recording generation.');
+        assert.equal(capture.directory, originalDirectory, 'Reconnect must reuse the existing recording directory.');
+        assert.equal(fs.readFileSync(preservedSegment, 'utf8'), 'pre-reconnect-segment', 'Reconnect must not erase segments captured before the interruption.');
+        assert.ok(reconnectArgs[1].includes('append_list+delete_segments+omit_endlist+program_date_time+temp_file'), 'The resumed FFmpeg process must append to the rolling playlist.');
+    } finally {
+        await reconnectService.shutdown();
+        fs.rmSync(reconnectRoot, { recursive: true, force: true });
     }
 
     // A reconnect can be in asynchronous directory creation when shutdown starts.
