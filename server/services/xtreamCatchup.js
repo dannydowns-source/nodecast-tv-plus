@@ -3,7 +3,7 @@ const { authorizeMediaUrl } = require('./mediaAccess');
 async function resolveXtreamArchive(resolved, input, now = Date.now(), authorize = authorizeMediaUrl) {
     const {source,channel}=resolved;
     if(source.type!=='xtream') throw new Error('Xtream archive required');
-    const metadata=typeof channel.raw_data==='string'?JSON.parse(channel.raw_data):channel.raw_data || {};
+    const metadata=typeof (channel.data ?? channel.raw_data)==='string'?JSON.parse(channel.raw_data):(channel.data ?? channel.raw_data) || {};
     const enabled=channel.tv_archive ?? metadata.tv_archive;
     const advertised=Number(channel.tv_archive_duration ?? metadata.tv_archive_duration);
     if(![true,1,'1'].includes(enabled) || !Number.isFinite(advertised) || advertised<=0) throw new Error('Archive unavailable');
