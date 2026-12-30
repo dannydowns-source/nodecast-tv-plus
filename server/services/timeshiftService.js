@@ -1,0 +1,462 @@
+'use strict';
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { sources, sourceConnectionRevision, dataDir } = require('../db');
+const { getDb } = require('../db/sqlite');
+const { authorizeMediaUrl } = require('./mediaAccess');
+const { spawnMediaTool } = require('./mediaToolNetwork');
+const { resolveFFmpegPath } = require('./ffmpegBinary');
+const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
+const { createCaptureKey } = require('./timeshiftIdentity');
+
+const SEGMENT_SECONDS = 4;
+const DEFAULT_WINDOW_MINUTES = 120;
+const MAX_WINDOW_MINUTES = 120;
+const DEFAULT_IDLE_STOP_MS = 60_000;
+const SEGMENT_NAME_PATTERN = /^seg\d{6,12}\.ts$/;
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+function boundedInteger(value, fallback, maximum) {
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) return fallback;
+    return Math.min(parsed, maximum);
+}
+
+function getTimeshiftConfig(environment = process.env) {
+    const windowMinutes = boundedInteger(
+        environment.NODECAST_TIMESHIFT_WINDOW_MINUTES,
+        DEFAULT_WINDOW_MINUTES,
+        MAX_WINDOW_MINUTES
+    );
+    const idleStopMs = boundedInteger(
+        environment.NODECAST_TIMESHIFT_IDLE_STOP_MS,
+        DEFAULT_IDLE_STOP_MS,
+        10 * 60 * 1000
+    );
+    return Object.freeze({
+        windowMinutes,
+        windowSeconds: windowMinutes * 60,
+        idleStopMs
+    });
+}
+
+function buildFfmpegArgs(options = {}) {
+    const directory = options.directory;
+    const url = options.url;
+    const windowSeconds = options.windowSeconds || DEFAULT_WINDOW_MINUTES * 60;
+    const playlistPath = path.join(directory, 'index.m3u8');
+    const segmentPattern = path.join(directory, 'seg%010d.ts');
+    const listSize = Math.ceil(windowSeconds / SEGMENT_SECONDS);
+    return [
+        '-hide_banner', '-nostdin', '-y', '-loglevel', 'error',
+        '-user_agent', USER_AGENT,
+        '-rw_timeout', '15000000',
+        '-protocol_whitelist', FFMPEG_PROTOCOL_WHITELIST,
+        '-i', url,
+        '-map', '0:v?', '-map', '0:a?', '-c', 'copy',
+        '-f', 'hls',
+        '-hls_time', String(SEGMENT_SECONDS),
+        '-hls_list_size', String(listSize),
+        '-hls_delete_threshold', '2',
+        '-hls_start_number_source', 'epoch',
+        '-hls_flags', 'delete_segments+omit_endlist+program_date_time+temp_file',
+        '-hls_segment_filename', segmentPattern,
+        playlistPath
+    ];
+}
+
+function safeErrorCode(error) {
+    const code = String(error && error.code || '').toUpperCase();
+    return /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'CAPTURE_PROCESS_ERROR';
+}
+
+function parsePlaylistWindow(playlist) {
+    if (typeof playlist !== 'string') return null;
+    const lines = playlist.split(/\r?\n/);
+    let duration = null;
+    let programTime = null;
+    let bufferStartMs = null;
+    let liveEdgeMs = null;
+    let segmentCount = 0;
+
+    for (const line of lines) {
+        if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) {
+            const parsed = Date.parse(line.slice(25));
+            programTime = Number.isFinite(parsed) ? parsed : null;
+        } else if (line.startsWith('#EXTINF:')) {
+            const parsed = Number.parseFloat(line.slice(8));
+            duration = Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : null;
+        } else if (line && !line.startsWith('#') && SEGMENT_NAME_PATTERN.test(line.trim())) {
+            segmentCount += 1;
+            if (programTime !== null && duration !== null) {
+                if (bufferStartMs === null) bufferStartMs = programTime;
+                liveEdgeMs = programTime + duration;
+                programTime += duration;
+            }
+            duration = null;
+        }
+    }
+    return { segmentCount, bufferStartMs, liveEdgeMs };
+}
+
+function createTimeshiftService(dependencies = {}) {
+    const getSource = dependencies.getSource || (id => sources.getById(id));
+    const getChannel = dependencies.getChannel || ((sourceId, itemId) => getDb().prepare(
+        'SELECT item_id, stream_url FROM playlist_items WHERE source_id = ? AND type = ? AND item_id = ? LIMIT 1'
+    ).get(sourceId, 'live', itemId));
+    const authorizeUrl = dependencies.authorizeUrl || authorizeMediaUrl;
+    const spawnTool = dependencies.spawnTool || spawnMediaTool;
+    const ffmpegPath = dependencies.ffmpegPath === undefined ? resolveFFmpegPath().path : dependencies.ffmpegPath;
+    const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
+    const config = dependencies.config || getTimeshiftConfig();
+    const now = dependencies.now || Date.now;
+    const persist = dependencies.persist || (() => {});
+    const schedule = dependencies.setTimeout || setTimeout;
+    const cancel = dependencies.clearTimeout || clearTimeout;
+    const captures = new Map();
+    const pending = new Map();
+    let shuttingDown = false;
+
+    function statusOf(capture) {
+        return {
+            captureId: capture.key,
+            state: capture.state,
+            startedAt: capture.startedAt,
+            viewerCount: capture.viewers.size,
+            bufferStartMs: capture.bufferStartMs,
+            liveEdgeMs: capture.liveEdgeMs,
+            segmentCount: capture.segmentCount,
+            errorCode: capture.errorCode || null
+        };
+    }
+
+    function save(capture) {
+        persist({
+            captureKey: capture.key,
+            sourceId: capture.sourceId,
+            connectionRevision: capture.connectionRevision,
+            sourceType: capture.sourceType,
+            itemId: capture.itemId,
+            generationId: capture.generationId,
+            state: capture.state,
+            startedAt: capture.startedAt,
+            updatedAt: now(),
+            errorCode: capture.errorCode || null
+        });
+    }
+
+    async function refreshPlaylist(capture) {
+        if (capture.stopping || captures.get(capture.key) !== capture || !capture.playlistPath) return;
+        try {
+            const playlist = await fs.readFile(capture.playlistPath, 'utf8');
+            const parsed = parsePlaylistWindow(playlist);
+            if (!parsed || parsed.segmentCount < 1) return;
+            Object.assign(capture, parsed);
+            if (capture.state === 'warming_up' || capture.state === 'reconnecting') {
+                capture.state = 'live';
+                capture.errorCode = null;
+                capture.reconnectAttempt = 0;
+                save(capture);
+            }
+        } catch {
+            // The playlist is created asynchronously by FFmpeg during warmup.
+        }
+    }
+
+    function handleProcessEnd(capture, error) {
+        if (capture.processEnded || capture.stopping || shuttingDown || captures.get(capture.key) !== capture) return;
+        capture.processEnded = true;
+        capture.child = null;
+        capture.errorCode = error ? safeErrorCode(error) : 'UPSTREAM_ENDED';
+        capture.state = 'reconnecting';
+        save(capture);
+        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
+        capture.monitorTimer = null;
+        capture.reconnectAttempt += 1;
+        const delay = Math.min(3000 * (2 ** Math.min(capture.reconnectAttempt - 1, 4)), 30000);
+        capture.restartTimer = schedule(() => {
+            capture.restartTimer = null;
+            startProcess(capture).catch(() => {
+                capture.state = 'reconnecting';
+                capture.errorCode = 'CAPTURE_RESTART_FAILED';
+                save(capture);
+            });
+        }, delay);
+        capture.restartTimer.unref && capture.restartTimer.unref();
+    }
+
+    async function startProcess(capture) {
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
+        if (!ffmpegPath) {
+            capture.state = 'unavailable';
+            capture.errorCode = 'FFMPEG_NOT_AVAILABLE';
+            save(capture);
+            return;
+        }
+
+        capture.generationId = crypto.randomUUID();
+        const directory = path.join(rootDirectory, capture.key, capture.generationId);
+        await fs.mkdir(directory, { recursive: true });
+        capture.directory = directory;
+        capture.playlistPath = path.join(directory, 'index.m3u8');
+        capture.state = capture.reconnectAttempt > 0 ? 'reconnecting' : 'warming_up';
+        capture.errorCode = null;
+        capture.processEnded = false;
+        save(capture);
+
+        let child;
+        try {
+            child = spawnTool(ffmpegPath, buildFfmpegArgs({
+                url: capture.mediaUrl,
+                directory,
+                windowSeconds: config.windowSeconds
+            }), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+        } catch (error) {
+            handleProcessEnd(capture, error);
+            return;
+        }
+        capture.child = child;
+        if (child.stderr && typeof child.stderr.on === 'function') {
+            child.stderr.on('data', () => {
+                // FFmpeg stderr may contain provider URLs and credentials; never log it.
+            });
+        }
+        child.once('error', error => handleProcessEnd(capture, error));
+        child.once('close', code => {
+            const error = code === 0 ? null : Object.assign(new Error('FFmpeg exited'), {
+                code: 'FFMPEG_EXIT_' + String(code === null ? 'SIGNAL' : code)
+            });
+            handleProcessEnd(capture, error);
+        });
+        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
+        capture.monitorTimer = setInterval(() => refreshPlaylist(capture).catch(() => {}), 1000);
+        capture.monitorTimer.unref && capture.monitorTimer.unref();
+    }
+
+    async function resolveChannel(sourceIdValue, itemIdValue) {
+        const sourceId = Number(sourceIdValue);
+        if (!Number.isSafeInteger(sourceId) || sourceId < 1) {
+            const error = new Error('Valid sourceId required');
+            error.statusCode = 400;
+            throw error;
+        }
+        if (typeof itemIdValue !== 'string' || !itemIdValue.trim() || itemIdValue.length > 512) {
+            const error = new Error('Valid channel itemId required');
+            error.statusCode = 400;
+            throw error;
+        }
+
+        const source = await getSource(sourceId);
+        if (!source || !source.enabled || !['xtream', 'm3u'].includes(source.type)) {
+            const error = new Error('Live TV source is unavailable');
+            error.statusCode = 404;
+            throw error;
+        }
+        if (source.contentVisibility && source.contentVisibility.live === false) {
+            const error = new Error('Live TV is disabled for this source');
+            error.statusCode = 404;
+            throw error;
+        }
+
+        const channel = await getChannel(sourceId, itemIdValue);
+        if (!channel) {
+            const error = new Error('Channel not found');
+            error.statusCode = 404;
+            throw error;
+        }
+
+        let mediaUrl;
+        if (source.type === 'xtream') {
+            const baseUrl = String(source.url || '').replace(/\/+$/, '');
+            mediaUrl = baseUrl + '/live/' + encodeURIComponent(source.username || '')
+                + '/' + encodeURIComponent(source.password || '')
+                + '/' + encodeURIComponent(channel.item_id) + '.m3u8';
+        } else {
+            mediaUrl = channel.stream_url;
+        }
+        const authorizedUrl = await authorizeUrl(mediaUrl);
+        const connectionRevision = sourceConnectionRevision(source);
+        const key = createCaptureKey({
+            sourceId,
+            connectionRevision,
+            sourceType: source.type,
+            itemId: String(channel.item_id),
+            streamUrl: source.type === 'm3u' ? authorizedUrl : undefined
+        });
+        return { sourceId, source, channel, mediaUrl: authorizedUrl, connectionRevision, key };
+    }
+
+    async function createCapture(resolved, viewerId) {
+        const capture = {
+            key: resolved.key,
+            sourceId: resolved.sourceId,
+            connectionRevision: resolved.connectionRevision,
+            sourceType: resolved.source.type,
+            itemId: String(resolved.channel.item_id),
+            mediaUrl: resolved.mediaUrl,
+            generationId: null,
+            directory: null,
+            playlistPath: null,
+            state: 'warming_up',
+            startedAt: now(),
+            viewers: new Set([String(viewerId)]),
+            child: null,
+            monitorTimer: null,
+            restartTimer: null,
+            idleTimer: null,
+            reconnectAttempt: 0,
+            processEnded: false,
+            stopping: false,
+            errorCode: null,
+            bufferStartMs: null,
+            liveEdgeMs: null,
+            segmentCount: 0
+        };
+        await fs.mkdir(path.join(rootDirectory, capture.key), { recursive: true });
+        captures.set(capture.key, capture);
+        save(capture);
+        await startProcess(capture);
+        return capture;
+    }
+
+    async function attachChannel({ sourceId, itemId, viewerId } = {}) {
+        if (shuttingDown) {
+            const error = new Error('Timeshift service is shutting down');
+            error.statusCode = 503;
+            throw error;
+        }
+        if (viewerId === undefined || viewerId === null || String(viewerId).length > 128) {
+            const error = new Error('Authenticated viewer required');
+            error.statusCode = 401;
+            throw error;
+        }
+        const resolved = await resolveChannel(sourceId, itemId);
+        const viewerKey = String(viewerId);
+        let capture = captures.get(resolved.key);
+        if (!capture || capture.stopping || ['failed', 'stopped', 'unavailable'].includes(capture.state)) {
+            let promise = pending.get(resolved.key);
+            if (!promise) {
+                promise = createCapture(resolved, viewerKey).finally(() => pending.delete(resolved.key));
+                pending.set(resolved.key, promise);
+            }
+            capture = await promise;
+        }
+        capture.viewers.add(viewerKey);
+        if (capture.idleTimer) {
+            cancel(capture.idleTimer);
+            capture.idleTimer = null;
+        }
+        return statusOf(capture);
+    }
+
+    function requireViewer(captureId, viewerId) {
+        const capture = captures.get(String(captureId));
+        if (!capture || capture.stopping || !capture.viewers.has(String(viewerId))) {
+            const error = new Error('Timeshift capture not found');
+            error.statusCode = 404;
+            throw error;
+        }
+        return capture;
+    }
+
+    async function detachViewer({ captureId, viewerId } = {}) {
+        const capture = requireViewer(captureId, viewerId);
+        capture.viewers.delete(String(viewerId));
+        if (capture.viewers.size === 0 && !capture.idleTimer) {
+            capture.idleTimer = schedule(() => {
+                capture.idleTimer = null;
+                if (capture.viewers.size === 0) stopCapture(capture, 'idle').catch(() => {});
+            }, config.idleStopMs);
+            capture.idleTimer.unref && capture.idleTimer.unref();
+        }
+        return statusOf(capture);
+    }
+
+    async function stopCapture(capture, reason) {
+        if (capture.stopping) return;
+        capture.stopping = true;
+        if (capture.idleTimer) cancel(capture.idleTimer);
+        if (capture.restartTimer) cancel(capture.restartTimer);
+        if (capture.monitorTimer) clearInterval(capture.monitorTimer);
+        capture.idleTimer = null;
+        capture.restartTimer = null;
+        capture.monitorTimer = null;
+        const child = capture.child;
+        capture.child = null;
+        if (child && child.exitCode === null) {
+            await new Promise(resolve => {
+                let settled = false;
+                let forceTimer;
+                const finish = () => {
+                    if (settled) return;
+                    settled = true;
+                    if (forceTimer) cancel(forceTimer);
+                    resolve();
+                };
+                child.once('close', finish);
+                child.kill('SIGTERM');
+                forceTimer = schedule(() => {
+                    if (child.exitCode === null) child.kill('SIGKILL');
+                    finish();
+                }, 3000);
+                forceTimer.unref && forceTimer.unref();
+            });
+        }
+        capture.state = reason === 'shutdown' ? 'interrupted' : 'stopped';
+        capture.errorCode = null;
+        save(capture);
+        if (captures.get(capture.key) === capture) captures.delete(capture.key);
+    }
+
+    async function getStatus({ captureId, viewerId } = {}) {
+        const capture = requireViewer(captureId, viewerId);
+        await refreshPlaylist(capture);
+        return statusOf(capture);
+    }
+
+    async function getPlaylist({ captureId, viewerId } = {}) {
+        const capture = requireViewer(captureId, viewerId);
+        if (!capture.playlistPath) return null;
+        try {
+            return await fs.readFile(capture.playlistPath, 'utf8');
+        } catch {
+            return null;
+        }
+    }
+
+    async function getSegmentPath({ captureId, viewerId, segmentName } = {}) {
+        const capture = requireViewer(captureId, viewerId);
+        if (typeof segmentName !== 'string' || !SEGMENT_NAME_PATTERN.test(segmentName)) return null;
+        const directory = path.resolve(capture.directory || '');
+        const file = path.resolve(directory, segmentName);
+        if (!file.startsWith(directory + path.sep)) return null;
+        try {
+            const stat = await fs.stat(file);
+            return stat.isFile() ? file : null;
+        } catch {
+            return null;
+        }
+    }
+
+    async function shutdown() {
+        shuttingDown = true;
+        await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
+    }
+
+    return { attachChannel, detachViewer, getStatus, getPlaylist, getSegmentPath, shutdown, _captures: captures };
+}
+
+const instance = createTimeshiftService();
+
+module.exports = {
+    DEFAULT_WINDOW_MINUTES,
+    MAX_WINDOW_MINUTES,
+    SEGMENT_SECONDS,
+    buildFfmpegArgs,
+    createTimeshiftService,
+    getTimeshiftConfig,
+    parsePlaylistWindow,
+    ...instance
+};
