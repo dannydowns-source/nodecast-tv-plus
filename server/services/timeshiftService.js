@@ -339,7 +339,7 @@ function createTimeshiftService(dependencies = {}) {
         return { sourceId, source, channel, mediaUrl: authorizedUrl, connectionRevision, key };
     }
 
-    async function createCapture(resolved, viewerId) {
+    async function createCapture(resolved) {
         const capture = {
             key: resolved.key,
             sourceId: resolved.sourceId,
@@ -352,7 +352,7 @@ function createTimeshiftService(dependencies = {}) {
             playlistPath: null,
             state: 'warming_up',
             startedAt: now(),
-            viewers: new Set([String(viewerId)]),
+            viewers: new Map(),
             child: null,
             monitorTimer: null,
             quotaTimer: null,
@@ -387,6 +387,7 @@ function createTimeshiftService(dependencies = {}) {
         }
         const resolved = await resolveChannel(sourceId, itemId);
         const viewerKey = String(viewerId);
+        const viewerLeaseId = crypto.randomUUID();
         let capture = captures.get(resolved.key);
         if (!capture || capture.stopping || ['failed', 'stopped', 'unavailable'].includes(capture.state)) {
             if (!pending.has(resolved.key) && captures.size + pending.size >= config.maxActiveCaptures) {
@@ -396,22 +397,22 @@ function createTimeshiftService(dependencies = {}) {
             }
             let promise = pending.get(resolved.key);
             if (!promise) {
-                promise = createCapture(resolved, viewerKey).finally(() => pending.delete(resolved.key));
+                promise = createCapture(resolved).finally(() => pending.delete(resolved.key));
                 pending.set(resolved.key, promise);
             }
             capture = await promise;
         }
-        capture.viewers.add(viewerKey);
+        capture.viewers.set(viewerLeaseId, viewerKey);
         if (capture.idleTimer) {
             cancel(capture.idleTimer);
             capture.idleTimer = null;
         }
-        return statusOf(capture);
+        return { ...statusOf(capture), viewerLeaseId };
     }
 
-    function requireViewer(captureId, viewerId) {
+    function requireViewer(captureId, viewerId, viewerLeaseId) {
         const capture = captures.get(String(captureId));
-        if (!capture || capture.stopping || !capture.viewers.has(String(viewerId))) {
+        if (!capture || capture.stopping || capture.viewers.get(String(viewerLeaseId)) !== String(viewerId)) {
             const error = new Error('Timeshift capture not found');
             error.statusCode = 404;
             throw error;
@@ -419,9 +420,9 @@ function createTimeshiftService(dependencies = {}) {
         return capture;
     }
 
-    async function detachViewer({ captureId, viewerId } = {}) {
-        const capture = requireViewer(captureId, viewerId);
-        capture.viewers.delete(String(viewerId));
+    async function detachViewer({ captureId, viewerId, viewerLeaseId } = {}) {
+        const capture = requireViewer(captureId, viewerId, viewerLeaseId);
+        capture.viewers.delete(String(viewerLeaseId));
         if (capture.viewers.size === 0 && !capture.idleTimer) {
             capture.idleTimer = schedule(() => {
                 capture.idleTimer = null;
@@ -474,14 +475,14 @@ function createTimeshiftService(dependencies = {}) {
         if (captures.get(capture.key) === capture) captures.delete(capture.key);
     }
 
-    async function getStatus({ captureId, viewerId } = {}) {
-        const capture = requireViewer(captureId, viewerId);
+    async function getStatus({ captureId, viewerId, viewerLeaseId } = {}) {
+        const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         await refreshPlaylist(capture);
         return statusOf(capture);
     }
 
-    async function getPlaylist({ captureId, viewerId } = {}) {
-        const capture = requireViewer(captureId, viewerId);
+    async function getPlaylist({ captureId, viewerId, viewerLeaseId } = {}) {
+        const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         if (!capture.playlistPath) return null;
         try {
             return await fs.readFile(capture.playlistPath, 'utf8');
@@ -490,8 +491,8 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
-    async function getSegmentPath({ captureId, viewerId, segmentName } = {}) {
-        const capture = requireViewer(captureId, viewerId);
+    async function getSegmentPath({ captureId, viewerId, viewerLeaseId, segmentName } = {}) {
+        const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         if (!capture.directory || typeof segmentName !== 'string' || !SEGMENT_NAME_PATTERN.test(segmentName)) return null;
         const directory = path.resolve(capture.directory);
         const file = path.resolve(directory, segmentName);
