@@ -78,8 +78,9 @@ router.get('/:captureId/playlist', async (req, res) => {
         const rewritten = playlist.split(/\r?\n/).map(line => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#')) return line;
-            if (!/^seg\d{6,12}\.ts$/.test(trimmed)) return '';
-            return withBasePath(base + encodeURIComponent(trimmed) + leaseQuery, requestBasePath(req));
+            const segmentName = trimmed.split(/[\\/]/).pop();
+            if (!/^seg\d{6,12}\.ts$/.test(segmentName)) return '';
+            return withBasePath(base + encodeURIComponent(segmentName) + leaseQuery, requestBasePath(req));
         }).join('\n');
 
         res.set('Cache-Control', 'no-store')
