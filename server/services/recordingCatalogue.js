@@ -46,6 +46,36 @@ class RecordingCatalogue {
             return { ...row };
         });
     }
+    // Internal recorder lifecycle; never expose directly as a client mutation.
+    transition(id, expected, next, sizeBytes = 0) {
+        const allowed = { pending: ['recording', 'failed'], recording: ['completed', 'failed'] };
+        if (!allowed[expected]?.includes(next) || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0)
+            throw new Error('Invalid recording transition');
+        return this.transaction(async rows => {
+            const row = rows.find(item => item.id === id);
+            if (!row || row.state !== expected) throw new Error('Recording state changed');
+            if (next === 'completed') {
+                const filename = this.mediaPath(id);
+                const stat = await fs.lstat(filename);
+                if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0)
+                    throw new Error('Invalid recording media');
+                sizeBytes = stat.size;
+            }
+            row.state = next;
+            row.sizeBytes = sizeBytes;
+            row.updatedAt = Date.now();
+            return { ...row };
+        });
+    }
+    mediaPath(id) {
+        if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+            throw new Error('Invalid recording ID');
+        return path.join(this.directory, id + '.ts');
+    }
+    async listFor(actor) {
+        if (!actor || actor.id == null) throw new Error('Authentication required');
+        return (await this.read()).filter(row => actor.role === 'admin' || row.ownerId === actor.id);
+    }
     setProtected(id, value, actor) {
         if (typeof value !== 'boolean' || !actor || actor.id == null) throw new Error('Invalid protection request');
         return this.transaction(rows => {
