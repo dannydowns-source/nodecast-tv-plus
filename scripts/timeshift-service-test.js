@@ -215,6 +215,49 @@ async function main() {
         fs.rmSync(raceRoot, { recursive: true, force: true });
     }
 
+    // A source can change while its initial capture directory is being created.
+    // Revalidate the source revision before registering or spawning the capture.
+    const staleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-stale-'));
+    let sourceReads = 0;
+    let staleSpawnCount = 0;
+    const staleService = createTimeshiftService({
+        getSource: async () => {
+            sourceReads += 1;
+            return {
+                id: 46,
+                type: 'm3u',
+                enabled: true,
+                connectionRevision: sourceReads === 1 ? 1 : 2,
+                contentVisibility: { live: true }
+            };
+        },
+        getChannel: async (_sourceId, itemId) => ({
+            item_id: itemId,
+            stream_url: 'https://provider.example/live/' + itemId + '.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: staleRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: () => {
+            staleSpawnCount += 1;
+            return new FakeChild();
+        }
+    });
+    try {
+        await assert.rejects(
+            staleService.attachChannel({ sourceId: 46, itemId: 'channel-stale', viewerId: 8 }),
+            /Source changed/
+        );
+        assert.equal(sourceReads, 2, 'The source must be re-read before a capture is registered.');
+        assert.equal(staleSpawnCount, 0, 'A capture for an outdated source revision must never start FFmpeg.');
+    } finally {
+        await staleService.shutdown();
+        fs.rmSync(staleRoot, { recursive: true, force: true });
+    }
+
     console.log('Timeshift service tests passed.');
 }
 
