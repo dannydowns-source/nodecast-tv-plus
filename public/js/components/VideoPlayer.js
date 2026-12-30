@@ -334,7 +334,10 @@ class VideoPlayer {
                 seek: document.getElementById('player-dvr-seek'),
                 goLive: document.getElementById('player-dvr-live'),
                 status: document.getElementById('player-dvr-status'),
-                row: document.getElementById('player-dvr-row')
+                row: document.getElementById('player-dvr-row'),
+                disk: document.getElementById('player-dvr-disk'),
+                diskMeter: document.getElementById('player-dvr-disk-meter'),
+                diskLabel: document.getElementById('player-dvr-disk-label')
             });
         }
 
