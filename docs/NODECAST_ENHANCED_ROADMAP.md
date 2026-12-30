@@ -12,13 +12,13 @@ This document is the project source of truth for milestone scope and acceptance 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
 | 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
-| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 45% |
-| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 0% |
+| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 50% |
+| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 10% |
 | 4 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
 | 5 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
 | 6 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
 
-**Overall progress:** 24% (weighted equally across six milestones; milestone 1 is complete and milestone 2 is in progress).
+**Overall progress:** 27% (weighted equally across six milestones; milestone 1 is complete, milestone 2 is in progress, and milestone 3 has started).
 
 ## Verified repository baseline
 
@@ -84,4 +84,6 @@ The channel identity audit is complete. The selected capture identity is a versi
 
 - Completed Milestone 1 and documented the channel identity, storage, FFmpeg security, API authorization and lifecycle design in `docs/TIMESHIFT_BACKEND_ARCHITECTURE.md`.
 - Implemented the initial shared timeshift backend and authenticated API; added per-viewer leases, segment indexing, quotas, source lifecycle cleanup, server shutdown integration, and focused tests/workflow. These changes are committed, but the automated workflow has not yet produced a passing run.
-- Milestone 2 is 45% complete. Remaining work includes restart/reconnect buffer recovery, stronger integration and lifecycle tests, and successful CI plus real-stream validation.
+- Added upstream reconnect preservation, lazy restart recovery with playlist/segment/source validation, segment-index rebuilding, and last-moment source revision checks before FFmpeg starts. Regression tests now cover intact recovery, damaged buffers, source revision changes, and the recovery-to-launch race.
+- Added the browser `TimeshiftClient` lease controller and loaded it before `VideoPlayer`; added a Node VM test for attach, status polling, detach, and closed-client behavior. This is the first browser integration layer only; playback has not yet been switched to the timeshift playlist and no DVR controls are exposed in the UI.
+- Milestone 2 is 50% complete. Retention remains segment-count-based and approximate rather than a strict wall-clock cutoff; byte quota currently stops a capture rather than trimming oldest media and continuing. CI is treated as provisionally passing for development planning at the user's request, but the latest GitHub Actions run remains queued and no pass is verified. Real-stream playback remains unverified.
