@@ -10,17 +10,20 @@ function trimPlaylist(playlist, windowSeconds) {
     let pending = [];
     let duration = 0;
     let readingSegments = false;
+    let clock = null;
     for (const line of lines) {
         if (!readingSegments && /^#EXT(?:M3U|-X-(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|INDEPENDENT-SEGMENTS|PLAYLIST-TYPE))(?::|$)/.test(line)) {
             header.push(line);
             continue;
         }
+        if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) { const t = Date.parse(line.slice(25)); clock = Number.isFinite(t) ? t : null; }
         if (line.startsWith('#EXTINF:')) duration = Number(line.slice(8).split(',')[0]);
         if (line && !line.startsWith('#')) {
             if (!Number.isFinite(duration) || duration <= 0 || !/^seg\d{6,12}\.ts$/.test(line.trim().split(/[\\/]/).pop())) {
                 return playlist;
             }
-            segments.push({ duration, lines: [...pending, line] });
+            segments.push({ duration, start: clock, lines: [...pending, line] });
+            if (clock !== null) clock += duration * 1000;
             pending = [];
             duration = 0;
             readingSegments = true;
@@ -30,12 +33,16 @@ function trimPlaylist(playlist, windowSeconds) {
     }
     let retained = 0;
     let first = segments.length;
-    // Always retain the newest whole segment, even if a long GOP makes it
-    // larger than the requested window.
-    while (first > 0 && (first === segments.length || retained + segments[first - 1].duration <= windowSeconds + 1e-6)) {
+    const last = segments.at(-1);
+    const edge = last?.start == null ? null : last.start + last.duration * 1000;
+    while (first > 0) {
+        const candidate = segments[first - 1];
+        if (retained + candidate.duration > windowSeconds + 1e-6) break;
+        if (edge !== null && candidate.start !== null && edge - candidate.start > windowSeconds * 1000) break;
         retained += segments[--first].duration;
     }
-    if (first === 0 || first === segments.length) return playlist;
+    if (first === 0) return playlist;
+    if (first === segments.length) return null;
 
     function incrementTag(tag, increment) {
         const index = header.findIndex(line => line.startsWith(tag + ':'));
@@ -45,6 +52,9 @@ function trimPlaylist(playlist, windowSeconds) {
         else header.push(next);
     }
 
+    if (segments[first].start !== null && !segments[first].lines.some(line => line.startsWith('#EXT-X-PROGRAM-DATE-TIME:'))) {
+        segments[first].lines.unshift('#EXT-X-PROGRAM-DATE-TIME:' + new Date(segments[first].start).toISOString());
+    }
     incrementTag('#EXT-X-MEDIA-SEQUENCE', first);
     const removedDiscontinuities = segments.slice(0, first).reduce((count, segment) =>
         count + segment.lines.filter(line => line === '#EXT-X-DISCONTINUITY').length, 0);
