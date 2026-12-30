@@ -42,8 +42,8 @@ The URL digest is an identity discriminator, not a security authorization mechan
 - Use SQLite for durable capture metadata and segment indexing; keep segment bytes on disk.
 - Enforce a configurable retention duration capped at 120 minutes, plus a separate disk quota. Duration and byte quota are independent safety limits.
 - Delete only segment files owned by the capture and verified to be inside its directory.
-- Use a generation-specific playlist and segment namespace. Never append a new FFmpeg process to a playlist containing stale or incomplete segments unless recovery has validated every referenced segment.
-- On startup, mark prior-process captures as interrupted, validate indexed files and playlists, and only expose segments proven complete. Initial implementation may start a fresh capture on demand rather than auto-resume every channel.
+- Use a generation-specific playlist and segment namespace. During an upstream reconnect, reuse the active generation and append to its rolling playlist. After a server restart, only append after validating the persisted source identity, playlist and every referenced segment; otherwise start a clean generation.
+- On startup, recover a prior capture lazily when a viewer attaches: match the persisted source revision and channel identity, validate the playlist and every referenced segment, then resume FFmpeg in append mode. If validation fails, do not expose the incomplete buffer; start a clean generation instead.
 - Multiple viewers attach to one capture record/process. Viewer detach decrements a reference/lease count; it does not stop capture while other viewers remain attached.
 - Apply an idle grace period before stopping a capture with no viewers, then clean up expired files deterministically.
 - Shutdown stops new capture starts, terminates active FFmpeg children, waits for bounded process exit, closes timers and persists final state.
@@ -54,7 +54,7 @@ The URL digest is an identity discriminator, not a security authorization mechan
 - Use `spawnMediaTool` so every FFmpeg network request, including HLS child resources and redirects, remains behind the outbound checkpoint.
 - Restrict allowed protocols and prefer stream copy/remux. Do not assume stream copy will work for every provider format.
 - Use short HLS segments and a rolling playlist sized to the configured duration. A separate retention sweep must enforce the hard time and disk bounds even if FFmpeg stalls or playlist behavior changes.
-- Treat provider disconnects, FFmpeg exits, timestamp resets and discontinuities as explicit state transitions. A reconnect starts a new generation or a correctly marked discontinuity; it must not silently splice unrelated timestamps.
+- Treat provider disconnects, FFmpeg exits, timestamp resets and discontinuities as explicit state transitions. Reconnects retain the generation and append playlist only after the existing buffer is known to be valid; inspect FFmpeg's emitted discontinuity and program-date-time behavior with real provider streams before claiming seamless seeking.
 - Only publish completed segments. Never serve a segment based solely on a client-supplied filename.
 
 ## API and authorization
