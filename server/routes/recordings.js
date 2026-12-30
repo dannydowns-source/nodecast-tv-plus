@@ -5,6 +5,8 @@ const { dataDir } = require('../db');
 const auth = require('../auth');
 const { PermanentRecorder } = require('../services/permanentRecorder');
 const { resolveChannel } = require('../services/timeshiftService');
+const { readRecordingStorage } = require('../services/recordingStoragePolicy');
+const fs = require('node:fs/promises');
 const router = express.Router();
 let recorder;
 function service() {
@@ -22,6 +24,14 @@ function handle(fn) {
 }
 router.get('/', handle(async (req,res) => {
     res.json(await service().catalogue.listFor(actor(req)));
+}));
+router.get('/storage', handle(async (req,res) => {
+    const s = service();
+    await fs.mkdir(s.catalogue.directory, { recursive:true });
+    const recordings = (await s.catalogue.read()).map(row => ({...row, inUse:s.catalogue.playback.has(row.id)}));
+    const disk = await readRecordingStorage(s.catalogue.directory, {...s.storage, recordings});
+    res.json({availablePercent:disk.availablePercent,totalBytes:disk.totalBytes,
+        availableBytes:disk.availableBytes, reserveBytes:disk.reserveBytes});
 }));
 router.post('/start', handle(async (req,res) => {
     const { sourceId, itemId, title, durationSeconds } = req.body || {};
