@@ -1,0 +1,19 @@
+#Requires -Version 5.1
+Add-Type -AssemblyName System.Windows.Forms
+$ErrorActionPreference='Stop'
+try {
+ if([System.Windows.Forms.MessageBox]::Show('Install NodeCast Enhanced for your Windows account?','NodeCast Setup','YesNo') -ne 'Yes'){return}
+ if(!(Get-Command node.exe -ErrorAction SilentlyContinue)){
+  if([System.Windows.Forms.MessageBox]::Show('Node.js is missing. Install Node.js LTS using Windows Package Manager?','Dependency setup','YesNo') -ne 'Yes'){return}
+  $winget=(Get-Command winget.exe -ErrorAction Stop).Source
+  & $winget install --id OpenJS.NodeJS.LTS --exact --source winget --accept-package-agreements --accept-source-agreements
+  if($LASTEXITCODE -ne 0){throw 'Node.js installation failed.'}
+  $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
+ }
+ $lan=[System.Windows.Forms.MessageBox]::Show('Enable access from Android TV and other devices on your private LAN? Requires administrator privileges.','Network setup','YesNo') -eq 'Yes'
+ & (Join-Path $PSScriptRoot 'Install-NodeCast.ps1') -EnableLan:$lan
+ [System.Windows.Forms.MessageBox]::Show('Installation finished. Open NodeCast at http://localhost:3000.','NodeCast Setup')
+} catch {
+ [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'Installation failed')
+ exit 1
+}
