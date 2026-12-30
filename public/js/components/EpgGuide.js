@@ -984,9 +984,9 @@ class EpgGuide {
      */
     archiveDays(channel) {
         if (!channel) return 0;
-        const enabled = channel.tv_archive === 1 || channel.tv_archive === '1' || channel.tv_archive === true
-            || (typeof channel.catchup === 'string' && !['','none','0'].includes(channel.catchup.toLowerCase()));
-        const days = Number(channel.tv_archive_duration ?? channel.catchupDays ?? channel['catchup-days']);
+        if (channel.sourceType !== 'xtream') return 0;
+        const enabled = [1, '1', true].includes(channel.tv_archive);
+        const days = Number(channel.tv_archive_duration);
         return enabled && Number.isFinite(days) && days > 0 ? Math.min(days, 30) : 0;
     }
     initProgrammePanel() {
@@ -1018,14 +1018,15 @@ class EpgGuide {
         const replay=panel.querySelector('#epg-replay');
         replay.disabled=!(stop<=now && this.archiveDays(channel) && start>=now-this.archiveDays(channel)*86400000);
         replay.onclick=async()=>{
-            const query=new URLSearchParams({startAt:String(start),endAt:String(stop),offsetMinutes:panel.querySelector('#epg-offset').value});
-            const days=Number(panel.querySelector('#epg-days').value);
-            if(days>0)query.set('days',String(days));
-            const url=NodeCastUrl.resolve('/api/proxy/archive/'+encodeURIComponent(channel.sourceId)+'/'+encodeURIComponent(channel.streamId ?? channel.id)+'?'+query);
+            const archiveRequest = { startAt: start, endAt: stop, offsetMinutes: Number(panel.querySelector('#epg-offset').value) };
+            const days = Number(panel.querySelector('#epg-days').value);
+            if (days > 0) archiveRequest.days = days;
             try {
                 window.app.navigateTo('live');
-                await window.app.player.play({...channel,name:data.title+' (Replay)',type:'archive'},url);
-            }catch{status.textContent='Replay could not start';}
+                await window.app.player.play({
+                    ...channel, name: data.title + ' (Replay)', type: 'archive', archiveRequest
+                }, null, { throwOnError: true });
+            } catch { status.textContent = 'Replay could not start'; }
         };
         const record = panel.querySelector('#epg-record-selected');
         record.textContent = start > now ? 'Schedule recording' : 'Record now';

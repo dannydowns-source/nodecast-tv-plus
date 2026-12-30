@@ -52,6 +52,7 @@ class VideoPlayer {
         window.addEventListener('pagehide', () => {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
+            void this.stopArchiveSession();
             this.timeshiftControls?.stop();
         });
 
@@ -1150,6 +1151,8 @@ class VideoPlayer {
 
             // Provider accounts often allow only one active stream. Ensure the
             // previous FFmpeg session is gone before beginning the next one.
+            await this.stopArchiveSession();
+            if (this._playId !== playId) return;
             await this.stopTranscodeSession();
             if (this._playId !== playId) return;
             this.stop({ keepPlaybackRequest: true, skipSessionCleanup: true });
@@ -1168,13 +1171,27 @@ class VideoPlayer {
             this.timeshiftControls?.render();
 
             if (channel?.type === 'archive') {
-                // Archive URLs are authenticated same-origin endpoints, not
-                // upstream URLs. Never send them to live probe/remux services.
-                this.getCaptionTracks().useNative();
-                this.video.src = streamUrl;
-                this.updateNowPlaying(channel);
-                this.updateTranscodeStatus('hidden');
-                await this.startVideoPlayback(playId);
+                // Server-side conversion only: no provider URL or live probe.
+                const fail = () => {
+                    if (this._playId !== playId) return;
+                    this.stop();
+                    this.showError('Replay is unavailable or conversion failed');
+                };
+                const client = this.archiveClient = new window.ArchiveClient({ onFailure: fail });
+                this.updateTranscodeStatus('transcoding', 'Preparing replay…');
+                try {
+                    const playlist = await client.start(channel.sourceId, channel.streamId ?? channel.id, channel.archiveRequest);
+                    if (this._playId !== playId || !playlist) return;
+                    this.currentUrl = playlist;
+                    this.updateNowPlaying(channel);
+                    this.showNowPlayingOverlay();
+                    this.updateTranscodeStatus('direct', 'Provider replay');
+                    this.playHls(playlist, { playId, archive: true, onFatal: fail });
+                } catch (error) {
+                    if (this._playId !== playId) return;
+                    fail();
+                    if (throwOnError) throw error;
+                }
                 return;
             }
 
@@ -1665,13 +1682,14 @@ class VideoPlayer {
         return support === 'probably' || support === 'maybe';
     }
 
-    createActiveHls(playId, timeshift = false) {
+    createActiveHls(playId, timeshift = false, archive = false) {
         this.audioRecovery?.dispose();
         const config = this.getHlsConfig();
-        if (timeshift) {
+        if (timeshift || archive) {
             config.liveMaxLatencyDurationCount = Infinity;
             config.maxLiveSyncPlaybackRate = 1;
         }
+        if (archive) config.startPosition = 0;
         const hls = this.hls = new Hls(config);
         const captions = this.getCaptionTracks();
         captions.bindHls(hls, Hls.Events);
@@ -1684,7 +1702,7 @@ class VideoPlayer {
     /**
      * Helper to play HLS stream (reduces duplication)
      */
-    playHls(url, { playId = this._playId, timeshift = false, onFatal = null } = {}) {
+    playHls(url, { playId = this._playId, timeshift = false, archive = false, onFatal = null } = {}) {
         this.audioRecovery?.dispose();
         this.audioRecovery = null;
         if (this.hls) {
@@ -1696,7 +1714,7 @@ class VideoPlayer {
         // but WebKit plays HLS playlists natively.
         if (!Hls.isSupported() && this.canPlayNativeHls()) {
             this.getCaptionTracks().useNative();
-            if (timeshift && onFatal) {
+            if (onFatal) {
                 this.video.addEventListener('error', () => {
                     if (this._playId === playId) onFatal();
                 }, { once: true, signal: this._playAbortController?.signal });
@@ -1709,7 +1727,8 @@ class VideoPlayer {
             return;
         }
 
-        const activeHls = this.createActiveHls(playId, timeshift);
+        if (!Hls.isSupported() && onFatal) { onFatal(); return; }
+        const activeHls = this.createActiveHls(playId, timeshift, archive);
         this.hls.loadSource(url);
         this.hls.attachMedia(this.video);
 
@@ -1738,7 +1757,7 @@ class VideoPlayer {
             if (data.fatal) {
                 // Simple error handling for forced HLS/transcode modes
                 this.reportBrowserPlaybackEvent('browser_playback_failed', 'hls_failed', playId);
-                if (timeshift && onFatal) {
+                if (onFatal) {
                     onFatal();
                     return;
                 }
@@ -1852,6 +1871,10 @@ class VideoPlayer {
     }
 
     async changePlaybackQuality(value) {
+        if (this.currentChannel?.type === 'archive' || this.timeshiftControls?.client) {
+            this.closeQualityMenu();
+            return;
+        }
         if (!PlaybackQuality.isValid(value) || value === this.playbackQuality || !this.sourceUrl || this.qualityChanging) {
             this.closeQualityMenu();
             return;
@@ -2056,6 +2079,23 @@ class VideoPlayer {
     /**
      * Stop playback
      */
+    async stopArchiveSession() {
+        const client = this.archiveClient;
+        if (client) {
+            this.archiveClient = null;
+            this.detachHlsPlayback();
+            this.video.pause();
+            this.video.removeAttribute('src');
+            this.video.load();
+            const pending = client.close();
+            this.archiveRelease = pending;
+            await pending;
+            if (this.archiveRelease === pending) this.archiveRelease = null;
+        } else if (this.archiveRelease) {
+            await this.archiveRelease;
+        }
+    }
+
     stop({ keepPlaybackRequest = false, skipSessionCleanup = false } = {}) {
         this.timeshiftControls?.stop();
         this.audioRecovery?.dispose();
@@ -2070,6 +2110,7 @@ class VideoPlayer {
 
         // Stop any running transcode session first
         if (!skipSessionCleanup) {
+            void this.stopArchiveSession();
             void this.stopTranscodeSession();
         }
 

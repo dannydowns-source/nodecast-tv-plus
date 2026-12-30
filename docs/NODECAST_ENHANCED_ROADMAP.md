@@ -12,15 +12,15 @@ This document is the project source of truth for milestone scope and acceptance 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
 | 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
-| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 70% |
-| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 40% |
-| 4 | Enhanced EPG and TV guide | Programme information upper-left, active live video upper-right, navigable channel/time grid below; browser and Android TV remote-first experiences | 0% |
-| 5 | Saved DVR recordings and storage management | Record and play saved programmes independently of timeshift; disk capacity meter, oldest-first auto-reclamation, protection toggle, configurable storage/reserve limits | 15% |
+| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 75% |
+| 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 80% |
+| 4 | Enhanced EPG and TV guide | Programme information upper-left, active live video upper-right, navigable channel/time grid below; browser and Android TV remote-first experiences; provider catch-up | 95% |
+| 5 | Saved DVR recordings and storage management | Record and play saved programmes independently of timeshift; disk capacity meter, oldest-first auto-reclamation, protection toggle, configurable storage/reserve limits | 95% |
 | 6 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
 | 7 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
-| 8 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
+| 8 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 5% |
 
-**Overall progress:** 28% (equally weighted across eight milestones; milestone 1 is complete, milestones 2 and 3 are in progress, the enhanced guide is scheduled as milestone 4, and the new saved-recording milestone 5 has a storage-policy foundation).
+**Overall progress:** 56.25% (equally weighted engineering estimate, not a release-readiness claim). Browser and catch-up implementation has advanced; real-provider, Windows and Android TV validation remain open.
 
 ## Verified repository baseline
 
@@ -124,3 +124,13 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Added server-side viewer lease expiry (default 3 minutes of inactivity, refreshed by authenticated status, playlist and segment requests), automatic idle cleanup and regression tests for abandoned viewers and unauthorized renewal. Reconnect state now waits for a fresh segment instead of incorrectly reporting live from stale buffered media. Playlist indexing refreshes are serialized.
 - Added real FFmpeg integration smoke test using the actual media-tool network checkpoint and a synthetic local HTTP HLS source. It verified shared capture across two viewers, a 12-second advertised window, and a decodable recorded segment. Local service tests used injected database/media dependencies in the partial workspace, so production SQLite/auth routes and public IPTV playback remain unverified.
 - Added saved DVR recording/storage management as Milestone 5 at Danny's request. Implemented and locally tested a free-space/recording-usage snapshot and safe oldest-first eviction planner that excludes protected, active, playing and unknown-state recordings. The planner does not delete files yet; a persistent recording catalogue, recording workflow and guarded deletion integration remain outstanding. Authenticated timeshift status exposes actual filesystem free space and the browser DVR controls now include a percentage meter. Remaining delivery milestones are renumbered 6–8.
+
+## Archive-to-HLS browser playback
+
+- The guide preserves Xtream archive capability and advertised retention through both catalogue mappings. Unsupported M3U archive modes are not advertised as playable.
+- The authenticated POST `/api/archive/sources/:sourceId/start` validates catalogue visibility and archive metadata, resolves the provider URL using server-held credentials, and creates an opaque, owner-scoped conversion session. Arbitrary client URLs are never used.
+- The upstream transport stream is fetched through the existing DNS-pinned outbound policy (including redirects) and supplied to FFmpeg over stdin with the input restricted to the pipe protocol and MPEG-TS demuxer. No credential-bearing URLs are passed to FFmpeg or returned to the browser.
+- FFmpeg converts to H.264/AAC, publishes atomic four-second HLS EVENT segments, retains them for programme seeking, and adds ENDLIST on completion. The browser starts at time zero and seeks within the generated range; content not yet converted is not seekable.
+- Temporary replay files are separate from live timeshift and saved recordings. Limits: two simultaneous conversions, one per authenticated user, 4 GiB output and 16 GiB input per conversion, 256 MiB free-space reserve, one-minute output stall detection and five-minute inactivity expiry, plus application shutdown cleanup. Output limits are sampled and may overshoot by bytes written between checks. A hard server crash may leave temporary directories; crash recovery/cleanup remains a follow-up.
+- Conversion requires FFmpeg with libx264 and AAC. Direct Xtream MPEG-TS is supported; HLS-only archive providers, M3U templates and alternative provider URL layouts are not yet supported.
+- Run `npm run test:archive`. Includes real FFmpeg local TS fixture conversion, output segment decoding, ownership/limits, blocked redirects, cleanup, route wiring, client cancellation, metadata mapping and archive HLS start-position tests. Full authenticated browser and provider playback still require a deployed installation.

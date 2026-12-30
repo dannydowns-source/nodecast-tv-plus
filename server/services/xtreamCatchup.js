@@ -1,5 +1,5 @@
 'use strict';
-const { authorizeMediaUrl } = require('./mediaAccess');
+const authorizeMediaUrl = (...args) => require('./mediaAccess').authorizeMediaUrl(...args);
 async function resolveXtreamArchive(resolved, input, now = Date.now(), authorize = authorizeMediaUrl) {
     const {source,channel}=resolved;
     if(source.type!=='xtream') throw new Error('Xtream archive required');
@@ -14,7 +14,7 @@ async function resolveXtreamArchive(resolved, input, now = Date.now(), authorize
        !['ts','m3u8'].includes(format)) throw new Error('Invalid archive request');
     const date=new Date(startAt+offsetMinutes*60000);
     const stamp=date.toISOString().slice(0,16).replace('T',':');
-    const duration=Math.ceil((endAt-startAt)/60000);
+    const duration=Math.ceil((endAt-Math.floor(startAt/60000)*60000)/60000);
     const base=String(source.url).replace(/\/+$/,'');
     const url=base+'/timeshift/'+encodeURIComponent(source.username||'')+'/'+encodeURIComponent(source.password||'')+'/'+duration+'/'+stamp+'/'+encodeURIComponent(channel.item_id)+'.'+format;
     return authorize(url);

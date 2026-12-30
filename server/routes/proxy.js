@@ -77,6 +77,7 @@ router.get('/archive/:sourceId/:itemId', async (req,res)=>{
     res.once('close',()=>controller.abort());
     try {
         const resolved=await require('../services/timeshiftService').resolveChannel(req.params.sourceId,req.params.itemId);
+        if (!catalogueService.getLiveChannel(resolved.sourceId, req.params.itemId)) return res.status(404).end();
         const url=await require('../services/xtreamCatchup').resolveXtreamArchive(resolved,{
             startAt:Number(req.query.startAt),endAt:Number(req.query.endAt),
             offsetMinutes:Number(req.query.offsetMinutes||0),
@@ -87,7 +88,7 @@ router.get('/archive/:sourceId/:itemId', async (req,res)=>{
         if(/mpegurl|text\/|html|json/i.test(upstream.headers.get('content-type')||'')){await upstream.body.cancel();return res.status(502).end();}
         res.status(upstream.status).set({'Cache-Control':'no-store','Content-Type':'video/mp2t','X-Content-Type-Options':'nosniff'});
         for(const key of ['content-range','accept-ranges']) {const value=upstream.headers.get(key);if(value)res.set(key,value);}
-        await pipeline(Readable.fromWeb(upstream.body),res);
+        await pipeline(upstream.body,res);
     } catch {if(!res.headersSent)res.status(400).json({error:'Archive unavailable'});else res.destroy();}
 });
 

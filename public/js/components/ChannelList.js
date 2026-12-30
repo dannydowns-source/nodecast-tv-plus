@@ -1007,6 +1007,8 @@ class ChannelList {
             name: stream.name,
             tvgId: stream.epg_channel_id,
             tvgLogo: stream.stream_icon,
+            tv_archive: stream.tv_archive,
+            tv_archive_duration: stream.tv_archive_duration,
             ...(sourceType === 'm3u' ? { url: stream.stream_url } : {}),
             groupId: `${sourceType}_${sourceId}_${stream.category_id}`,
             groupTitle: categoryNames.get(String(stream.category_id)) || 'Uncategorized',
@@ -1391,6 +1393,8 @@ class ChannelList {
             channelNumber: item.channel_number,
             tvgId: item.epg_channel_id,
             tvgLogo: item.stream_icon,
+            tv_archive: item.tv_archive,
+            tv_archive_duration: item.tv_archive_duration,
             ...(sourceType === 'm3u'
                 ? { url: item.stream_url || item.url || null }
                 : {}),
@@ -2719,3 +2723,4 @@ class ChannelList {
 
 // Export
 window.ChannelList = ChannelList;
+
