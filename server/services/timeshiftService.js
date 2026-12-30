@@ -42,7 +42,6 @@ function getTimeshiftConfig(environment = process.env) {
     const maxActiveCaptures = boundedInteger(
         environment.NODECAST_TIMESHIFT_MAX_CAPTURES,
         DEFAULT_MAX_ACTIVE_CAPTURES,
-    DEFAULT_MAX_CAPTURE_BYTES,
         16
     );
     const maxCaptureBytes = boundedInteger(
@@ -569,6 +568,7 @@ module.exports = {
     DEFAULT_WINDOW_MINUTES,
     MAX_WINDOW_MINUTES,
     DEFAULT_MAX_ACTIVE_CAPTURES,
+    DEFAULT_MAX_CAPTURE_BYTES,
     SEGMENT_SECONDS,
     buildFfmpegArgs,
     createTimeshiftService,
