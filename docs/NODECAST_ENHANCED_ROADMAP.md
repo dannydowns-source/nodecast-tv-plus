@@ -12,13 +12,13 @@ This document is the project source of truth for milestone scope and acceptance 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
 | 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
-| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 0% |
+| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 5% |
 | 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 0% |
 | 4 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
 | 5 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
 | 6 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
 
-**Overall progress:** 17% (weighted equally across six milestones; milestone 1 is complete and milestone 2 has begun).
+**Overall progress:** 18% (weighted equally across six milestones; milestone 1 is complete and milestone 2 is in progress).
 
 ## Verified repository baseline
 
@@ -83,4 +83,4 @@ The channel identity audit is complete. The selected capture identity is a versi
 ## Change log
 
 - Completed the source audit and documented the channel identity, storage, FFmpeg security, API authorization and lifecycle design in `docs/TIMESHIFT_BACKEND_ARCHITECTURE.md`. No application behavior has been changed yet.
-- Milestone 1 is complete. Milestone 2 has started; implementation progress remains 0% until backend code is committed and verified.
+- Milestone 1 is complete. Milestone 2 has started. The opaque capture-identity helper and its focused test script are committed; the test has not yet been executed in a project runtime. Backend capture, storage and API implementation remain outstanding.
