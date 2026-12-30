@@ -84,6 +84,8 @@ async function main() {
         rootDirectory,
         config: { windowSeconds: 7200, idleStopMs: 60_000 },
         persist: record => persisted.push(record),
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
         spawnTool: (_command, spawnArgs) => {
             spawnCount += 1;
             const child = new FakeChild();
