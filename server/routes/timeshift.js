@@ -23,10 +23,11 @@ router.post('/sources/:sourceId/attach', async (req, res) => {
             viewerId: req.user.id
         });
         const base = '/api/timeshift/' + encodeURIComponent(status.captureId);
+        const leaseQuery = '?leaseId=' + encodeURIComponent(status.viewerLeaseId);
         res.set('Cache-Control', 'no-store').json({
             ...status,
-            playlistUrl: withBasePath(base + '/playlist', requestBasePath(req)),
-            statusUrl: withBasePath(base + '/status', requestBasePath(req)),
+            playlistUrl: withBasePath(base + '/playlist' + leaseQuery, requestBasePath(req)),
+            statusUrl: withBasePath(base + '/status' + leaseQuery, requestBasePath(req)),
             detachUrl: withBasePath(base + '/detach', requestBasePath(req))
         });
     } catch (error) {
@@ -38,7 +39,8 @@ router.post('/:captureId/detach', async (req, res) => {
     try {
         const status = await timeshift.detachViewer({
             captureId: req.params.captureId,
-            viewerId: req.user.id
+            viewerId: req.user.id,
+            viewerLeaseId: req.body?.viewerLeaseId
         });
         res.set('Cache-Control', 'no-store').json(status);
     } catch (error) {
@@ -50,7 +52,8 @@ router.get('/:captureId/status', async (req, res) => {
     try {
         const status = await timeshift.getStatus({
             captureId: req.params.captureId,
-            viewerId: req.user.id
+            viewerId: req.user.id,
+            viewerLeaseId: req.query.leaseId
         });
         res.set('Cache-Control', 'no-store').json(status);
     } catch (error) {
@@ -62,7 +65,8 @@ router.get('/:captureId/playlist', async (req, res) => {
     try {
         const playlist = await timeshift.getPlaylist({
             captureId: req.params.captureId,
-            viewerId: req.user.id
+            viewerId: req.user.id,
+            viewerLeaseId: req.query.leaseId
         });
         if (!playlist) {
             return res.set('Retry-After', '2').set('Cache-Control', 'no-store')
@@ -70,11 +74,12 @@ router.get('/:captureId/playlist', async (req, res) => {
         }
 
         const base = '/api/timeshift/' + encodeURIComponent(req.params.captureId) + '/segments/';
+        const leaseQuery = '?leaseId=' + encodeURIComponent(String(req.query.leaseId || ''));
         const rewritten = playlist.split(/\r?\n/).map(line => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#')) return line;
             if (!/^seg\d{6,12}\.ts$/.test(trimmed)) return '';
-            return withBasePath(base + encodeURIComponent(trimmed), requestBasePath(req));
+            return withBasePath(base + encodeURIComponent(trimmed) + leaseQuery, requestBasePath(req));
         }).join('\n');
 
         res.set('Cache-Control', 'no-store')
@@ -90,6 +95,7 @@ router.get('/:captureId/segments/:segmentName', async (req, res) => {
         const file = await timeshift.getSegmentPath({
             captureId: req.params.captureId,
             viewerId: req.user.id,
+            viewerLeaseId: req.query.leaseId,
             segmentName: req.params.segmentName
         });
         if (!file) return res.status(404).end();
