@@ -1015,16 +1015,17 @@ class EpgGuide {
         tune.disabled = false;
         tune.onclick = () => this.playChannel(channel.id, channel.sourceId);
         const record = panel.querySelector('#epg-record-selected');
-        record.disabled = !(start <= now && stop > now && channel.streamId != null);
+        record.textContent = start > now ? 'Schedule recording' : 'Record now';
+        record.disabled = !(stop > now && channel.streamId != null);
         record.onclick = async () => {
             record.disabled = true;
             try {
-                const response = await fetch(NodeCastUrl.resolve('/api/recordings/start'), {
+                const response = await fetch(NodeCastUrl.resolve('/api/recordings/'+(start>Date.now()?'schedule':'start')), {
                     method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-                    body:JSON.stringify({sourceId:channel.sourceId,itemId:channel.streamId,title:data.title,durationSeconds:Math.max(1,Math.ceil((stop-Date.now())/1000))})
+                    body:JSON.stringify({sourceId:channel.sourceId,itemId:String(channel.streamId),title:data.title,startAt:start,endAt:stop,durationSeconds:Math.max(1,Math.ceil((stop-Date.now())/1000))})
                 });
                 if (!response.ok) throw new Error('Recording request failed');
-                status.textContent = 'Recording requested';
+                status.textContent = start>Date.now()?'Recording scheduled':'Recording requested';
             } catch(error) { status.textContent = error.message; record.disabled = false; }
         };
     }
