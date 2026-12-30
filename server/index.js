@@ -36,7 +36,8 @@ const uncompressedMediaPaths = [
     '/api/proxy/stream',
     '/api/remux',
     '/api/subtitle',
-    '/api/transcode'
+    '/api/transcode',
+    '/api/timeshift'
 ];
 app.use(compression({
     threshold: 1024,
