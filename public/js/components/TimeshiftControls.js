@@ -132,12 +132,22 @@ class TimeshiftControls {
     }
 
     render() {
-        const { toggle, seek, goLive, status, row } = this.elements;
+        const { toggle, seek, goLive, status, row, disk, diskMeter, diskLabel } = this.elements;
         const active = Boolean(this.client);
         toggle.textContent = active ? 'Disable DVR' : 'Enable DVR';
         toggle.setAttribute('aria-pressed', String(active));
         toggle.disabled = !TimeshiftControls.supports(this.player.currentChannel);
         row.classList.toggle('hidden', !active);
+        if (disk && diskMeter && diskLabel) {
+            const freePercent = this.status?.disk?.availablePercent;
+            const available = active && Number.isFinite(freePercent) && freePercent >= 0 && freePercent <= 100;
+            disk.classList.toggle('hidden', !available);
+            if (available) {
+                diskMeter.value = freePercent;
+                // Avoid rounding a nearly full drive to a misleading 1%.
+                diskLabel.textContent = (Math.floor(freePercent * 10) / 10) + '% disk free';
+            }
+        }
         const quality = this.player.qualityChanging;
         if (quality) toggle.disabled = true;
         const range = this.range();
