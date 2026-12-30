@@ -210,6 +210,10 @@
                 <div class="watch-bottom-bar">
                   <div class="watch-progress-container hidden" id="player-dvr-row">
                     <span id="player-dvr-status" class="watch-time" role="status"></span>
+                    <span id="player-dvr-disk" class="watch-time hidden">
+                      <meter id="player-dvr-disk-meter" min="0" max="100" low="5" high="20" optimum="100" aria-label="DVR disk space available"></meter>
+                      <span id="player-dvr-disk-label"></span>
+                    </span>
                     <input type="range" class="watch-progress" id="player-dvr-seek" min="0" max="1000" value="1000" aria-label="Seek within live buffer" disabled>
                     <button class="watch-btn quality-control-btn" id="player-dvr-live" type="button" disabled>Go live</button>
                   </div>
@@ -1770,8 +1774,8 @@
   <script src="js/components/CaptionTracks.js?v=1"></script>
   <script src="js/components/HlsAudioRecovery.js?v=1"></script>
   <script src="js/components/TimeshiftClient.js?v=2"></script>
-  <script src="js/components/TimeshiftControls.js?v=1"></script>
-  <script src="js/components/VideoPlayer.js?v=21"></script>
+  <script src="js/components/TimeshiftControls.js?v=2"></script>
+  <script src="js/components/VideoPlayer.js?v=22"></script>
   <script src="js/components/ChannelList.js?v=10"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>
