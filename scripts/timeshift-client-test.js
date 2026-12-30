@@ -67,6 +67,29 @@ async function main() {
 
     await client.close();
     await assert.rejects(client.attach(7, 'channel-9'), /closed/);
+    // A channel switch/close while attach is in flight must release the
+    // superseded server lease rather than starting a stale status poll.
+    let resolveAttach;
+    const staleCalls = [];
+    const staleClient = new sandbox.window.TimeshiftClient({
+        fetch: (url, options) => {
+            staleCalls.push({ url, options });
+            if (url.endsWith('/attach')) {
+                return new Promise(resolve => { resolveAttach = resolve; });
+            }
+            return Promise.resolve({ ok: true, status: 204, json: async () => null });
+        }
+    });
+    const inFlight = staleClient.attach(7, 'channel-9');
+    await staleClient.close();
+    resolveAttach({ ok: true, status: 200, json: async () => ({
+        captureId: 'stale', viewerLeaseId: 'stale-lease',
+        playlistUrl: '/playlist', statusUrl: '/status', detachUrl: '/detach'
+    }) });
+    assert.equal(await inFlight, null);
+    assert.equal(staleClient.getStatus(), null);
+    assert.equal(staleCalls.length, 2);
+    assert.deepEqual(JSON.parse(staleCalls[1].options.body), { viewerLeaseId: 'stale-lease' });
     console.log('Timeshift client tests passed.');
 }
 
