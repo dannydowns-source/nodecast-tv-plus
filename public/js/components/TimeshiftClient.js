@@ -12,6 +12,8 @@ class TimeshiftClient {
         this.statusTimer = null;
         this.onStatus = options.onStatus || (() => {});
         this.closed = false;
+        this.generation = 0;
+        this.pollingCapture = null;
     }
 
     async request(url, options = {}) {
@@ -37,7 +39,12 @@ class TimeshiftClient {
 
     async attach(sourceId, itemId) {
         if (this.closed) throw new Error('Timeshift client has been closed');
-        if (this.capture) await this.detach();
+        const generation = ++this.generation;
+        this.stopStatusPolling();
+        const previous = this.capture;
+        this.capture = null;
+        if (previous) await this.release(previous);
+        if (this.closed || generation !== this.generation) return null;
         const result = await this.request(
             '/api/timeshift/sources/' + encodeURIComponent(String(sourceId)) + '/attach',
             {
@@ -46,8 +53,12 @@ class TimeshiftClient {
                 body: JSON.stringify({ itemId: String(itemId) })
             }
         );
-        if (!result || !result.viewerLeaseId || !result.playlistUrl || !result.captureId) {
+        if (!result || !result.viewerLeaseId || !result.playlistUrl || !result.statusUrl || !result.detachUrl || !result.captureId) {
             throw new Error('Timeshift server returned an incomplete viewer lease');
+        }
+        if (this.closed || generation !== this.generation) {
+            await this.release(result);
+            return null;
         }
         this.capture = result;
         this.onStatus({ ...result, phase: 'attached' });
@@ -60,15 +71,17 @@ class TimeshiftClient {
         this.statusTimer = setInterval(async () => {
             if (!this.capture || this.closed) return;
             const capture = this.capture;
+            if (this.pollingCapture === capture) return;
+            this.pollingCapture = capture;
             try {
-                const status = await this.request(
-capture.statusUrl
-                );
+                const status = await this.request(capture.statusUrl);
                 if (this.capture !== capture) return;
                 Object.assign(this.capture, status);
                 this.onStatus({ ...this.capture, phase: 'updated' });
             } catch (error) {
                 if (this.capture === capture) this.onStatus({ ...capture, phase: 'error', error });
+            } finally {
+                if (this.pollingCapture === capture) this.pollingCapture = null;
             }
         }, 2000);
     }
@@ -87,10 +100,14 @@ capture.statusUrl
     }
 
     async detach() {
+        ++this.generation;
         this.stopStatusPolling();
         const capture = this.capture;
         this.capture = null;
-        if (!capture) return;
+        if (capture) await this.release(capture);
+    }
+
+    async release(capture) {
         try {
             await this.request(capture.detachUrl, {
                 method: 'POST',
@@ -99,8 +116,8 @@ capture.statusUrl
                 keepalive: true
             });
         } catch (error) {
-            // Lease expiry and page teardown are server-side cleanup fallbacks.
-            this.onStatus({ ...capture, phase: 'detach-error', error });
+            // A stale lease must not overwrite the current channel's status.
+            if (this.capture === capture) this.onStatus({ ...capture, phase: 'detach-error', error });
         }
     }
 
