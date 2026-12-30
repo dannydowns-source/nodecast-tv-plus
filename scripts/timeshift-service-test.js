@@ -1,0 +1,144 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {
+    buildFfmpegArgs,
+    createTimeshiftService,
+    getTimeshiftConfig,
+    parsePlaylistWindow
+} = require('../server/services/timeshiftService');
+
+class FakeChild extends EventEmitter {
+    constructor() {
+        super();
+        this.stderr = new EventEmitter();
+        this.exitCode = null;
+        this.killed = false;
+    }
+
+    kill() {
+        this.killed = true;
+        this.exitCode = 0;
+        this.emit('close', 0);
+        return true;
+    }
+}
+
+async function main() {
+    const config = getTimeshiftConfig({
+        NODECAST_TIMESHIFT_WINDOW_MINUTES: '180',
+        NODECAST_TIMESHIFT_IDLE_STOP_MS: '1500'
+    });
+    assert.equal(config.windowMinutes, 120, 'The configured rolling window must never exceed 120 minutes.');
+    assert.equal(config.windowSeconds, 7200);
+    assert.equal(config.idleStopMs, 1500);
+
+    const args = buildFfmpegArgs({
+        url: 'https://provider.example/live/user/pass/99.m3u8',
+        directory: '/tmp/nodecast-timeshift',
+        windowSeconds: 7200
+    });
+    assert.equal(args[args.indexOf('-hls_list_size') + 1], '1800');
+    assert.ok(args.includes('-protocol_whitelist'), 'FFmpeg inputs must use the media network checkpoint protocol policy.');
+    assert.ok(args.includes('delete_segments+omit_endlist+program_date_time+temp_file'));
+    assert.equal(args[args.length - 1], path.join('/tmp/nodecast-timeshift', 'index.m3u8'));
+
+    const startedAt = Date.now() - 4000;
+    const playlist = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-PROGRAM-DATE-TIME:' + new Date(startedAt).toISOString(),
+        '#EXTINF:4.000,',
+        'seg1234567890.ts',
+        ''
+    ].join('\n');
+    const parsed = parsePlaylistWindow(playlist);
+    assert.equal(parsed.segmentCount, 1);
+    assert.equal(parsed.bufferStartMs, startedAt);
+    assert.equal(parsed.liveEdgeMs, startedAt + 4000);
+
+    const rootDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-test-'));
+    const persisted = [];
+    const children = [];
+    let spawnCount = 0;
+    const service = createTimeshiftService({
+        getSource: async () => ({
+            id: 44,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: 2,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async (_sourceId, itemId) => ({
+            item_id: itemId,
+            stream_url: 'https://provider.example/live/' + itemId + '.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory,
+        config: { windowSeconds: 7200, idleStopMs: 60_000 },
+        persist: record => persisted.push(record),
+        spawnTool: (_command, spawnArgs) => {
+            spawnCount += 1;
+            const child = new FakeChild();
+            children.push(child);
+            const playlistPath = spawnArgs[spawnArgs.length - 1];
+            const segmentName = 'seg1234567890.ts';
+            fs.writeFileSync(path.join(path.dirname(playlistPath), segmentName), 'fake-segment');
+            fs.writeFileSync(playlistPath, playlist.replace('seg1234567890.ts', segmentName));
+            return child;
+        }
+    });
+
+    try {
+        const [viewerOne, viewerTwo] = await Promise.all([
+            service.attachChannel({ sourceId: 44, itemId: 'channel-a', viewerId: 1 }),
+            service.attachChannel({ sourceId: 44, itemId: 'channel-a', viewerId: 2 })
+        ]);
+        assert.equal(viewerOne.captureId, viewerTwo.captureId, 'Viewers of one channel must share the capture identity.');
+        assert.equal(viewerTwo.viewerCount, 2);
+        assert.equal(spawnCount, 1, 'Concurrent viewers must share one FFmpeg process.');
+
+        const currentStatus = await service.getStatus({ captureId: viewerOne.captureId, viewerId: 2 });
+        assert.equal(currentStatus.segmentCount, 1);
+        const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1 });
+        assert.ok(currentPlaylist.includes('seg1234567890.ts'));
+
+        const segmentPath = await service.getSegmentPath({
+            captureId: viewerOne.captureId,
+            viewerId: 2,
+            segmentName: 'seg1234567890.ts'
+        });
+        assert.ok(segmentPath && fs.existsSync(segmentPath));
+        assert.equal(await service.getSegmentPath({
+            captureId: viewerOne.captureId,
+            viewerId: 2,
+            segmentName: '../secret.ts'
+        }), null);
+
+        const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1 });
+        assert.equal(afterDetach.viewerCount, 1, 'Detaching one viewer must not stop the shared capture.');
+        await assert.rejects(
+            service.getStatus({ captureId: viewerOne.captureId, viewerId: 1 }),
+            /not found/
+        );
+
+        assert.ok(persisted.some(record => record.state === 'warming_up'));
+        await service.shutdown();
+        assert.equal(children[0].killed, true, 'Shutdown must stop the FFmpeg child.');
+    } finally {
+        await service.shutdown();
+        fs.rmSync(rootDirectory, { recursive: true, force: true });
+    }
+
+    console.log('Timeshift service tests passed.');
+}
+
+main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
