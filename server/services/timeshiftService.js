@@ -420,6 +420,7 @@ function createTimeshiftService(dependencies = {}) {
             }
         }
         const playlistSegments = playlist ? parsePlaylistSegments(playlist) : [];
+        const recoveredSegments = [];
         let allSegmentsPresent = playlistSegments.length > 0;
         if (allSegmentsPresent) {
             for (const segment of playlistSegments) {
@@ -429,6 +430,7 @@ function createTimeshiftService(dependencies = {}) {
                         allSegmentsPresent = false;
                         break;
                     }
+                    recoveredSegments.push({ ...segment, sizeBytes: stat.size });
                 } catch {
                     allSegmentsPresent = false;
                     break;
@@ -478,6 +480,7 @@ function createTimeshiftService(dependencies = {}) {
             lastIndexedPlaylist: playlist,
             indexedSegmentNames: new Set(parsePlaylistSegments(playlist).map(segment => segment.segmentName))
         };
+        persistSegments(capture, recoveredSegments, new Set(recoveredSegments.map(segment => segment.segmentName)));
         captures.set(capture.key, capture);
         save(capture);
         await startProcess(capture);
