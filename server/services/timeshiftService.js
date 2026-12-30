@@ -310,10 +310,24 @@ function createTimeshiftService(dependencies = {}) {
         if (capture.stopping || !capture.directory) return;
         try {
             const entries = await fs.readdir(capture.directory, { withFileTypes: true });
+            // Only reclaim files already retired by the muxer, with a
+            // grace period for clients holding an earlier playlist snapshot.
+            const manifest = await fs.readFile(capture.playlistPath, 'utf8');
+            const names = new Set(parsePlaylistSegments(manifest).map(s=>s.segmentName));
+            if (!names.size) return;
             let totalBytes = 0;
             for (const entry of entries) {
                 if (!entry.isFile() || !SEGMENT_NAME_PATTERN.test(entry.name)) continue;
-                const stat = await fs.stat(path.join(capture.directory, entry.name));
+                const filename = path.join(capture.directory, entry.name);
+                const stat = await fs.lstat(filename);
+                if (!stat.isFile() || stat.nlink !== 1) continue;
+                if (!names.has(entry.name) && Date.now()-stat.mtimeMs > 120000 &&
+                    entry.name.localeCompare([...names].sort()[0]) < 0) {
+                    const latest = await fs.readFile(capture.playlistPath, 'utf8');
+                    if (latest === manifest && !capture.stopping) {
+                        try { await fs.unlink(filename); continue; } catch {}
+                    }
+                }
                 totalBytes += stat.size;
                 if (totalBytes > config.maxCaptureBytes) {
                     await stopCapture(capture, 'storage_limit');
@@ -826,8 +840,8 @@ function createTimeshiftService(dependencies = {}) {
         const file = path.resolve(directory, segmentName);
         if (!file.startsWith(directory + path.sep)) return null;
         try {
-            const stat = await fs.stat(file);
-            return stat.isFile() ? file : null;
+            const stat = await fs.lstat(file);
+            return stat.isFile() && stat.nlink === 1 ? file : null;
         } catch {
             return null;
         }
