@@ -3,7 +3,7 @@
 **Working branch:** `nodecast-enhanced/timeshift-foundation`  
 **Repository:** `dannydowns-source/nodecast-tv-plus`  
 **Upstream:** `MikaelKW/nodecast-tv-plus`  
-**Product target:** Windows-hosted NodeCast server with browser playback, a native Android TV client, a shared 120-minute rolling live-TV timeshift buffer, and a TV-first programme guide.
+**Product target:** Windows-hosted NodeCast server with browser playback, a native Android TV client, a shared 120-minute rolling live-TV timeshift buffer, a TV-first programme guide, and a persistent DVR recording library with protected-recording storage management.
 
 This document is the project source of truth for milestone scope and acceptance criteria. Percentages are engineering estimates based on implemented scope and available test evidence, not elapsed effort or a claim of release readiness.
 
@@ -12,14 +12,15 @@ This document is the project source of truth for milestone scope and acceptance 
 | # | Milestone | Scope | Completion |
 |---|---|---|---:|
 | 1 | Source audit and technical foundation | Verify current branch, map server/player/security/storage/test architecture, document design and acceptance criteria | 100% |
-| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 60% |
+| 2 | Shared rolling timeshift backend | Channel-scoped capture manager, rolling HLS/DVR storage, metadata/index, retention and quota enforcement, restart/reconnect behavior, authenticated APIs, automated tests | 70% |
 | 3 | Browser player integration | Live-edge and delayed-playback controls, pause/rewind/resume, seek range and buffer status, graceful fallback when timeshift is unavailable | 40% |
 | 4 | Enhanced EPG and TV guide | Programme information upper-left, active live video upper-right, navigable channel/time grid below; browser and Android TV remote-first experiences | 0% |
-| 5 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
-| 6 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
-| 7 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
+| 5 | Saved DVR recordings and storage management | Record and play saved programmes independently of timeshift; disk capacity meter, oldest-first auto-reclamation, protection toggle, configurable storage/reserve limits | 15% |
+| 6 | Windows server and installer | Native Windows run mode, bundled/managed FFmpeg, persistent data paths, service/startup option, setup/upgrade/uninstall experience and documentation | 0% |
+| 7 | Android TV application | TV-first navigation and playback, remote-control support, server pairing/login, timeshift controls, signed APK build pipeline | 0% |
+| 8 | Release validation and delivery | Clean-install tests, Windows and Android playback tests, long-run buffer tests, security/resource tests, release artifacts and user setup guide | 0% |
 
-**Overall progress:** 29% (equally weighted across seven milestones; milestone 1 is complete, milestone 2 and milestone 3 are in progress, and the requested enhanced guide is now scheduled as milestone 4).
+**Overall progress:** 28% (equally weighted across eight milestones; milestone 1 is complete, milestones 2 and 3 are in progress, the enhanced guide is scheduled as milestone 4, and the new saved-recording milestone 5 has a storage-policy foundation).
 
 ## Verified repository baseline
 
@@ -80,8 +81,17 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Highlight the focused programme independently from the currently tuned channel. Browsing programme information should not interrupt playback or start another provider connection.
 - Reuse the active player and timeshift lease when switching between full-screen live playback and the guide; do not start a second recording just to show a preview.
 - Retain existing EPG group/favourites/search filters, lazy programme loading and virtualized channel rows. Handle empty EPG data and loading states gracefully.
-- Support keyboard/D-pad navigation, visible focus, programme selection, channel tuning, returning to full-screen playback, and mobile-friendly layout. Android implementation will reuse the same interaction model in milestone 6.
+- Support keyboard/D-pad navigation, visible focus, programme selection, channel tuning, returning to full-screen playback, and mobile-friendly layout. Android implementation will reuse the same interaction model in milestone 7.
 - Do not copy another application's proprietary interface exactly; create a distinct NodeCast visual treatment.
+
+### Saved DVR recordings and storage management (Milestone 5)
+- A dedicated recording library stores completed TV programmes separately from the transient, shared rolling-timeshift buffer. A recording can be scheduled or started explicitly; completed recordings must remain playable after channel changes and a server restart.
+- Show a continuously updated percentage and free/total bytes for the actual filesystem where recordings are stored. Also show recording usage, protected usage, and estimated recording headroom (the disk may contain unrelated files). Do not present recording-library usage as the actual disk capacity.
+- Allow recording owners/admins to mark and unmark individual saved recordings as protected; preserve the flag across restarts.
+- When approaching the configured disk reserve or recording quota, automatically reclaim the oldest eligible completed recording first (by start/creation time, stable ID tie-break). Exclude protected recordings, recordings still in progress, currently playing recordings, and records whose protection/playback state is unknown. Never touch unrelated files or the timeshift buffer through saved-recording reclamation.
+- Recheck protection and playback state under a recording-manager lock immediately before deletion, validate that the file belongs to the configured recording directory, and refresh filesystem free-space statistics after each deletion. If insufficient space can be reclaimed, refuse/stop recording safely and show a storage warning rather than deleting protected programmes.
+- The initial policy uses a configurable reserve, defaulting to 5% of capacity or 512 MiB, whichever is higher (capped by total disk size). Do not promise a strict quota until eviction and recording-write monitoring are integrated and tested.
+- Expose the storage meter and protected-recording control in both browser and Android TV recording-library experiences. The live timeshift controls now report actual free space on the volume containing the timeshift directory; the saved-recording library will measure its own configured storage volume.
 
 ### Client and delivery
 - Existing non-timeshift live playback continues to work.
@@ -101,3 +111,7 @@ The channel identity audit is complete. The selected capture identity is a versi
 - Added a duration-based served HLS window that advances media and discontinuity sequences when dropping older complete segments. It leaves FFmpeg's count-based disk cleanup unchanged, so physical retention and byte-based rolling eviction still need work. The maximum is based on summed EXTINF durations, not elapsed wall-clock time across reconnect gaps.
 - Added opt-in browser DVR controls, seek within media seekable ranges, Go Live, startup/fatal-error fallback and stale-attachment cleanup. Ordinary live playback remains the default. Local playlist, lease-controller and DVR-controls unit tests passed; a synthetic FFmpeg-generated 12-second HLS playlist was trimmed to 6 seconds and ffprobe verified that duration. The full backend suite, browser end-to-end playback, real IPTV streams, Windows and Android have not been verified.
 - Added Milestone 4 at Danny's request: enhanced TV guide with programme information upper-left, live video upper-right and channel/time grid below. Existing delivery milestones are renumbered 5–7. The implementation scope is documented above; guide code has not yet been changed.
+
+- Added server-side viewer lease expiry (default 3 minutes of inactivity, refreshed by authenticated status, playlist and segment requests), automatic idle cleanup and regression tests for abandoned viewers and unauthorized renewal. Reconnect state now waits for a fresh segment instead of incorrectly reporting live from stale buffered media. Playlist indexing refreshes are serialized.
+- Added real FFmpeg integration smoke test using the actual media-tool network checkpoint and a synthetic local HTTP HLS source. It verified shared capture across two viewers, a 12-second advertised window, and a decodable recorded segment. Local service tests used injected database/media dependencies in the partial workspace, so production SQLite/auth routes and public IPTV playback remain unverified.
+- Added saved DVR recording/storage management as Milestone 5 at Danny's request. Implemented and locally tested a free-space/recording-usage snapshot and safe oldest-first eviction planner that excludes protected, active, playing and unknown-state recordings. The planner does not delete files yet; a persistent recording catalogue, recording workflow and guarded deletion integration remain outstanding. Authenticated timeshift status exposes actual filesystem free space and the browser DVR controls now include a percentage meter. Remaining delivery milestones are renumbered 6–8.
