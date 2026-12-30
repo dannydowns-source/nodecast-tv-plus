@@ -427,6 +427,17 @@ function createTimeshiftService(dependencies = {}) {
         const captureRoot = path.join(rootDirectory, capture.key);
         try {
             await fs.mkdir(captureRoot, { recursive: true });
+            const currentSource = await getSource(resolved.sourceId);
+            const sourceStillMatches = currentSource
+                && currentSource.enabled
+                && currentSource.type === resolved.source.type
+                && sourceConnectionRevision(currentSource) === resolved.connectionRevision
+                && !(currentSource.contentVisibility && currentSource.contentVisibility.live === false);
+            if (!sourceStillMatches) {
+                const error = new Error('Source changed while the timeshift capture was being prepared');
+                error.statusCode = 409;
+                throw error;
+            }
             captures.set(capture.key, capture);
             save(capture);
             await startProcess(capture);
