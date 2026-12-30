@@ -48,6 +48,17 @@ router.post('/:captureId/detach', async (req, res) => {
     }
 });
 
+router.get('/storage', async (req, res) => {
+    try {
+        const disk = await timeshift.getStorageStatus();
+        if (!disk) return res.set('Cache-Control', 'no-store').status(503).json({ error: 'Disk statistics unavailable' });
+        // Filesystem capacity only; never expose its absolute path.
+        res.set('Cache-Control', 'no-store').json(disk);
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
 router.get('/:captureId/status', async (req, res) => {
     try {
         const status = await timeshift.getStatus({
