@@ -161,6 +161,26 @@ function initSchema() {
         );
     `);
 
+    // Shared live-TV timeshift capture state. Media segments stay on disk;
+    // this table stores only opaque identities and lifecycle metadata.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS timeshift_captures (
+            capture_key TEXT PRIMARY KEY,
+            source_id INTEGER NOT NULL,
+            connection_revision INTEGER NOT NULL,
+            source_type TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            generation_id TEXT,
+            state TEXT NOT NULL,
+            directory_name TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            error_code TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_timeshift_source_updated
+            ON timeshift_captures(source_id, updated_at);
+    `);
+
     // User Favorites (per-user)
     db.exec(`
         CREATE TABLE IF NOT EXISTS favorites (
