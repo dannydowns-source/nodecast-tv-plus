@@ -15,6 +15,7 @@ const SEGMENT_SECONDS = 4;
 const DEFAULT_WINDOW_MINUTES = 120;
 const MAX_WINDOW_MINUTES = 120;
 const DEFAULT_IDLE_STOP_MS = 60_000;
+const DEFAULT_MAX_ACTIVE_CAPTURES = 4;
 const SEGMENT_NAME_PATTERN = /^seg\d{6,12}\.ts$/;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -35,10 +36,16 @@ function getTimeshiftConfig(environment = process.env) {
         DEFAULT_IDLE_STOP_MS,
         10 * 60 * 1000
     );
+    const maxActiveCaptures = boundedInteger(
+        environment.NODECAST_TIMESHIFT_MAX_CAPTURES,
+        DEFAULT_MAX_ACTIVE_CAPTURES,
+        16
+    );
     return Object.freeze({
         windowMinutes,
         windowSeconds: windowMinutes * 60,
-        idleStopMs
+        idleStopMs,
+        maxActiveCaptures
     });
 }
 
@@ -134,7 +141,8 @@ function createTimeshiftService(dependencies = {}) {
             bufferStartMs: capture.bufferStartMs,
             liveEdgeMs: capture.liveEdgeMs,
             segmentCount: capture.segmentCount,
-            errorCode: capture.errorCode || null
+            errorCode: capture.errorCode || null,
+            discontinuityCount: capture.discontinuityCount
         };
     }
 
@@ -202,8 +210,13 @@ function createTimeshiftService(dependencies = {}) {
             return;
         }
 
+        if (capture.reconnectAttempt > 0) capture.discontinuityCount += 1;
         capture.generationId = crypto.randomUUID();
-        const directory = path.join(rootDirectory, capture.key, capture.generationId);
+        const captureRoot = path.join(rootDirectory, capture.key);
+        // A reconnect starts a clean HLS generation. This intentionally resets
+        // the seek window instead of splicing unrelated provider timestamps.
+        await fs.rm(captureRoot, { recursive: true, force: true });
+        const directory = path.join(captureRoot, capture.generationId);
         await fs.mkdir(directory, { recursive: true });
         capture.directory = directory;
         capture.playlistPath = path.join(directory, 'index.m3u8');
@@ -318,7 +331,8 @@ function createTimeshiftService(dependencies = {}) {
             errorCode: null,
             bufferStartMs: null,
             liveEdgeMs: null,
-            segmentCount: 0
+            segmentCount: 0,
+            discontinuityCount: 0
         };
         await fs.mkdir(path.join(rootDirectory, capture.key), { recursive: true });
         captures.set(capture.key, capture);
@@ -342,6 +356,11 @@ function createTimeshiftService(dependencies = {}) {
         const viewerKey = String(viewerId);
         let capture = captures.get(resolved.key);
         if (!capture || capture.stopping || ['failed', 'stopped', 'unavailable'].includes(capture.state)) {
+            if (!pending.has(resolved.key) && captures.size + pending.size >= config.maxActiveCaptures) {
+                const error = new Error('Too many timeshift captures are already running');
+                error.statusCode = 429;
+                throw error;
+            }
             let promise = pending.get(resolved.key);
             if (!promise) {
                 promise = createCapture(resolved, viewerKey).finally(() => pending.delete(resolved.key));
@@ -434,8 +453,8 @@ function createTimeshiftService(dependencies = {}) {
 
     async function getSegmentPath({ captureId, viewerId, segmentName } = {}) {
         const capture = requireViewer(captureId, viewerId);
-        if (typeof segmentName !== 'string' || !SEGMENT_NAME_PATTERN.test(segmentName)) return null;
-        const directory = path.resolve(capture.directory || '');
+        if (!capture.directory || typeof segmentName !== 'string' || !SEGMENT_NAME_PATTERN.test(segmentName)) return null;
+        const directory = path.resolve(capture.directory);
         const file = path.resolve(directory, segmentName);
         if (!file.startsWith(directory + path.sep)) return null;
         try {
@@ -459,6 +478,7 @@ const instance = createTimeshiftService();
 module.exports = {
     DEFAULT_WINDOW_MINUTES,
     MAX_WINDOW_MINUTES,
+    DEFAULT_MAX_ACTIVE_CAPTURES,
     SEGMENT_SECONDS,
     buildFfmpegArgs,
     createTimeshiftService,
