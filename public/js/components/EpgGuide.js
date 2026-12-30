@@ -992,9 +992,10 @@ class EpgGuide {
     initProgrammePanel() {
         const panel = document.createElement('section');
         panel.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:16px;background:var(--bg-secondary,#182230);border-radius:8px;margin-bottom:12px';
-        panel.innerHTML = '<div><h2 id="epg-selected-title">Select a programme</h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p></div><div><button type="button" class="btn btn-secondary" id="epg-tune-selected" disabled>Watch channel</button><button type="button" class="btn btn-secondary" id="epg-record-selected" disabled>Record now</button><p role="status" id="epg-selected-status"></p></div>';
+        panel.innerHTML = '<div><h2 id="epg-selected-title">Select a programme</h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p></div><div><button type="button" class="btn btn-secondary" id="epg-tune-selected" disabled>Watch channel</button><button type="button" class="btn btn-secondary" id="epg-record-selected" disabled>Record now</button><button type="button" id="epg-replay" disabled>Watch replay</button><label>Archive offset (minutes) <input id="epg-offset" type="number" min="-1440" max="1440" value="0"></label><label>Archive days (0 = provider) <input id="epg-days" type="number" min="0" max="30" value="0"></label><p role="status" id="epg-selected-status"></p></div>';
         this.container.before(panel);
         this.programmePanel = panel;
+        for(const id of ['epg-offset','epg-days']) {const input=panel.querySelector('#'+id);try{input.value=localStorage.getItem(id)||'0';input.addEventListener('change',()=>localStorage.setItem(id,input.value));}catch{}}
     }
     selectProgramme(prog, row) {
         const panel = this.programmePanel;
@@ -1010,10 +1011,22 @@ class EpgGuide {
         panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleString()+' – '+new Date(stop).toLocaleTimeString();
         panel.querySelector('#epg-selected-description').textContent = data.description || 'No description available';
         const status = panel.querySelector('#epg-selected-status');
-        status.textContent = stop <= now ? (this.archiveDays(channel) && start >= now-this.archiveDays(channel)*86400000 ? 'Provider advertises catch-up; playback not yet supported' : 'Past programme') : start > now ? 'Upcoming programme' : 'On now';
+        status.textContent = stop <= now ? (this.archiveDays(channel) && start >= now-this.archiveDays(channel)*86400000 ? 'Provider advertises catch-up' : 'Past programme') : start > now ? 'Upcoming programme' : 'On now';
         const tune = panel.querySelector('#epg-tune-selected');
         tune.disabled = false;
         tune.onclick = () => this.playChannel(channel.id, channel.sourceId);
+        const replay=panel.querySelector('#epg-replay');
+        replay.disabled=!(stop<=now && this.archiveDays(channel) && start>=now-this.archiveDays(channel)*86400000);
+        replay.onclick=async()=>{
+            const query=new URLSearchParams({startAt:String(start),endAt:String(stop),offsetMinutes:panel.querySelector('#epg-offset').value});
+            const days=Number(panel.querySelector('#epg-days').value);
+            if(days>0)query.set('days',String(days));
+            const url=NodeCastUrl.resolve('/api/proxy/archive/'+encodeURIComponent(channel.sourceId)+'/'+encodeURIComponent(channel.streamId ?? channel.id)+'?'+query);
+            try {
+                window.app.navigateTo('live');
+                await window.app.player.play({...channel,name:data.title+' (Replay)',type:'archive'},url);
+            }catch{status.textContent='Replay could not start';}
+        };
         const record = panel.querySelector('#epg-record-selected');
         record.textContent = start > now ? 'Schedule recording' : 'Record now';
         record.disabled = !(stop > now && channel.streamId != null);
