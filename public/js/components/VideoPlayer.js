@@ -52,6 +52,7 @@ class VideoPlayer {
         window.addEventListener('pagehide', () => {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
+            this.timeshiftControls?.stop();
         });
 
         // Settings - start with defaults, load from server async
@@ -327,6 +328,15 @@ class VideoPlayer {
         const channelNameEl = document.getElementById('player-channel-name');
 
         if (!this.controlsOverlay) return;
+        if (window.TimeshiftControls && document.getElementById('player-dvr-toggle')) {
+            this.timeshiftControls = new window.TimeshiftControls(this, {
+                toggle: document.getElementById('player-dvr-toggle'),
+                seek: document.getElementById('player-dvr-seek'),
+                goLive: document.getElementById('player-dvr-live'),
+                status: document.getElementById('player-dvr-status'),
+                row: document.getElementById('player-dvr-row')
+            });
+        }
 
         // Disable native controls
         this.video.controls = false;
@@ -533,7 +543,7 @@ class VideoPlayer {
         };
 
         const hideOverlay = () => {
-            if (!this.video.paused) {
+            if (!this.video.paused && !this.timeshiftControls?.dragging && !this.controlsOverlay.contains(document.activeElement)) {
                 this.controlsOverlay.classList.add('hidden');
                 this.container.style.cursor = 'none';
                 sidebarExpandBtn?.classList.remove('visible');
@@ -1097,9 +1107,11 @@ class VideoPlayer {
         forceDirectFallback = false,
         xtreamFormatFallbackAttempted = false,
         xtreamFallbackFormat = null,
-        startupPlayback = false
+        startupPlayback = false,
+        timeshift = false
     } = {}) {
         this.finishBrowserPlayback('browser_replaced');
+        this.timeshiftControls?.stop();
         const playId = ++this._playId;
         this._startupPlaybackId = startupPlayback ? playId : null;
         const previousPendingRequest = this._pendingConnectionRequest;
@@ -1147,6 +1159,31 @@ class VideoPlayer {
 
             // Determine if HLS or direct stream
             this.currentUrl = streamUrl;
+            this.timeshiftControls?.render();
+
+            if (timeshift && this.timeshiftControls && window.TimeshiftControls.supports(channel)) {
+                const onFailure = () => {
+                    if (this._playId !== playId || !this.timeshiftControls?.client) return;
+                    this.timeshiftControls.stop();
+                    void this.play(channel, streamUrl).then(() => {
+                        if (this.currentChannel === channel && !this.timeshiftControls?.client) {
+                            this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
+                        }
+                    });
+                };
+                const playlist = await this.timeshiftControls.start(channel, onFailure);
+                if (this._playId !== playId) return;
+                if (playlist) {
+                    this.playHls(playlist, { playId, timeshift: true, onFatal: onFailure });
+                    this.updateNowPlaying(channel);
+                    this.showNowPlayingOverlay();
+                    this.fetchEpgData(channel);
+                    window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
+                    return;
+                }
+                // Fall back to existing playback through the normal path.
+                this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
+            }
 
             // A manual switch already has the original source information from
             // the active stream. Reuse it rather than opening another provider
@@ -1611,9 +1648,14 @@ class VideoPlayer {
         return support === 'probably' || support === 'maybe';
     }
 
-    createActiveHls(playId) {
+    createActiveHls(playId, timeshift = false) {
         this.audioRecovery?.dispose();
-        const hls = this.hls = new Hls(this.getHlsConfig());
+        const config = this.getHlsConfig();
+        if (timeshift) {
+            config.liveMaxLatencyDurationCount = Infinity;
+            config.maxLiveSyncPlaybackRate = 1;
+        }
+        const hls = this.hls = new Hls(config);
         const captions = this.getCaptionTracks();
         captions.bindHls(hls, Hls.Events);
         this.audioRecovery = new HlsAudioRecovery(hls, this.video, Hls.Events,
@@ -1625,7 +1667,7 @@ class VideoPlayer {
     /**
      * Helper to play HLS stream (reduces duplication)
      */
-    playHls(url, { playId = this._playId } = {}) {
+    playHls(url, { playId = this._playId, timeshift = false, onFatal = null } = {}) {
         this.audioRecovery?.dispose();
         this.audioRecovery = null;
         if (this.hls) {
@@ -1637,6 +1679,11 @@ class VideoPlayer {
         // but WebKit plays HLS playlists natively.
         if (!Hls.isSupported() && this.canPlayNativeHls()) {
             this.getCaptionTracks().useNative();
+            if (timeshift && onFatal) {
+                this.video.addEventListener('error', () => {
+                    if (this._playId === playId) onFatal();
+                }, { once: true, signal: this._playAbortController?.signal });
+            }
             this.video.src = url;
             this.startVideoPlayback(playId).catch(e => {
                 this.reportBrowserPlaybackFailure(e, playId);
@@ -1645,7 +1692,7 @@ class VideoPlayer {
             return;
         }
 
-        const activeHls = this.createActiveHls(playId);
+        const activeHls = this.createActiveHls(playId, timeshift);
         this.hls.loadSource(url);
         this.hls.attachMedia(this.video);
 
@@ -1674,6 +1721,10 @@ class VideoPlayer {
             if (data.fatal) {
                 // Simple error handling for forced HLS/transcode modes
                 this.reportBrowserPlaybackEvent('browser_playback_failed', 'hls_failed', playId);
+                if (timeshift && onFatal) {
+                    onFatal();
+                    return;
+                }
                 console.error('Fatal HLS error in transcode mode:', data);
                 this.hls.destroy();
             }
@@ -1989,6 +2040,7 @@ class VideoPlayer {
      * Stop playback
      */
     stop({ keepPlaybackRequest = false, skipSessionCleanup = false } = {}) {
+        this.timeshiftControls?.stop();
         this.audioRecovery?.dispose();
         this.audioRecovery = null;
         this.captionTracks?.reset();
