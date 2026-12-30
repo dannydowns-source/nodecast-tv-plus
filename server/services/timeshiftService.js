@@ -10,6 +10,7 @@ const { spawnMediaTool } = require('./mediaToolNetwork');
 const { resolveFFmpegPath } = require('./ffmpegBinary');
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 const { createCaptureKey } = require('./timeshiftIdentity');
+const { trimPlaylist } = require('./timeshiftPlaylist');
 
 const SEGMENT_SECONDS = 4;
 const DEFAULT_WINDOW_MINUTES = 120;
@@ -206,7 +207,7 @@ function createTimeshiftService(dependencies = {}) {
     async function refreshPlaylist(capture) {
         if (capture.stopping || captures.get(capture.key) !== capture || !capture.playlistPath) return;
         try {
-            const playlist = await fs.readFile(capture.playlistPath, 'utf8');
+            const playlist = trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds);
             const parsed = parsePlaylistWindow(playlist);
             if (!parsed || parsed.segmentCount < 1) return;
             if (playlist !== capture.lastIndexedPlaylist) {
@@ -317,6 +318,7 @@ function createTimeshiftService(dependencies = {}) {
         // and persisted-capture recovery. A source may have changed while the
         // capture directory or saved playlist was being inspected.
         const currentSource = await getSource(capture.sourceId);
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         const sourceStillMatches = currentSource
             && currentSource.enabled
             && currentSource.type === capture.sourceType
@@ -467,7 +469,8 @@ function createTimeshiftService(dependencies = {}) {
             }
             return null;
         }
-        const parsed = parsePlaylistWindow(playlist);
+        const servedPlaylist = trimPlaylist(playlist, config.windowSeconds);
+        const parsed = parsePlaylistWindow(servedPlaylist);
         const capture = {
             key: resolved.key,
             sourceId: resolved.sourceId,
@@ -494,10 +497,10 @@ function createTimeshiftService(dependencies = {}) {
             liveEdgeMs: parsed.liveEdgeMs,
             segmentCount: parsed.segmentCount,
             discontinuityCount: 0,
-            lastIndexedPlaylist: playlist,
-            indexedSegmentNames: new Set(parsePlaylistSegments(playlist).map(segment => segment.segmentName))
+            lastIndexedPlaylist: servedPlaylist,
+            indexedSegmentNames: new Set(parsePlaylistSegments(servedPlaylist).map(segment => segment.segmentName))
         };
-        persistSegments(capture, recoveredSegments, new Set(recoveredSegments.map(segment => segment.segmentName)));
+        persistSegments(capture, recoveredSegments.filter(segment => capture.indexedSegmentNames.has(segment.segmentName)), capture.indexedSegmentNames);
         captures.set(capture.key, capture);
         save(capture);
         try {
@@ -581,7 +584,9 @@ function createTimeshiftService(dependencies = {}) {
         const viewerKey = String(viewerId);
         const viewerLeaseId = crypto.randomUUID();
         let capture = captures.get(resolved.key);
-        if (!capture || capture.stopping || (capture.state === 'failed' && capture.viewers.size === 0)) {
+        if (pending.has(resolved.key)) {
+            capture = await pending.get(resolved.key);
+        } else if (!capture || capture.stopping || (capture.state === 'failed' && capture.viewers.size === 0)) {
             if (capture && captures.get(capture.key) === capture) await stopCapture(capture, 'idle');
             if (!pending.has(resolved.key) && captures.size + pending.size >= config.maxActiveCaptures) {
                 const error = new Error('Too many timeshift captures are already running');
@@ -598,6 +603,11 @@ function createTimeshiftService(dependencies = {}) {
                 pendingSources.set(resolved.key, resolved.sourceId);
             }
             capture = await promise;
+        }
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) {
+            const error = new Error('Timeshift capture is no longer available');
+            error.statusCode = 503;
+            throw error;
         }
         capture.viewers.set(viewerLeaseId, viewerKey);
         if (capture.idleTimer) {
@@ -703,7 +713,7 @@ function createTimeshiftService(dependencies = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         if (!capture.playlistPath) return null;
         try {
-            return await fs.readFile(capture.playlistPath, 'utf8');
+            return trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds);
         } catch {
             return null;
         }
