@@ -1,0 +1,34 @@
+#Requires -Version 5.1
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+$config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
+$task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$url="http://127.0.0.1:$($config.port)"
+$tray=New-Object System.Windows.Forms.NotifyIcon
+$tray.Icon=[System.Drawing.SystemIcons]::Application
+$tray.Text='NodeCast Enhanced'
+$menu=New-Object System.Windows.Forms.ContextMenuStrip
+$status=$menu.Items.Add('Checking server...')
+$status.Enabled=$false
+$menu.Items.Add('Open NodeCast').add_Click({Start-Process $url})
+$menu.Items.Add('Start server').add_Click({try{Start-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('Stop server').add_Click({try{Stop-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('Restart server').add_Click({try{Stop-ScheduledTask -TaskName $task -ErrorAction Stop; Start-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('LAN connection addresses').add_Click({
+ if($config.host -eq '127.0.0.1'){[System.Windows.Forms.MessageBox]::Show('LAN access is disabled.');return}
+ $addresses=Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq 'Preferred'} | ForEach-Object {"http://$($_.IPAddress):$($config.port)"}
+ [System.Windows.Forms.MessageBox]::Show(($addresses -join [Environment]::NewLine),'NodeCast LAN addresses')
+})
+$menu.Items.Add('Open data folder').add_Click({Start-Process explorer.exe -ArgumentList ('"'+$config.data+'"')})
+$menu.Items.Add('Exit tray').add_Click({[System.Windows.Forms.Application]::Exit()})
+$tray.ContextMenuStrip=$menu
+$tray.Visible=$true
+$timer=New-Object System.Windows.Forms.Timer
+$timer.Interval=10000
+$timer.add_Tick({
+ try{$r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2; $status.Text="HTTP responding ($($r.StatusCode))"}
+ catch{$status.Text='Server not responding'}
+})
+$timer.Start()
+try{[System.Windows.Forms.Application]::Run()}finally{$timer.Dispose();$tray.Visible=$false;$tray.Dispose();$menu.Dispose()}
