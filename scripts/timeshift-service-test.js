@@ -369,6 +369,46 @@ async function main() {
         fs.rmSync(changedRoot, { recursive: true, force: true });
     }
 
+    // The source is checked again immediately before FFmpeg is spawned.
+    const launchValidationRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-launch-validation-'));
+    let launchSourceReads = 0;
+    let launchSpawnCount = 0;
+    const launchValidationService = createTimeshiftService({
+        loadCaptureRecord: () => null,
+        getSource: async () => ({
+            id: 51,
+            type: 'm3u',
+            enabled: true,
+            connectionRevision: ++launchSourceReads < 3 ? 1 : 2,
+            contentVisibility: { live: true }
+        }),
+        getChannel: async (_sourceId, itemId) => ({
+            item_id: itemId,
+            stream_url: 'https://provider.example/live/' + itemId + '.m3u8'
+        }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: launchValidationRoot,
+        persist: () => {},
+        persistSegments: () => {},
+        clearSegmentIndex: () => {},
+        spawnTool: () => {
+            launchSpawnCount += 1;
+            return new FakeChild();
+        }
+    });
+    try {
+        await assert.rejects(
+            launchValidationService.attachChannel({ sourceId: 51, itemId: 'channel-launch-stale', viewerId: 13 }),
+            /Source changed/
+        );
+        assert.equal(launchSourceReads, 3, 'The source must be re-read immediately before FFmpeg launch.');
+        assert.equal(launchSpawnCount, 0, 'FFmpeg must not launch if the source changes during capture setup.');
+    } finally {
+        await launchValidationService.shutdown();
+        fs.rmSync(launchValidationRoot, { recursive: true, force: true });
+    }
+
     // A reconnect can be in asynchronous directory creation when shutdown starts.
     // It must re-check lifecycle state before spawning a second FFmpeg process.
     const raceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-race-'));
