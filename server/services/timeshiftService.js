@@ -273,7 +273,8 @@ function createTimeshiftService(dependencies = {}) {
         const delay = Math.min(3000 * (2 ** Math.min(capture.reconnectAttempt - 1, 4)), 30000);
         capture.restartTimer = schedule(() => {
             capture.restartTimer = null;
-            startProcess(capture).catch(() => {
+            startProcess(capture).catch(error => {
+                if (error && error.statusCode === 409) return;
                 capture.state = 'reconnecting';
                 capture.errorCode = 'CAPTURE_RESTART_FAILED';
                 save(capture);
@@ -311,6 +312,22 @@ function createTimeshiftService(dependencies = {}) {
         capture.errorCode = null;
         capture.processEnded = false;
         save(capture);
+
+        // Revalidate immediately before every FFmpeg launch, including reconnects
+        // and persisted-capture recovery. A source may have changed while the
+        // capture directory or saved playlist was being inspected.
+        const currentSource = await getSource(capture.sourceId);
+        const sourceStillMatches = currentSource
+            && currentSource.enabled
+            && currentSource.type === capture.sourceType
+            && sourceConnectionRevision(currentSource) === capture.connectionRevision
+            && !(currentSource.contentVisibility && currentSource.contentVisibility.live === false);
+        if (!sourceStillMatches) {
+            const error = new Error('Source changed before the timeshift capture could start');
+            error.statusCode = 409;
+            await stopCapture(capture, 'source_changed');
+            throw error;
+        }
 
         let child;
         try {
