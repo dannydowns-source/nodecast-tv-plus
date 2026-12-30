@@ -221,6 +221,7 @@ router.put('/:id', auth.requireAdmin, async (req, res) => {
         const updated = await sources.update(req.params.id, updates);
         if (!updated) return res.status(404).json({ error: 'Source not found' });
         if (connectionChanged) {
+            await require('../services/timeshiftService').stopSource(parseInt(req.params.id));
             syncService.syncSource(parseInt(req.params.id)).catch(console.error);
         }
         res.json(maskSource(updated));
@@ -238,6 +239,9 @@ router.delete('/:id', auth.requireAdmin, limitSourceDeletion, async (req, res) =
         if (!existing) {
             return res.status(404).json({ error: 'Source not found' });
         }
+
+        // Stop shared live captures before deleting their source and catalogue rows.
+        await require('../services/timeshiftService').stopSource(sourceId);
 
         // Cascade delete: Clean up SQLite data for this source
         syncService.invalidateEpgSource(sourceId);
@@ -275,9 +279,11 @@ router.post('/:id/toggle', auth.requireAdmin, async (req, res) => {
             return res.status(404).json({ error: 'Source not found' });
         }
 
-        // If enabled, trigger sync
+        // Stop live captures when a source is disabled; sync it when re-enabled.
         if (updated.enabled) {
             syncService.syncSource(parseInt(req.params.id)).catch(console.error);
+        } else {
+            await require('../services/timeshiftService').stopSource(parseInt(req.params.id));
         }
 
         res.json(maskSource(updated));
