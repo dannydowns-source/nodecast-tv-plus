@@ -341,6 +341,9 @@ class VideoPlayer {
             });
         }
 
+        const recordingsButton = document.getElementById('player-recordings');
+        if (window.RecordingLibrary && recordingsButton) this.recordingLibrary = new window.RecordingLibrary(this, recordingsButton);
+
         // Disable native controls
         this.video.controls = false;
 
