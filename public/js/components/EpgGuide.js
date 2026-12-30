@@ -88,6 +88,7 @@ class EpgGuide {
         });
 
         this.initResizer();
+        this.initProgrammePanel();
     }
 
     /**
@@ -668,11 +669,11 @@ class EpgGuide {
             </button>
             <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
-            <span class="epg-channel-name">${escapeHtml(name)}</span>
+            <span class="epg-channel-name">${escapeHtml(name)}${this.archiveDays(sourceChannel) ? ' <span title="Provider advertises catch-up" aria-label="Catch-up advertised">↶</span>' : ''}</span>
             <div class="resize-handle"></div>
           </div>
           <div class="epg-programs">
-            ${this.renderProgrammes(channelProgrammes, this.startTime, this.endTime)}
+            ${this.renderProgrammes(channelProgrammes, this.startTime, this.endTime, sourceChannel)}
           </div>
         `;
 
@@ -686,7 +687,32 @@ class EpgGuide {
     attachRowListeners(row) {
         // Program click handlers
         row.querySelectorAll('.epg-program').forEach(prog => {
-            prog.addEventListener('click', () => this.showProgramDetails(prog.dataset));
+            if (!prog.dataset.start) return;
+            prog.tabIndex = 0;
+            const select = () => this.selectProgramme(prog, row);
+            prog.addEventListener('focus', select);
+            prog.addEventListener('click', select);
+            prog.addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); select(); }
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const cells = [...row.querySelectorAll('.epg-program[data-start]')];
+                    cells[cells.indexOf(prog)+(e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+                }
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    const index = Number(row.dataset.index)+(e.key === 'ArrowUp' ? -1 : 1);
+                    if (index < 0 || index >= this.filteredChannels.length) return;
+                    if (!this.visibleRows.has(index)) {
+                        this.scrollContainer.scrollTop = index*this.rowHeight;
+                        this.updateVisibleRows();
+                    }
+                    const cells = [...(this.visibleRows.get(index)?.querySelectorAll('.epg-program[data-start]') || [])];
+                    const time = Date.parse(prog.dataset.start);
+                    cells.sort((a,b)=>Math.abs(Date.parse(a.dataset.start)-time)-Math.abs(Date.parse(b.dataset.start)-time));
+                    cells[0]?.focus();
+                }
+            });
         });
 
         const info = row.querySelector('.epg-channel-info');
@@ -851,7 +877,7 @@ class EpgGuide {
     /**
      * Render programmes for a channel
      */
-    renderProgrammes(programmes, startTime, endTime) {
+    renderProgrammes(programmes, startTime, endTime, channel) {
         if (programmes.length === 0) {
             const width = (endTime - startTime) / 60000 * this.pixelsPerMinute;
             return `<div class="epg-program" style="width: ${width}px;"><span class="epg-program-title">No data</span></div>`;
@@ -881,7 +907,7 @@ class EpgGuide {
              data-description="${escapeHtml(prog.description || '')}"
              data-start="${escapeHtml(prog.start)}"
              data-stop="${escapeHtml(prog.stop)}">
-          <div class="epg-program-title">${escapeHtml(prog.title || 'Unknown')}</div>
+          <div class="epg-program-title">${this.archiveDays(channel) && new Date(prog.stop) <= now && new Date(prog.start).getTime() >= now.getTime()-this.archiveDays(channel)*86400000 ? '<span title="Catch-up advertised">↶ </span>' : ''}${escapeHtml(prog.title || 'Unknown')}</div>
           <div class="epg-program-time">
             ${new Date(prog.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </div>
@@ -956,6 +982,53 @@ class EpgGuide {
     /**
      * Show program details modal
      */
+    archiveDays(channel) {
+        if (!channel) return 0;
+        const enabled = channel.tv_archive === 1 || channel.tv_archive === '1' || channel.tv_archive === true
+            || (typeof channel.catchup === 'string' && !['','none','0'].includes(channel.catchup.toLowerCase()));
+        const days = Number(channel.tv_archive_duration ?? channel.catchupDays ?? channel['catchup-days']);
+        return enabled && Number.isFinite(days) && days > 0 ? Math.min(days, 30) : 0;
+    }
+    initProgrammePanel() {
+        const panel = document.createElement('section');
+        panel.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:16px;background:var(--bg-secondary,#182230);border-radius:8px;margin-bottom:12px';
+        panel.innerHTML = '<div><h2 id="epg-selected-title">Select a programme</h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p></div><div><button type="button" class="btn btn-secondary" id="epg-tune-selected" disabled>Watch channel</button><button type="button" class="btn btn-secondary" id="epg-record-selected" disabled>Record now</button><p role="status" id="epg-selected-status"></p></div>';
+        this.container.before(panel);
+        this.programmePanel = panel;
+    }
+    selectProgramme(prog, row) {
+        const panel = this.programmePanel;
+        if (!panel) return;
+        const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
+        if (!channel) return;
+        const data = prog.dataset;
+        const start = Date.parse(data.start), stop = Date.parse(data.stop);
+        const now = Date.now();
+        this.container.querySelectorAll('[aria-selected="true"]').forEach(el=>el.removeAttribute('aria-selected'));
+        prog.setAttribute('aria-selected','true');
+        panel.querySelector('#epg-selected-title').textContent = data.title || 'Unknown';
+        panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleString()+' – '+new Date(stop).toLocaleTimeString();
+        panel.querySelector('#epg-selected-description').textContent = data.description || 'No description available';
+        const status = panel.querySelector('#epg-selected-status');
+        status.textContent = stop <= now ? (this.archiveDays(channel) && start >= now-this.archiveDays(channel)*86400000 ? 'Provider advertises catch-up; playback not yet supported' : 'Past programme') : start > now ? 'Upcoming programme' : 'On now';
+        const tune = panel.querySelector('#epg-tune-selected');
+        tune.disabled = false;
+        tune.onclick = () => this.playChannel(channel.id, channel.sourceId);
+        const record = panel.querySelector('#epg-record-selected');
+        record.disabled = !(start <= now && stop > now && channel.streamId != null);
+        record.onclick = async () => {
+            record.disabled = true;
+            try {
+                const response = await fetch(NodeCastUrl.resolve('/api/recordings/start'), {
+                    method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({sourceId:channel.sourceId,itemId:channel.streamId,title:data.title,durationSeconds:Math.max(1,Math.ceil((stop-Date.now())/1000))})
+                });
+                if (!response.ok) throw new Error('Recording request failed');
+                status.textContent = 'Recording requested';
+            } catch(error) { status.textContent = error.message; record.disabled = false; }
+        };
+    }
+
     showProgramDetails(data) {
         const modal = document.getElementById('modal');
         const title = document.getElementById('modal-title');
