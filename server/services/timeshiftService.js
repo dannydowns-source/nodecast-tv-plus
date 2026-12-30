@@ -89,33 +89,42 @@ function safeErrorCode(error) {
     return /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'CAPTURE_PROCESS_ERROR';
 }
 
-function parsePlaylistWindow(playlist) {
-    if (typeof playlist !== 'string') return null;
-    const lines = playlist.split(/\r?\n/);
-    let duration = null;
-    let programTime = null;
-    let bufferStartMs = null;
-    let liveEdgeMs = null;
-    let segmentCount = 0;
+function parsePlaylistSegments(playlist) {
+    if (typeof playlist !== 'string') return [];
+    const segments = [];
+    let durationMs = null;
+    let programTimeMs = null;
 
-    for (const line of lines) {
+    for (const line of playlist.split(/\r?\n/)) {
         if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) {
             const parsed = Date.parse(line.slice(25));
-            programTime = Number.isFinite(parsed) ? parsed : null;
+            programTimeMs = Number.isFinite(parsed) ? parsed : null;
         } else if (line.startsWith('#EXTINF:')) {
             const parsed = Number.parseFloat(line.slice(8));
-            duration = Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : null;
+            durationMs = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) : null;
         } else if (line && !line.startsWith('#') && SEGMENT_NAME_PATTERN.test(line.trim())) {
-            segmentCount += 1;
-            if (programTime !== null && duration !== null) {
-                if (bufferStartMs === null) bufferStartMs = programTime;
-                liveEdgeMs = programTime + duration;
-                programTime += duration;
-            }
-            duration = null;
+            segments.push({
+                segmentName: line.trim(),
+                programTimeMs,
+                durationMs: durationMs || 0
+            });
+            if (programTimeMs !== null && durationMs !== null) programTimeMs += durationMs;
+            durationMs = null;
         }
     }
-    return { segmentCount, bufferStartMs, liveEdgeMs };
+    return segments;
+}
+
+function parsePlaylistWindow(playlist) {
+    const segments = parsePlaylistSegments(playlist);
+    const timed = segments.filter(segment => segment.programTimeMs !== null && segment.durationMs > 0);
+    return {
+        segmentCount: segments.length,
+        bufferStartMs: timed.length ? timed[0].programTimeMs : null,
+        liveEdgeMs: timed.length
+            ? timed[timed.length - 1].programTimeMs + timed[timed.length - 1].durationMs
+            : null
+    };
 }
 
 function createTimeshiftService(dependencies = {}) {
@@ -129,6 +138,25 @@ function createTimeshiftService(dependencies = {}) {
     const rootDirectory = dependencies.rootDirectory || path.join(dataDir, 'timeshift');
     const config = Object.freeze({ ...getTimeshiftConfig(), ...(dependencies.config || {}) });
     const now = dependencies.now || Date.now;
+    const persistSegments = dependencies.persistSegments || ((capture, segments) => {
+        const db = getDb();
+        const insert = db.prepare('INSERT INTO timeshift_segments (capture_key, generation_id, segment_name, program_time_ms, duration_ms, size_bytes, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key, generation_id, segment_name) DO UPDATE SET program_time_ms = excluded.program_time_ms, duration_ms = excluded.duration_ms, size_bytes = excluded.size_bytes, indexed_at = excluded.indexed_at');
+        const remove = db.prepare('DELETE FROM timeshift_segments WHERE capture_key = ? AND generation_id = ? AND segment_name = ?');
+        const existing = db.prepare('SELECT segment_name FROM timeshift_segments WHERE capture_key = ? AND generation_id = ?').all(capture.key, capture.generationId);
+        const activeNames = new Set(segments.map(segment => segment.segmentName));
+        db.transaction(() => {
+            for (const segment of segments) {
+                insert.run(capture.key, capture.generationId, segment.segmentName, segment.programTimeMs,
+                    segment.durationMs, segment.sizeBytes, now());
+            }
+            for (const row of existing) {
+                if (!activeNames.has(row.segment_name)) remove.run(capture.key, capture.generationId, row.segment_name);
+            }
+        })();
+    });
+    const clearSegmentIndex = dependencies.clearSegmentIndex || (captureKey => {
+        getDb().prepare('DELETE FROM timeshift_segments WHERE capture_key = ?').run(captureKey);
+    });
     const persist = dependencies.persist || (record => getDb().prepare(
         'INSERT INTO timeshift_captures (capture_key, source_id, connection_revision, source_type, item_id, generation_id, state, directory_name, started_at, updated_at, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(capture_key) DO UPDATE SET generation_id = excluded.generation_id, state = excluded.state, directory_name = excluded.directory_name, updated_at = excluded.updated_at, error_code = excluded.error_code'
     ).run(
@@ -177,6 +205,19 @@ function createTimeshiftService(dependencies = {}) {
             const playlist = await fs.readFile(capture.playlistPath, 'utf8');
             const parsed = parsePlaylistWindow(playlist);
             if (!parsed || parsed.segmentCount < 1) return;
+            if (playlist !== capture.lastIndexedPlaylist) {
+                const segments = [];
+                for (const segment of parsePlaylistSegments(playlist)) {
+                    try {
+                        const stat = await fs.stat(path.join(capture.directory, segment.segmentName));
+                        if (stat.isFile()) segments.push({ ...segment, sizeBytes: stat.size });
+                    } catch {
+                        // Ignore a segment that was concurrently retired by FFmpeg.
+                    }
+                }
+                persistSegments(capture, segments);
+                capture.lastIndexedPlaylist = playlist;
+            }
             Object.assign(capture, parsed);
             if (capture.state === 'warming_up' || capture.state === 'reconnecting') {
                 capture.state = 'live';
@@ -241,6 +282,8 @@ function createTimeshiftService(dependencies = {}) {
 
         if (capture.reconnectAttempt > 0) capture.discontinuityCount += 1;
         capture.generationId = crypto.randomUUID();
+        clearSegmentIndex(capture.key);
+        capture.lastIndexedPlaylist = null;
         const captureRoot = path.join(rootDirectory, capture.key);
         // A reconnect starts a clean HLS generation. This intentionally resets
         // the seek window instead of splicing unrelated provider timestamps.
@@ -530,6 +573,7 @@ module.exports = {
     buildFfmpegArgs,
     createTimeshiftService,
     getTimeshiftConfig,
+    parsePlaylistSegments,
     parsePlaylistWindow,
     ...instance
 };
