@@ -858,7 +858,7 @@ function createTimeshiftService(dependencies = {}) {
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { attachChannel, detachViewer, getStatus, getStorageStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
+    return { resolveChannel, attachChannel, detachViewer, getStatus, getStorageStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();
