@@ -293,11 +293,16 @@ function createTimeshiftService(dependencies = {}) {
         capture.lastIndexedPlaylist = null;
         capture.indexedSegmentNames = new Set();
         const captureRoot = path.join(rootDirectory, capture.key);
-        // A reconnect starts a clean HLS generation. This intentionally resets
-        // the seek window instead of splicing unrelated provider timestamps.
+        // A source change or shutdown may begin while filesystem operations are
+        // pending. Re-check lifecycle state before creating or launching a process.
         await fs.rm(captureRoot, { recursive: true, force: true });
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         const directory = path.join(captureRoot, capture.generationId);
         await fs.mkdir(directory, { recursive: true });
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) {
+            await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+            return;
+        }
         capture.directory = directory;
         capture.playlistPath = path.join(directory, 'index.m3u8');
         capture.state = capture.reconnectAttempt > 0 ? 'reconnecting' : 'warming_up';
