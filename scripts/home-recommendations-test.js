@@ -137,3 +137,15 @@ const {recommend}=require('../server/services/homeRecommendations');
  assert.equal(closed,1);assert.equal(prevented,1);
  console.log('Remote identity and dialog Back tests passed');
 }
+
+{
+ const assert=require('node:assert/strict');
+ const {openMenu,handle}=require('../public/js/components/RemoteNavigation');
+ let clicked=0,focused=0,prevented=0;
+ const menu={classList:{contains:()=>false},getClientRects:()=>[{}]};
+ const trigger={click:()=>clicked++,focus:()=>focused++};
+ const doc={activeElement:null,querySelector:()=>null,getElementById:id=>id==='player-overflow-menu'?menu:id==='btn-overflow'?trigger:null};
+ assert.equal(openMenu(doc).trigger,trigger);
+ handle({key:'Escape',preventDefault:()=>prevented++},doc);
+ assert.deepEqual([clicked,focused,prevented],[1,1,1]);
+}
