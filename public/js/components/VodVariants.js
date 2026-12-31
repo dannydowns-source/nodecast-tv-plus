@@ -7,7 +7,7 @@ class VodVariants {
     }
     static save(type,r) { localStorage.setItem('nodecast-vod-'+type,JSON.stringify(r)); }
     static parts(x,type) {
-        const raw=String(x.name||'').trim();
+        const raw=String(x.name||'').trim().replace(/^(?:(?:4K|UHD|FHD|HD|SD|HEVC|RAW|2160P|1080P|720P)\s*[-|:]\s*)+/i,'');
         const region=raw.match(/\((CA|US|UK|AU|NZ)\)\s*$/i)?.[1]||'';
         const title=raw.replace(/\s*\((CA|US|UK|AU|NZ)\)\s*$/i,'').replace(/\s+(?:\[(?:4K|UHD|FHD|HD|SD|HEVC|RAW)\]|\((?:4K|UHD|FHD|HD|SD|HEVC|RAW)\))$/i,'');
         const year=String(x.year||x.releaseDate?.slice(0,4)||title.match(/\(((?:19|20)\d{2})\)$/)?.[1]||'');
