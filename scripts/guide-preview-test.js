@@ -13,6 +13,28 @@ for (const file of ['components/EpgGuide.js', 'pages/Guide.js']) {
 const guide = Object.create(context.window.EpgGuide.prototype);
 guide.filteredChannels = [{ sourceChannel: channel }];
 guide.selectProgramme = () => selections++;
+const filterGuide = Object.create(context.window.EpgGuide.prototype);
+filterGuide.allMatchedChannels = [
+    { sourceChannel: { id: 1, sourceId: 10, name: 'Discovery', groupTitle: 'Entertainment' } },
+    { sourceChannel: { id: 2, sourceId: 20, name: 'Discovery', groupTitle: 'Entertainment' } },
+    { sourceChannel: { id: 3, sourceId: 10, name: 'News', groupTitle: 'News' } }
+];
+filterGuide.favorites = new Set(['10:1']);
+filterGuide.selectedSource = '10';
+filterGuide.selectedGroup = 'Entertainment';
+filterGuide.searchInput = { value: 'discovery' };
+filterGuide.updateFilteredChannels();
+assert.equal(filterGuide.filteredChannels.length, 1);
+assert.equal(filterGuide.filteredChannels[0].sourceChannel.id, 1);
+filterGuide.selectedGroup = 'News';
+filterGuide.updateFilteredChannels();
+assert.equal(filterGuide.filteredChannels.length, 0);
+filterGuide.selectedGroup = 'Favorites';
+filterGuide.updateFilteredChannels();
+assert.equal(filterGuide.filteredChannels.length, 1);
+filterGuide.selectedSource = '20';
+filterGuide.updateFilteredChannels();
+assert.equal(filterGuide.filteredChannels.length, 0);
 const listeners = {};
 const now = Date.now();
 const prog = { dataset: { start: new Date(now-60000).toISOString(), stop: new Date(now+60000).toISOString() }, addEventListener(name, fn) { listeners[name] = fn; } };
