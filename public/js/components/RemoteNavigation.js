@@ -30,6 +30,10 @@ function openMenu(doc){
 }
 function handle(e,doc=document){
  const focused=doc.activeElement, modal=doc.querySelector('dialog[open]');
+ const multiviewFullscreen=doc.fullscreenElement?.classList?.contains('multiview-tile')?doc.fullscreenElement:null;
+ if(!e.defaultPrevented&&!modal&&multiviewFullscreen&&['Escape','BrowserBack','GoBack'].includes(e.key)){
+  e.preventDefault();void Promise.resolve(doc.exitFullscreen?.()).catch(()=>{});return;
+ }
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
   e.preventDefault();focused.click();return;
  }
@@ -47,7 +51,7 @@ function handle(e,doc=document){
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
  if(current?.closest?.('input,select,textarea,[contenteditable]'))return;
- const scope=dialog||openMenu(doc)?.menu||doc;
+ const scope=dialog||multiviewFullscreen||openMenu(doc)?.menu||doc;
  const visible=el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
  const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
  if(!nodes.length)return;

@@ -2386,6 +2386,7 @@ class ChannelList {
      */
     async playChannelRecord(channel, playbackOptions = {}) {
         if (!channel) return;
+        window.app?.multiview?.close();
 
         this.currentChannel = channel;
         this.syncPlayingChannelSelection(channel);

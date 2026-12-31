@@ -18,6 +18,7 @@ class App {
         // Initialize components
         this.player = new VideoPlayer(this);
         this.channelList = new ChannelList();
+        if (window.Multiview) this.multiview = new window.Multiview(this);
         this.sourceManager = new SourceManager(this);
         this.epgGuide = new EpgGuide();
 
@@ -421,6 +422,7 @@ class App {
     }
 
     async logout() {
+        this.multiview?.close();
         this.sourceManager?.stopSyncStatusPolling();
         const token = localStorage.getItem('authToken');
         const headers = {};
@@ -438,6 +440,8 @@ class App {
         if (this.currentPage === pageName && !replaceHistory) {
             return;
         }
+
+        if (pageName !== 'live') this.multiview?.close();
 
         // Update browser history
         if (replaceHistory) {

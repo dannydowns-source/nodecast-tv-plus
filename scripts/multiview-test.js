@@ -1,0 +1,184 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { Multiview, MultiviewSession, admission, key } = require('../public/js/components/Multiview');
+
+const channel = (sourceId, streamId) => ({ sourceId, streamId, name: 'Channel ' + streamId });
+const account = (maxConnections, activeConnections) => ({ active: true, authorized: true, maxConnections, activeConnections });
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+
+async function run() {
+    assert.match(admission(null, 1, 0), /unknown/);
+    assert.equal(admission(null, 1, 2), null);
+    assert.match(admission(account(1, 0), 1, 4), /limit/);
+    assert.match(admission(account(4, 4), 1, 4), /limit/);
+    assert.match(admission({ ...account(4, 0), expired: true }, 1, 4), /not active/);
+    assert.match(admission(account(2, null), 2, 4), /limit/);
+    assert.match(admission(account(0, 0), 1), /unknown/);
+    assert.equal(admission(account(4, 1), 1), null);
+    let primary = channel(1, 1), capacity = account(4, 1), calls = 0, disposed = 0;
+    const session = new MultiviewSession({
+        primary: () => primary,
+        checkAccount: async () => capacity,
+        resolve: async () => { calls++; return 'https://example.invalid/live.m3u8'; },
+        create: (channel, url) => ({ channel, url, dispose: () => { disposed++; } })
+    });
+    const second = await session.add(channel(1, 2));
+    assert.equal(session.tiles.size, 1, 'Dual playback starts exactly one secondary.');
+    await assert.rejects(session.add(channel(1, 2)), /already playing/);
+    await assert.rejects(session.add(channel(1, 1)), /already playing/);
+    await session.add(channel(1, 3));
+    await session.add(channel(1, 4));
+    assert.equal(session.tiles.size, 3, 'Quad playback allows at most three secondaries.');
+    await assert.rejects(session.add(channel(2, 5)), /four channels/);
+    assert.equal(calls, 3, 'Rejected channels never resolve a stream URL.');
+    session.remove(second);
+    session.remove(second);
+    assert.equal(disposed, 1);
+    session.close();
+    assert.equal(disposed, 3);
+    assert.equal(session.tiles.size, 0);
+
+    // Provider status may be delayed; the already-active external stream is
+    // reserved even when the next status has not caught up with our own tiles.
+    capacity = account(3, 2);
+    await session.add(channel(1, 2));
+    await assert.rejects(session.add(channel(1, 3)), /connection limit/i);
+    session.close();
+    capacity = account(1, 0);
+    await assert.rejects(session.add(channel(1, 2), 4), /connection limit/i);
+    // Separate provider has no primary use; allow only its reported capacity.
+    await session.add(channel(2, 2));
+    await assert.rejects(session.add(channel(2, 3)), /connection limit/i);
+    session.close();
+    capacity = null;
+    await assert.rejects(session.add(channel(1, 5)), /unknown/);
+    await session.add(channel(1, 5), 2);
+    await assert.rejects(session.add(channel(1, 6), 2), /limit/);
+    session.close();
+
+    // Concurrent opening, navigation and cancellation cannot leak a stream.
+    const gate = deferred();
+    session.checkAccount = () => gate.promise;
+    const opening = session.add(channel(1, 2));
+    await assert.rejects(session.add(channel(1, 3)), /opening/);
+    session.close();
+    gate.resolve(account(4, 1));
+    assert.equal(await opening, null);
+    assert.equal(session.tiles.size, 0);
+    assert.equal(session.pending, false);
+
+    const resolving = deferred();
+    session.checkAccount = async () => account(4, 1);
+    session.resolve = () => resolving.promise;
+    const late = session.add(channel(1, 2));
+    await Promise.resolve();
+    primary = channel(1, 7);
+    resolving.resolve('https://example.invalid/live.m3u8');
+    assert.equal(await late, null, 'A replaced primary cannot admit a late secondary.');
+    assert.equal(session.tiles.size, 0);
+    primary = null;
+    await assert.rejects(session.add(channel(1, 9)), /ordinary live/);
+
+    // Exercise real tile creation, not only admission. A fake HLS emitter
+    // models manifest, fatal errors, disposal, and independent audio.
+    const { EventEmitter } = require('node:events');
+    class Element extends EventTarget {
+        constructor(tag) {
+            super(); this.tagName = tag; this.children = []; this.attributes = {};
+            this.volume = .6; this.muted = false; this.currentTime = 0;
+        }
+        append(...children) { this.children.push(...children); }
+        setAttribute(name, value) { this.attributes[name] = value; }
+        removeAttribute(name) { delete this[name]; }
+        remove() { this.removed = true; }
+        play() { this.played = true; return Promise.resolve(); }
+        pause() { this.paused = true; }
+        load() { this.loaded = true; }
+        requestFullscreen() { this.fullscreen = true; return Promise.resolve(); }
+    }
+    const hlsInstances = [];
+    global.Hls = class extends EventEmitter {
+        static Events = { MANIFEST_PARSED: 'manifest', ERROR: 'error' };
+        static isSupported() { return true; }
+        constructor(config) { super(); this.config = config; hlsInstances.push(this); }
+        attachMedia(video) { this.video = video; }
+        loadSource(url) { this.url = url; }
+        destroy() { this.destroyed = true; }
+    };
+    const mainAudioButton = new Element('button');
+    global.document = { createElement: tag => new Element(tag), getElementById: () => mainAudioButton };
+    const controller = Object.create(Multiview.prototype);
+    controller.section = new Element('section');
+    controller.main = new Element('video');
+    controller.status = new Element('span');
+    controller.audio = null;
+    const primaryRecord = channel(1, 1);
+    controller.session = new MultiviewSession({
+        primary: () => primaryRecord, checkAccount: async () => account(4, 1),
+        resolve: async () => 'https://example.invalid/live.m3u8',
+        create: (record, url) => controller.createTile(record, url)
+    });
+    const one = await controller.session.add(channel(1, 2));
+    const two = await controller.session.add(channel(1, 3));
+    assert.equal(hlsInstances.length, 2);
+    assert.equal(hlsInstances[0].config.capLevelToPlayerSize, true);
+    assert.equal(hlsInstances[0].config.maxBufferLength, 12);
+    assert.equal(one.video.muted, true);
+    assert.equal(two.video.muted, true);
+    hlsInstances[0].emit('manifest');
+    await Promise.resolve();
+    assert.equal(one.video.played, true);
+    controller.selectAudio(one);
+    assert.equal(controller.main.muted, true);
+    assert.equal(one.video.muted, false);
+    assert.equal(two.video.muted, true);
+    controller.selectAudio(two);
+    assert.equal(one.video.muted, true);
+    assert.equal(two.video.muted, false);
+    await two.box.children[3].children[1].onclick();
+    assert.equal(two.box.fullscreen, true);
+    hlsInstances[1].emit('error', null, { fatal: true });
+    assert.equal(controller.session.tiles.has(key(two.channel)), false);
+    assert.equal(hlsInstances[1].destroyed, true);
+    assert.equal(two.video.paused, true);
+    assert.equal(controller.main.muted, false, 'Main audio is restored after selected secondary fails.');
+    controller.session.close();
+    assert.equal(hlsInstances[0].destroyed, true);
+    assert.equal(one.box.removed, true);
+    assert.equal(controller.main.paused, undefined, 'Secondary cleanup never pauses the primary.');
+    delete global.Hls;
+    delete global.document;
+
+    // Android TV Back exits the secondary fullscreen without navigating
+    // the entire live page; D-pad selection remains scoped to that tile.
+    const { handle } = require('../public/js/components/RemoteNavigation');
+    let exited = 0, prevented = false;
+    handle({ key: 'BrowserBack', preventDefault() { prevented = true; } }, {
+        activeElement: null, querySelector: () => null,
+        fullscreenElement: { classList: { contains: name => name === 'multiview-tile' } },
+        exitFullscreen: () => { exited++; }
+    });
+    assert.equal(exited, 1); assert.equal(prevented, true);
+    const first = { disabled: false, tabIndex: 0, getAttribute: () => null, closest: () => null,
+        getClientRects: () => [1], getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) };
+    let focused = 0;
+    const next = { ...first, getBoundingClientRect: () => ({ left: 20, top: 0, width: 10, height: 10 }),
+        focus: () => { focused++; }, scrollIntoView() {} };
+    global.getComputedStyle = () => ({ visibility: 'visible' });
+    handle({ key: 'ArrowRight', preventDefault() {} }, {
+        activeElement: first, querySelector: () => null,
+        fullscreenElement: { classList: { contains: () => true }, querySelectorAll: () => [first, next] },
+        querySelectorAll: () => { throw new Error('Remote focus escaped fullscreen'); }
+    });
+    assert.equal(focused, 1);
+    delete global.getComputedStyle;
+
+    const html = fs.readFileSync(require.resolve('../public/index.html'), 'utf8');
+    for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
+        assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
+    }
+    assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
+    console.log('Multiview dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

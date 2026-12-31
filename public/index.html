@@ -14,6 +14,7 @@
   <script src="js/theme.js?v=1"></script>
   <link rel="stylesheet" href="css/main.css?v=42">
   <link rel="stylesheet" href="css/guide.css?v=1">
+  <link rel="stylesheet" href="css/multiview.css?v=1">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -192,6 +193,16 @@
 
           <!-- Video Player Area -->
           <section class="player-section">
+            <div id="multiview-bar" class="multiview-bar">
+              <button type="button" id="multiview-open" aria-pressed="false">Multiview</button>
+              <div id="multiview-toolbar" hidden>
+                <button type="button" id="multiview-add">Add channel</button>
+                <button type="button" id="multiview-layout">Change layout</button>
+                <button type="button" id="multiview-main-audio" aria-pressed="true">Main audio</button>
+                <button type="button" id="multiview-close">Close multiview</button>
+              </div>
+              <span id="multiview-status" role="status"></span>
+            </div>
             <div class="video-container" id="video-container">
               <video id="video-player" playsinline></video>
 
@@ -1846,7 +1857,7 @@
   <script src="js/components/RecordingLibrary.js?v=2"></script>
   <script src="js/components/ArchiveClient.js?v=1"></script>
   <script src="js/components/VideoPlayer.js?v=27"></script>
-  <script src="js/components/ChannelList.js?v=17"></script>
+  <script src="js/components/ChannelList.js?v=18"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>
   <script src="js/components/ChannelVariants.js?v=6"></script>
@@ -1870,8 +1881,31 @@
   <script src="js/pages/Account.js?v=7"></script>
   <script src="js/pages/MfaOnboarding.js?v=1"></script>
   <script src="js/pages/WatchPage.js?v=30"></script>
-  <script src="js/components/RemoteNavigation.js?v=6"></script>
-  <script src="js/app.js?v=16"></script>
+  <dialog id="multiview-picker" aria-labelledby="multiview-picker-title">
+    <h2 id="multiview-picker-title">Add a live channel</h2>
+    <label for="multiview-source">Source</label>
+    <select id="multiview-source"></select>
+    <label for="multiview-query">Find channel</label>
+    <div class="multiview-search-row">
+      <input id="multiview-query" type="search" placeholder="Channel name">
+      <button type="button" id="multiview-search">Search</button>
+    </div>
+    <label for="multiview-limit">If provider capacity is unknown, confirm allowed simultaneous streams</label>
+    <select id="multiview-limit">
+      <option value="0">Unknown — do not open</option>
+      <option value="1">1 stream on this source</option>
+      <option value="2">2 streams on this source</option>
+      <option value="3">3 streams on this source</option>
+      <option value="4">4 or more streams on this source</option>
+    </select>
+    <p id="multiview-picker-status" role="status"></p>
+    <div id="multiview-results"></div>
+    <button type="button" id="multiview-more" hidden>More channels</button>
+    <button type="button" id="multiview-cancel">Cancel</button>
+  </dialog>
+  <script src="js/components/RemoteNavigation.js?v=7"></script>
+  <script src="js/components/Multiview.js?v=1"></script>
+  <script src="js/app.js?v=17"></script>
 </body>
 
 </html>
