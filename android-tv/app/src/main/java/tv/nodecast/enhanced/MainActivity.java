@@ -53,15 +53,18 @@ public final class MainActivity extends Activity {
         status=new TextView(this);root.addView(status);setContentView(root);
         EditText server=new EditText(this);server.setSingleLine(true);server.setHint("HTTPS NodeCast server");
         server.setText(getPreferences(0).getString("server",""));root.addView(server);
+        EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Windows SHA-256 certificate fingerprint");
+        fingerprint.setText(getPreferences(0).getString("fingerprint",""));root.addView(fingerprint);
         EditText user=new EditText(this);user.setSingleLine(true);user.setHint("Username");root.addView(user);
         EditText password=new EditText(this);password.setSingleLine(true);password.setHint("Password");password.setInputType(129);root.addView(password);
         button(root,"Sign in",()->{
             String url=server.getText().toString(),name=user.getText().toString(),secret=password.getText().toString();
+            String pin=fingerprint.getText().toString();
             password.setText("");
             work(()->{
-                NodeCastClient next=new NodeCastClient(url);next.login(name,secret);
+                NodeCastClient next=new NodeCastClient(url,pin);next.login(name,secret);
                 JSONArray sources=next.sources();client=next;
-                ui(()->{getPreferences(0).edit().putString("server",url).apply();showBrowser(sources);});
+                ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",pin).apply();showBrowser(sources);});
             });
         });server.requestFocus();
     }
@@ -189,7 +192,7 @@ public final class MainActivity extends Activity {
         ui(()->{
                 tunedSource=sid;tunedItem=item;
                 if(player!=null)player.release();
-                OkHttpClient transport=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                OkHttpClient transport=client.mediaTransport()
                     .addInterceptor(chain->{
                         try{
                             java.net.URI target=client.resolve(chain.request().url().toString());
