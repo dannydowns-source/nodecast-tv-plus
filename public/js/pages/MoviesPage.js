@@ -377,21 +377,7 @@ class MoviesPage {
         status.textContent = 'Loading provider details…';
         const close = document.createElement('button'); close.textContent = 'Close'; close.className = 'btn btn-secondary'; close.onclick = () => dialog.close();
         const play = document.createElement('button'); play.textContent = 'Play movie'; play.className = 'btn btn-primary'; play.onclick = () => { dialog.close(); this.playMovie(movie); };
-        const render = metadata => {
-            content.replaceChildren();
-            const title = document.createElement('h2'); title.textContent = metadata.title; content.append(title);
-            for (const [url, label, width] of [[metadata.backdrop,'Backdrop','100%'],[metadata.poster,'Poster','180px']]) {
-                if (!url) continue;
-                const img = document.createElement('img'); img.src = NodeCastUrl.image(url); img.alt = label; img.style.cssText = 'max-width:'+width+';max-height:260px;object-fit:contain;margin:8px'; img.onerror=()=>img.remove(); content.append(img);
-            }
-            const description = document.createElement('p'); description.textContent = metadata.description || 'No synopsis supplied by provider.'; content.append(description);
-            const fields = document.createElement('dl');
-            for (const [label,value] of [['Original title',metadata.originalTitle],['Release date',metadata.releaseDate],['Genres',metadata.genres],['Cast',metadata.cast],['Directors',metadata.directors],['Production countries',metadata.countries],['Viewer rating',metadata.rating],['Parental rating',metadata.parentalRating],['Duration',metadata.duration]]) {
-                const dt=document.createElement('dt'); dt.textContent=label; dt.style.fontWeight='bold';
-                const dd=document.createElement('dd'); dd.textContent=String(value || 'Not supplied'); fields.append(dt,dd);
-            }
-            content.append(fields);
-        };
+        const render = metadata => content.replaceChildren(MovieMetadata.renderDetails(metadata));
         render(MovieMetadata.normalize(movie));
         dialog.append(content,status,play,close);
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
