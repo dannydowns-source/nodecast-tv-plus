@@ -114,4 +114,27 @@ jobs:
             test "$(wc -c < assets/installer-signature.txt)" -eq 88
             extra+=(assets/installer-signature.txt)
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required." assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt "${extra[@]}"
+          # Keep incomplete releases invisible to the update discovery service.
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required."
+          files=(assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt "${extra[@]}")
+          for file in "${files[@]}"; do
+            uploaded=false
+            for attempt in 1 2 3; do
+              if gh release upload "$tag" "$file" --clobber; then
+                uploaded=true
+                break
+              fi
+              sleep "$((attempt * 5))"
+            done
+            if [ "$uploaded" != true ]; then
+              echo "::error::Asset upload failed; release remains a draft."
+              exit 1
+            fi
+          done
+          # Require each expected asset to exist with its exact byte count.
+          gh release view "$tag" --json isDraft,assets > assets/release-state.json
+          jq -e '.isDraft == true' assets/release-state.json
+          for file in "${files[@]}"; do
+            jq -e --arg name "$(basename "$file")" --argjson size "$(stat -c%s "$file")" '[.assets[] | select(.name == $name and .size == $size and .state == "uploaded")] | length == 1' assets/release-state.json
+          done
+          gh release edit "$tag" --draft=false
