@@ -7,22 +7,49 @@ class MovieMetadata {
             const value = values.find(v => Array.isArray(v) ? v.length : typeof v === 'string' && v.trim());
             return Array.isArray(value) ? value.map(v=>typeof v==='string'?v:v?.name).filter(Boolean).join(', ') : value || '';
         };
+        const cast = names(info.cast, info.actors, movie.cast);
+        const people = [info.cast, info.actors, movie.cast].filter(Array.isArray).flat();
+        const countries = names(info.production_countries, info.country, movie.country).split(', ').filter(c=>! /^(english|french|spanish|german|italian|hindi|arabic|japanese|korean|mandarin|portuguese)$/i.test(c.trim())).join(', ');
         return {
             title: pick(info.name, data.name, movie.name),
             originalTitle: pick(info.original_title, info.o_name, movie.original_title),
             description: pick(info.plot, info.description, movie.plot),
             poster: pick(info.movie_image, info.cover_big, movie.stream_icon, movie.cover),
             backdrop: names(info.backdrop_path).split(', ')[0],
-            cast: names(info.cast, info.actors, movie.cast),
+            cast,
+            castMembers: cast.split(',').map(name=>name.trim()).filter(Boolean).map(name=>{
+                const person=people.find(p=>p && typeof p==='object' && p.name===name);
+                const photo=pick(person?.profile_path,person?.image,person?.photo);
+                return {name, photo: /^https?:\/\//i.test(photo) ? photo : /^\/[\w.-]+$/.test(photo) ? 'https://image.tmdb.org/t/p/w185'+photo : '', role:pick(person?.character,person?.role)};
+            }),
             directors: names(info.director, info.directors, movie.director),
             genres: names(info.genre, info.genres, movie.genre),
-            countries: names(info.country, info.production_countries, movie.country),
+            countries,
             releaseDate: pick(info.releasedate, info.release_date, info.releaseDate, movie.releaseDate, movie.year),
             rating: pick(info.rating, movie.rating),
             parentalRating: pick(info.mpaa_rating, info.age_rating, info.certification),
             duration: pick(info.duration, movie.duration),
             durationSeconds: pick(info.duration_secs, movie.duration_secs)
         };
+    }
+    static renderDetails(meta, {series=false} = {}) {
+        const node=(tag,content,style)=>{const el=document.createElement(tag); if(content!==undefined)el.textContent=String(content); if(style)el.style.cssText=style; return el;};
+        const root=node('section',undefined,'display:grid;gap:20px;padding:12px 0;color:var(--color-text,#f4f4f7)');
+        const hero=node('div',undefined,'display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap');
+        if(!series && meta.poster){const img=node('img',undefined,'width:150px;max-width:35%;border-radius:12px;object-fit:cover');img.src=NodeCastUrl.image(meta.poster);img.alt=meta.title+' poster';img.onerror=()=>img.remove();hero.append(img);}
+        const summary=node('div',undefined,'flex:1;min-width:180px;display:grid;gap:12px');
+        if(!series)summary.append(node('h2',meta.title,'font-size:clamp(22px,3vw,32px);line-height:1.15;margin:0'));
+        const chips=node('div',undefined,'display:flex;gap:8px;flex-wrap:wrap');
+        for(const value of [meta.rating!==''&&meta.rating!=null?'★ '+meta.rating:null,meta.parentalRating,meta.releaseDate,meta.duration,meta.genres,meta.status].filter(Boolean))chips.append(node('span',value,'padding:5px 10px;border-radius:7px;background:rgba(128,128,160,.18);font-size:13px'));
+        summary.append(chips);
+        if(!series)summary.append(node('p',meta.description||'No synopsis supplied by provider.','line-height:1.65;margin:0'));
+        hero.append(summary);root.append(hero);
+        const fields=node('dl',undefined,'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:0;padding:16px;border-radius:12px;background:rgba(128,128,160,.09)');
+        for(const [label,value] of [['Original title',meta.originalTitle],['Director',meta.directors],['Production countries',meta.countries],['First aired',meta.firstAirDate],['Last aired',meta.endDate]]){if(!value)continue;const item=node('div');item.append(node('dt',label,'font-size:12px;opacity:.7;margin-bottom:5px'),node('dd',value,'margin:0;font-weight:500;overflow-wrap:anywhere'));fields.append(item);}
+        if(fields.children.length)root.append(fields);
+        if(meta.castMembers?.length){root.append(node('h3','Cast','font-size:18px;margin:0'));const cast=node('div',undefined,'display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px');
+        for(const person of meta.castMembers){const card=node('div',undefined,'display:grid;align-content:start;gap:7px;padding:10px;border-radius:10px;background:rgba(128,128,160,.10)');const placeholder=node('div',person.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''),'aspect-ratio:3/4;display:grid;place-items:center;background:rgba(128,128,160,.20);border-radius:7px;font-size:25px');card.append(placeholder);if(person.photo){const img=node('img',undefined,'width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:7px');img.alt=person.name;img.loading='lazy';img.onerror=()=>img.replaceWith(placeholder);img.src=NodeCastUrl.image(person.photo);placeholder.replaceWith(img);}card.append(node('strong',person.name,'font-size:13px;overflow-wrap:anywhere'));if(person.role)card.append(node('small',person.role,'opacity:.7'));cast.append(card);}root.append(cast);}
+        return root;
     }
 }
 window.MovieMetadata = MovieMetadata;
