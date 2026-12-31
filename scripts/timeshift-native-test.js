@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {validNativePlaylist,rewriteNativePlaylist,buildNativeOutputArgs} = require('../server/services/timeshiftNative');
 const {trimPlaylist} = require('../server/services/timeshiftPlaylist');
 const playlist = [
@@ -42,4 +43,13 @@ assert.equal(args[args.indexOf('-hls_segment_type')+1],'fmp4');
 assert.equal(args[args.indexOf('-hls_list_size')+1],'1800');
 assert.ok(!args.includes('-vf'));
 assert.ok(!args[args.indexOf('-hls_flags')+1].includes('append_list'));
+// Exercise drive-letter and UNC Windows paths even on Linux CI.
+for (const [directory, expected] of [
+    ['C:\\DVR buffers\\generation', 'C:/DVR buffers/generation'],
+    ['\\\\server\\share\\generation', '//server/share/generation']
+]) {
+    const windows = buildNativeOutputArgs(directory,7200,4,path.win32);
+    assert.equal(windows[windows.indexOf('-hls_segment_filename')+1],expected+'/seg%010d.m4s');
+    assert.equal(windows.at(-1),expected+'/index.m3u8');
+}
 console.log('Timeshift native playlist tests passed.');

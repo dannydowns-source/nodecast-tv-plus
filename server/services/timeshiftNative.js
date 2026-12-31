@@ -45,7 +45,11 @@ function rewriteNativePlaylist(playlist, mediaUrl) {
 
 // Input flags are inherited from the existing checkpointed capture path.
 // No separate ffprobe connection is opened by the recorder.
-function buildNativeOutputArgs(directory, windowSeconds, segmentSeconds) {
+function buildNativeOutputArgs(directory, windowSeconds, segmentSeconds, pathApi = path) {
+    // FFmpeg's HLS muxer locates the fMP4 init file by searching the
+    // playlist URL for a forward slash, even on Windows. Keep the init
+    // file in this capture generation rather than the process cwd.
+    const outputPath = filename => pathApi.join(directory, filename).split(pathApi.sep).join('/');
     return [
         '-map', '0:v:0', '-map', '0:a:0?',
         '-c:v', 'copy', '-tag:v', 'hvc1',
@@ -57,8 +61,8 @@ function buildNativeOutputArgs(directory, windowSeconds, segmentSeconds) {
         // Do not append across process restarts: a changed init segment can
         // invalidate the earlier fragments. A new generation is required.
         '-hls_flags', 'delete_segments+omit_endlist+program_date_time+temp_file',
-        '-hls_segment_filename', path.join(directory, 'seg%010d.m4s'),
-        path.join(directory, 'index.m3u8')
+        '-hls_segment_filename', outputPath('seg%010d.m4s'),
+        outputPath('index.m3u8')
     ];
 }
 
