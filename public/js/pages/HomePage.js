@@ -32,25 +32,6 @@ class HomePage {
 
         pageHome.innerHTML = `
             <div class="dashboard-content" id="home-content">
-                <section class="dashboard-section" id="favorite-channels-section">
-                    <div class="section-header">
-                        <h2>Favorite Channels</h2>
-                    </div>
-                    <div class="scroll-wrapper">
-                        <button class="scroll-arrow scroll-left" aria-label="Scroll left">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
-                        </button>
-                        <div class="horizontal-scroll channel-tiles" id="favorite-channels-list">
-                            <div class="loading-state">
-                                <div class="loading"></div>
-                                <span>Loading favorites...</span>
-                            </div>
-                        </div>
-                        <button class="scroll-arrow scroll-right" aria-label="Scroll right">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
-                        </button>
-                    </div>
-                </section>
 
                 <section class="dashboard-section" id="continue-watching-section">
                     <div class="section-header">
@@ -72,6 +53,8 @@ class HomePage {
                     </div>
                 </section>
 
+                <section class="dashboard-section"><div class="section-header"><h2>Recommended Movies</h2></div><div class="horizontal-scroll" id="recommended-movies-list"></div></section>
+                <section class="dashboard-section"><div class="section-header"><h2>Recommended Series</h2></div><div class="horizontal-scroll" id="recommended-series-list"></div></section>
                 <section class="dashboard-section">
                     <div class="section-header">
                         <h2>Recently Added Movies</h2>
@@ -172,12 +155,13 @@ class HomePage {
 
         try {
             // 0. Load Favorite Channels (first section)
-            await this.renderFavoriteChannels();
+
 
             // 1. Load Watch History
-            const history = await window.API.request('GET', '/history?limit=12');
+            const history = await window.API.request('GET', '/history?limit=100');
             if (history && Array.isArray(history)) {
-                this.renderHistory(history);
+                this.renderHistory(history.filter(x=>Number(x.progress)>0&&Number(x.duration)>0&&Number(x.progress)/Number(x.duration)<0.9&&!x.data?.manualWatched));
+                void this.renderRecommendations(history);
             }
 
             // 2. Load Recent Items
@@ -319,6 +303,18 @@ class HomePage {
         setTimeout(() => {
             this.app.pages.series.showSeriesDetails(series);
         }, 100);
+    }
+
+    async renderRecommendations(history){
+        for(const type of ['movie','series']){
+            const list=document.getElementById(type==='movie'?'recommended-movies-list':'recommended-series-list');if(!list)continue;
+            try{const rows=await API.request('GET','/channels/recent?type='+type+'&limit=12');
+                const viewed=new Set(history.filter(h=>h.item_type===(type==='movie'?'movie':'episode')).map(h=>String(h.source_id)+':'+String(type==='movie'?h.item_id:h.data?.seriesId)));
+                const candidates=rows.filter(r=>!viewed.has(String(r.source_id)+':'+String(r.item_id)));
+                list.innerHTML=candidates.map(r=>this.createRecentCard(r)).join('')||'<div class="hint">No suggestions yet</div>';
+                list.querySelectorAll('.dashboard-card').forEach((card,i)=>card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]));
+            }catch{list.textContent='Recommendations unavailable';}
+        }
     }
 
     async renderRecentMovies() {
