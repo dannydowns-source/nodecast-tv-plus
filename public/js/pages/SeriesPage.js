@@ -368,8 +368,8 @@ class SeriesPage {
         }
     }
 
-    renderSeriesMetadata(series, response) {
-        const meta = SeriesMetadata.series(series,response);
+    renderSeriesMetadata(series, response, extra) {
+        const meta = MovieMetadata.merge(SeriesMetadata.series(series,response),extra);
         this.detailsTitle.textContent = meta.title;
         this.detailsPlot.textContent = meta.description;
         this.detailsPoster.src = NodeCastUrl.image(meta.poster);
@@ -445,6 +445,7 @@ class SeriesPage {
             });
 
             this.seasonsContainer.innerHTML = html;
+            this.enrichSeriesDetails(series,info,request);
 
             // Add click handlers
             this.seasonsContainer.querySelectorAll('.season-header').forEach(header => {
@@ -461,6 +462,29 @@ class SeriesPage {
             if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
             console.error('Error loading series info:', err);
             this.seasonsContainer.innerHTML = '<p class="hint" style="color: var(--color-error);">Error loading episodes</p>';
+        }
+    }
+
+    async enrichSeriesDetails(series,info,request) {
+        const meta=SeriesMetadata.series(series,info);
+        const active=()=>this.seriesDetailsRequest===request && this.currentSeries===series;
+        const extra=await MovieMetadata.enrich(meta,'tv');
+        if(!active()||!extra)return;
+        this.renderSeriesMetadata(series,info,extra);
+        for(const season of Object.keys(info.episodes||{})){
+            if(!active())return;
+            if(!/^\d{1,4}$/.test(season))continue;
+            const enriched=await MovieMetadata.enrich(meta,'tv',Number(season));
+            if(!active())return;
+            for(const episode of Array.isArray(info.episodes[season])?info.episodes[season]:[]){
+                const match=enriched?.episodes?.find(e=>Number(e.number)===Number(episode.episode_num));
+                if(!match)continue;
+                const row=[...this.seasonsContainer.querySelectorAll('.episode-item')].find(el=>String(el.dataset.episodeId)===String(episode.id));
+                if(!row)continue;
+                const original=SeriesMetadata.episode(episode);
+                if(!original.description&&match.description){const desc=row.querySelector('.episode-description');if(desc)desc.textContent=match.description;}
+                if(!original.poster&&match.poster&&!row.querySelector('img')){const img=document.createElement('img');img.loading='lazy';img.alt='';img.style.cssText='width:100px;max-height:70px;object-fit:contain';img.src=NodeCastUrl.image(match.poster);img.onerror=()=>img.remove();row.querySelector('.episode-title')?.after(img);}
+            }
         }
     }
 
