@@ -134,6 +134,20 @@ async function testStartupRecovery(){
  p.armStartupRecovery('stream',1,0);p.video.currentTime=2;
  await p.recoverStartup(p.startupRecovery);assert.equal(p.startupRecovery,null);
  p.armStartupRecovery('stream',1,0);const stale=p.startupRecovery;p.cancelStartupRecovery();await p.recoverStartup(stale);assert.equal(modes.length,2);
+ p.video.canPlayType=mime=>mime.includes('avc1')||mime==='video/mp4'?'probably':'';
+ assert.equal(p.vodCompatibilityMode('https://example.com/a.mp4',{video:'h264',audio:'aac'}),null);
+ assert.equal(p.vodCompatibilityMode('https://example.com/a.mkv',{video:'h264'}),'copy');
+ assert.equal(p.vodCompatibilityMode('https://example.com/a.mp4',{video:'hevc'}),'encode');
+ assert.equal(p.vodCompatibilityMode('https://example.com/a.mp4',null),null);
+ p.video.currentTime=0;p.video.error={code:4};
+ p.armStartupRecovery('stream',1,0);
+ const immediate=p.startupRecovery;
+ p.recoverDirectMediaError();p.recoverDirectMediaError();
+ await p.recoverStartup(immediate);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(modes.length,3);
+ assert.equal(p.startupRecovery.stage,1);
+ p.cancelStartupRecovery();
  p.contentType='channel';p.armStartupRecovery('stream',1,0);assert.equal(p.startupRecovery,null);
 }
 
