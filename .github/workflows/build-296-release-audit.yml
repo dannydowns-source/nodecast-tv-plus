@@ -1,0 +1,111 @@
+name: Build 296 release candidate audit (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths:
+      - '.github/workflows/build-296-release-audit.yml'
+      - 'android-tv/**'
+      - 'server/**'
+      - 'scripts/**'
+      - 'public/**'
+      - 'package*.json'
+  workflow_dispatch:
+concurrency:
+  group: build-296-audit-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install distribution media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+      - run: node scripts/catalogue-title-test.js
+      - run: node --test scripts/media-release-gate-test.js
+      - run: npm test
+      - run: npm run test:timeshift
+      - run: node scripts/windows/health-probe-test.js
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: node scripts/android-pairing-test.js
+      - run: gradle -p android-tv assembleDebug
+      - name: Audit Android APK media payload
+        run: python3 scripts/android-media-audit.py android-tv/app/build/outputs/apk/debug/app-debug.apk android-media-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-media-audit
+          path: android-media-audit.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: android-tv/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --omit=dev
+      - run: node scripts/health-check-test.js
+      - name: Test private Windows authentication secret ACL
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastSecretAcl.ps1
+      - name: Validate Windows PowerShell scripts
+        shell: powershell
+        run: |
+          Get-ChildItem scripts/windows/*.ps1 | ForEach-Object {
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+      - run: choco install innosetup --yes --no-progress
+      - shell: pwsh
+        run: |
+          @{build=$env:GITHUB_SHA.Substring(0,12)} | ConvertTo-Json -Compress | Set-Content -Encoding ascii public/enhanced-build.json
+          node scripts/windows/health-probe-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows media binary inventory and approval
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force media-audit | Out-Null
+          Copy-Item scripts/media-release-approvals.json media-audit/media-release-approvals.json
+          node scripts/media-release-gate.js media-audit/windows-media-audit.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-media-audit
+          path: media-audit/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
