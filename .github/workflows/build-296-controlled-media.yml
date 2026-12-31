@@ -140,3 +140,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           node scripts/timeshift-ffmpeg-integration-test.js
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+
+  installer-candidate:
+    needs: [windows-test, source-integrity]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: media
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: candidate-source
+      - name: Require reviewed exact managed pair before packaging
+        shell: pwsh
+        run: |
+          node scripts/media-release-gate.js --installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile approved installer candidate (no publication)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-installer-candidate
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
