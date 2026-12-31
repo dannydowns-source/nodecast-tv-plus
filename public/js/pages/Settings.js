@@ -1283,25 +1283,33 @@ class SettingsPage {
         const get=id=>p.querySelector('#os-'+id),status=p.querySelector('[role=status]');
         get('auto').checked=localStorage.getItem('nodecast-os-auto')==='true';
         get('auto').onchange=()=>localStorage.setItem('nodecast-os-auto',String(get('auto').checked));
-        const refresh=async()=>{const s=await API.request('GET','/opensubtitles');get('languages').value=s.languages;status.textContent=!s.configured?'Server API key required':s.connected?'Connected — downloads remaining: '+(s.quota?.remaining??'Unknown'):'Not connected';};
-        const run=fn=>async()=>{try{await fn();await refresh();}catch{status.textContent='OpenSubtitles request failed';}finally{get('password').value='';}};
-        get('login').onclick=run(()=>API.request('POST','/opensubtitles/login',{username:get('user').value,password:get('password').value,languages:get('languages').value}));
+        const admin=this.app.currentUser?.role==='admin';
+        const buttons=['login','save','disconnect'];
+        const refresh=async()=>{const s=await API.request('GET','/opensubtitles');get('languages').value=s.languages;get('config').hidden=!admin;get('login').disabled=!s.configured;get('save').disabled=get('disconnect').disabled=!s.connected;status.textContent=!s.configured?'OpenSubtitles server API key required — ask an administrator to configure it.':s.connected?'Connected — downloads remaining: '+(s.quota?.remaining??'Unknown'):'Not connected';};
+        const run=fn=>async()=>{buttons.forEach(id=>get(id).disabled=true);try{await fn();await refresh();}catch(e){await refresh().catch(()=>{});status.textContent=e.message||'OpenSubtitles request failed';}finally{get('password').value='';}};
+        get('login').onclick=run(()=>API.request('POST','/opensubtitles/login',{username:get('user').value.trim(),password:get('password').value,languages:get('languages').value},{redirectOnUnauthorized:false}));
         get('save').onclick=run(()=>API.request('PUT','/opensubtitles/settings',{languages:get('languages').value}));
         get('disconnect').onclick=run(()=>API.request('DELETE','/opensubtitles'));
-        try{await refresh();}catch{status.textContent='Unavailable';}
+        get('configure').onclick=async()=>{get('configure').disabled=true;try{await API.request('PUT','/opensubtitles/configuration',{apiKey:get('api-key').value.trim()});get('config-status').textContent='API key saved. Connect your account below.';await refresh();}catch(e){get('config-status').textContent=e.message||'Unable to save API key';}finally{get('api-key').value='';get('configure').disabled=false;}};
+        try{await refresh();}catch{buttons.forEach(id=>get(id).disabled=true);status.textContent='OpenSubtitles unavailable';}
     }
 
     async loadTraktSettings(){
         const panel=document.getElementById('trakt-settings');if(!panel)return;
-        const status=panel.querySelector('[role=status]'),connect=panel.querySelector('#trakt-connect'),disconnect=panel.querySelector('#trakt-disconnect'),poll=panel.querySelector('#trakt-poll');
-        const sync=panel.querySelector('#trakt-sync');
+        const get=id=>panel.querySelector('#trakt-'+id),status=panel.querySelector('[role=status]'),connect=get('connect'),disconnect=get('disconnect'),poll=get('poll'),sync=get('sync'),activate=get('activate'),code=get('code');
+        const admin=this.app.currentUser?.role==='admin';
+        let authorization=null;
+        const displayCode=d=>{authorization=d&&/^[A-Za-z0-9-]{1,32}$/.test(d.userCode)?d:null;code.hidden=activate.hidden=!authorization;code.textContent=authorization?'Activation code: '+authorization.userCode:'';if(authorization)activate.href='https://trakt.tv/activate/'+encodeURIComponent(authorization.userCode);else activate.removeAttribute('href');};
+        const showPending=()=>{connect.disabled=false;poll.disabled=disconnect.disabled=false;status.textContent='Waiting for authorization. Open Trakt activation, approve the request, then check authorization.';};
         sync.onchange=async()=>{try{await API.request('PUT','/trakt/sync',{enabled:sync.checked});}catch{sync.checked=!sync.checked;}};
-        const refresh=async()=>{const s=await API.request('GET','/trakt');sync.checked=!!s.syncEnabled;sync.disabled=!s.connected;status.textContent=!s.configured?'Server credentials required':s.connected?'Connected':'Not connected';connect.disabled=!s.configured||s.connected;disconnect.disabled=!s.connected;poll.disabled=true;};
-        const run=fn=>async()=>{connect.disabled=disconnect.disabled=poll.disabled=true;try{await fn();}catch{status.textContent='Trakt request failed — reopen settings to retry';}};
-        connect.onclick=run(async()=>{const d=await API.request('POST','/trakt/connect',{});status.textContent='Enter code '+d.userCode+' at trakt.tv/activate, then check authorization.';poll.disabled=false;disconnect.disabled=false;});
-        poll.onclick=run(async()=>{const d=await API.request('POST','/trakt/poll',{});if(d.state==='pending'){status.textContent='Waiting for authorization. Check again shortly.';poll.disabled=false;disconnect.disabled=false;}else await refresh();});
+        const refresh=async()=>{const s=await API.request('GET','/trakt');get('config').hidden=!admin;sync.checked=!!s.syncEnabled;sync.disabled=!s.connected;displayCode(s.authorization);status.textContent=!s.configured?'Trakt server application credentials required — ask an administrator to configure them.':s.connected?'Connected':'Not connected';connect.disabled=!s.configured||s.connected;disconnect.disabled=!s.connected;poll.disabled=true;if(authorization)showPending();};
+        const run=fn=>async()=>{connect.disabled=disconnect.disabled=poll.disabled=true;try{await fn();}catch(e){await refresh().catch(()=>{});status.textContent=e.message||'Trakt request failed — retry';}};
+        connect.onclick=run(async()=>{const d=await API.request('POST','/trakt/connect',{});displayCode(d);if(!authorization)throw Error('Trakt returned no activation code. Try again.');showPending();});
+        poll.onclick=run(async()=>{const d=await API.request('POST','/trakt/poll',{});if(d.state==='pending')showPending();else{await refresh();if(d.state==='expired')status.textContent='Activation expired or was denied. Select Connect Trakt for a new code.';}});
         disconnect.onclick=run(async()=>{await API.request('DELETE','/trakt');await refresh();});
-        try{await refresh();}catch{status.textContent='Trakt unavailable';}
+        get('configure').onclick=async()=>{get('configure').disabled=true;try{await API.request('PUT','/trakt/configuration',{clientId:get('client-id').value.trim(),clientSecret:get('client-secret').value.trim()});get('config-status').textContent='Application credentials saved. Select Connect Trakt.';await refresh();}catch(e){get('config-status').textContent=e.message||'Unable to save Trakt credentials';}finally{get('client-id').value=get('client-secret').value='';get('configure').disabled=false;}};
+        displayCode(null);
+        try{await refresh();}catch{connect.disabled=disconnect.disabled=poll.disabled=true;status.textContent='Trakt unavailable';}
     }
 
     async loadTmdbSettings() {
@@ -1476,3 +1484,4 @@ class SettingsPage {
 }
 
 window.SettingsPage = SettingsPage;
+
