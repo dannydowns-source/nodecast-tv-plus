@@ -817,7 +817,17 @@ function createTimeshiftService(dependencies = {}) {
             let promise = pending.get(resolved.key);
             if (!promise) {
                 promise = (async () => {
-                    await requireTemporaryStorage();
+                    try { await requireTemporaryStorage(); }
+                    catch (error) {
+                        // Before recovery, allocation or spawning: this request
+                        // cannot have opened upstream. Do not claim this if a
+                        // different capture for the same source is active.
+                        if (![...captures.values()].some(c => c.sourceId === resolved.sourceId) &&
+                            ![...pendingSources].some(([key, id]) => key !== resolved.key && id === resolved.sourceId)) {
+                            error.dvrCaptureNotStarted = true;
+                        }
+                        throw error;
+                    }
                     if (shuttingDown) {
                         const error = new Error('Timeshift service is shutting down');
                         error.statusCode = 503;

@@ -29,14 +29,17 @@ class TimeshiftClient {
         });
         if (!response.ok) {
             let message = 'Timeshift request failed (' + response.status + ')';
+            let captureNotStarted = false;
             try {
                 const body = await response.json();
+                captureNotStarted = body?.dvrCaptureNotStarted === true;
                 if (body && typeof body.error === 'string') message = body.error;
             } catch {
                 // Keep the safe status-only fallback.
             }
             const error = new Error(message);
             error.status = response.status;
+            error.dvrCaptureNotStarted = captureNotStarted;
             throw error;
         }
         return response.status === 204 ? null : response.json();
@@ -46,9 +49,9 @@ class TimeshiftClient {
         if (this.closed) return Promise.reject(new Error('Timeshift client has been closed'));
         const operation = this.attachInternal(sourceId, itemId, options);
         this.pendingAttaches.add(operation);
-        operation.then(() => this.pendingAttaches.delete(operation), () => {
+        operation.then(() => this.pendingAttaches.delete(operation), error => {
             this.pendingAttaches.delete(operation);
-            this.attachOutcomeUncertain = true;
+            if (!error?.dvrCaptureNotStarted) this.attachOutcomeUncertain = true;
         });
         return operation;
     }
@@ -161,7 +164,7 @@ class TimeshiftClient {
         const operations = [...this.pendingAttaches];
         if (capture) operations.push(this.release(capture, true));
         this.handoffPromise = Promise.allSettled(operations).then(results => {
-            const failure = results.find(result => result.status === 'rejected');
+            const failure = results.find(result => result.status === 'rejected' && !result.reason?.dvrCaptureNotStarted);
             if (failure) throw failure.reason;
             if (this.attachOutcomeUncertain || this.nonStrictReleaseStarted) {
                 throw new Error('DVR release was not confirmed');

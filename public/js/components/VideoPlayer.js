@@ -288,6 +288,71 @@ class VideoPlayer {
             !this.settings?.forceRemux && this.getHevcCapability(info) === 'reported_supported';
     }
 
+    // DVR must not silently change an explicit playback preference or lower
+    // a 4K source to the compatible capture's 1080p ceiling.
+    selectDvrProfile(info, globalHeight) {
+        const height = Number(info?.height);
+        if (!Number.isFinite(height) || height <= 0 ||
+            (globalHeight > 0 && height > globalHeight) ||
+            this.playbackQuality !== 'auto' ||
+            this.settings.upscaleEnabled || this.settings.forceTranscode ||
+            this.settings.forceVideoTranscode || this.settings.forceRemux) return null;
+        const codec = String(info.video || '').toLowerCase();
+        if (/^(hevc|h265)$/.test(codec) &&
+            this.getHevcCapability(info) === 'reported_supported') return 'hevc-fmp4';
+        if (height <= 1080 && !(Number(info.width) > 1920) &&
+            /^(h264|hevc|h265|mpeg2video|mpeg4|vp8|vp9|av1)$/.test(codec)) return 'compatible';
+        return null;
+    }
+
+    async startAutomaticDvr(channel, streamUrl, info, profile, playId, playbackOptions) {
+        let retrying = false;
+        const onFailure = () => {
+            if (retrying || this._playId !== playId || !this.timeshiftControls?.client) return;
+            retrying = true;
+            // The next play waits for a confirmed release; never re-enter DVR
+            // automatically on this fallback or probe the same source again.
+            void this.play(channel, streamUrl, {
+                ...playbackOptions, timeshift: false, preserveQuality: true,
+                qualitySourceInfo: info
+            }).catch(() => {});
+        };
+        this.updateTranscodeStatus('transcoding', 'Building live DVR buffer…');
+        let playlist;
+        try {
+            playlist = await this.timeshiftControls.start(channel, onFailure, { profile });
+        } catch (error) {
+            // The attach may already have opened an upstream connection.
+            // Propagate an uncertain handoff past the normal probe fallback.
+            const failure = new Error('Previous DVR connection release could not be confirmed');
+            failure.code = 'DVR_HANDOFF_UNCONFIRMED';
+            throw failure;
+        }
+        if (this._playId !== playId) return true;
+        if (!playlist) return false; // Controls confirmed release before returning null.
+        this.currentUrl = playlist;
+        this.updateTranscodeStatus('direct', profile === 'hevc-fmp4' ? 'DVR · Native HEVC' : 'DVR · Compatible');
+        try {
+            this.playHls(playlist, { playId, timeshift: true, onFatal: onFailure });
+        } catch {
+            // HLS setup can throw synchronously (unsupported MSE, for example).
+            // Do not allow the normal path to start until the capture is gone.
+            try { await this.timeshiftControls.stopForHandoff(); }
+            catch {
+                const failure = new Error('Previous DVR connection release could not be confirmed');
+                failure.code = 'DVR_HANDOFF_UNCONFIRMED';
+                throw failure;
+            }
+            this.detachHlsPlayback();
+            return false;
+        }
+        this.updateNowPlaying(channel);
+        this.showNowPlayingOverlay();
+        this.fetchEpgData(channel);
+        window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
+        return true;
+    }
+
     getLiveBufferSeconds() {
         const value = this.settings?.liveBufferSeconds;
         return [10, 15, 20, 30].includes(value) ? value : 15;
@@ -1270,7 +1335,12 @@ class VideoPlayer {
         }
 
         try {
-            await dvrHandoff;
+            try { await dvrHandoff; }
+            catch {
+                const error = new Error('Previous DVR connection release could not be confirmed');
+                error.code = 'DVR_HANDOFF_UNCONFIRMED';
+                throw error;
+            }
             if (this._playId !== playId) return;
             // Wait for an aborted probe/session request to settle before opening
             // another provider connection.
@@ -1328,28 +1398,12 @@ class VideoPlayer {
                 return;
             }
 
-            if (timeshift && this.timeshiftControls && window.TimeshiftControls.supports(channel)) {
-                const onFailure = () => {
-                    if (this._playId !== playId || !this.timeshiftControls?.client) return;
-                    void this.play(channel, streamUrl, { timeshift: false }).then(() => {
-                        if (this.currentChannel === channel && !this.timeshiftControls?.client) {
-                            this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
-                        }
-                    });
-                };
-                const playlist = await this.timeshiftControls.start(channel, onFailure);
-                if (this._playId !== playId) return;
-                if (playlist) {
-                    this.playHls(playlist, { playId, timeshift: true, onFatal: onFailure });
-                    this.updateNowPlaying(channel);
-                    this.showNowPlayingOverlay();
-                    this.fetchEpgData(channel);
-                    window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
-                    return;
-                }
-                // Fall back to existing playback through the normal path.
-                this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
-            }
+            const dvrEligible = timeshift && !forceDirectFallback && !skipProbe &&
+                this.timeshiftControls && window.TimeshiftControls.supports(channel) &&
+                this.playbackQuality === 'auto' && !this.settings.forceTranscode &&
+                !this.settings.forceVideoTranscode && !this.settings.forceRemux &&
+                !this.settings.upscaleEnabled &&
+                (channel.sourceType !== 'xtream' || /\.m3u8(?:[?#]|$)/i.test(streamUrl));
 
             // A manual switch already has the original source information from
             // the active stream. Reuse it rather than opening another provider
@@ -1361,16 +1415,15 @@ class VideoPlayer {
             }
 
             // CHECK: Auto Transcode (Smart) - probe first, then decide
-            if (!forceDirectFallback && this.settings.autoTranscode && !skipProbe) {
-                console.log('[Player] Auto Transcode enabled. Probing stream...');
+            if (!forceDirectFallback && (this.settings.autoTranscode || dvrEligible) && !skipProbe) {
+                console.log('[Player] Probing stream for playback profile...');
                 try {
                     let info = qualitySourceInfo ? { ...qualitySourceInfo } : null;
                     if (info) {
                         console.log('[Player] Reusing original stream information for quality change');
                     } else {
                         const probeRes = await this.requestPlaybackResource(
-                            `/api/probe?url=${encodeURIComponent(streamUrl)}`,
-                            { signal: playAbortController.signal }
+                            `/api/probe?url=${encodeURIComponent(streamUrl)}`
                         );
                         info = await probeRes.json();
                         if (!probeRes.ok || info.error) {
@@ -1396,137 +1449,151 @@ class VideoPlayer {
 
                     const globalResolution = this.settings.maxResolution || '1080p';
                     const globalHeight = PlaybackQuality.getHeight(globalResolution);
-                    if (this.playbackQuality === 'auto' && globalHeight > 0 && !(info.height > 0)) {
-                        this.qualityCapPending = true;
+                    if (dvrEligible) {
+                        const profile = this.selectDvrProfile(info, globalHeight);
+                        if (profile && await this.startAutomaticDvr(channel, streamUrl, info, profile, playId, {
+                            variantFallback, xtreamFormatFallbackAttempted, xtreamFallbackFormat,
+                            startupPlayback, hevcDirectAttempted
+                        })) return;
+                        if (this._playId !== playId) return;
+                        this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
                     }
-                    if (this.playbackQuality === 'auto' && globalHeight > 0 && info.height > globalHeight) {
-                        try {
+
+                    // Probing for DVR must not turn smart transcoding on when disabled.
+                    if (this.settings.autoTranscode) {
+                        if (this.playbackQuality === 'auto' && globalHeight > 0 && !(info.height > 0)) {
+                            this.qualityCapPending = true;
+                        }
+                        if (this.playbackQuality === 'auto' && globalHeight > 0 && info.height > globalHeight) {
+                            try {
+                                await this.startQualityPlayback(
+                                    channel,
+                                    streamUrl,
+                                    globalResolution,
+                                    info,
+                                    playAbortController.signal,
+                                    playId
+                                );
+                                return;
+                            } catch (qualityError) {
+                                const label = PlaybackQuality.getLabel(globalResolution);
+                                const originalLabel = this.getQualityLabel(info.height) || 'original quality';
+                                console.warn(`[Player] ${label} global quality cap unavailable; continuing direct playback:`, qualityError.message);
+                                this.qualityCapWarning = `${label} limit unavailable · Playing original at ${originalLabel}`;
+                            }
+                        }
+
+                        this.getCaptionTracks().setProbe(info, streamUrl);
+
+                        const shouldUpscale = this.settings.upscaleEnabled && this.playbackQuality === 'auto';
+                        if (this.isQualityCapRestrictive(this.playbackQuality, info)) {
                             await this.startQualityPlayback(
                                 channel,
                                 streamUrl,
-                                globalResolution,
+                                this.playbackQuality,
                                 info,
                                 playAbortController.signal,
                                 playId
                             );
                             return;
-                        } catch (qualityError) {
-                            const label = PlaybackQuality.getLabel(globalResolution);
-                            const originalLabel = this.getQualityLabel(info.height) || 'original quality';
-                            console.warn(`[Player] ${label} global quality cap unavailable; continuing direct playback:`, qualityError.message);
-                            this.qualityCapWarning = `${label} limit unavailable · Playing original at ${originalLabel}`;
-                        }
-                    }
+                        } else if (!hevcDirectAttempted && channel.type !== 'archive' &&
+                            this.canAttemptDirectHevc(info, streamUrl, globalHeight, shouldUpscale)) {
+                            const needsProxy = this.settings.forceProxy || streamUrl.includes('pluto.tv');
+                            this.isUsingProxy = needsProxy;
+                            const directUrl = needsProxy ? this.getProxiedUrl(streamUrl) : streamUrl;
+                            this.currentUrl = directUrl;
+                            this.updateTranscodeStatus('direct', 'Direct HEVC (experimental)');
+                            let retrying = false;
+                            const onFatal = () => {
+                                if (retrying || this._playId !== playId) return;
+                                retrying = true;
+                                void this.play(channel, streamUrl, {
+                                    preserveQuality: true, qualitySourceInfo: info,
+                                    timeshift: false, hevcDirectAttempted: true, variantFallback,
+                                    xtreamFormatFallbackAttempted, startupPlayback
+                                }).catch(() => {});
+                            };
+                            this.playHls(directUrl, { playId, onFatal });
+                            this.updateNowPlaying(channel);
+                            this.showNowPlayingOverlay();
+                            this.fetchEpgData(channel);
+                            window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
+                            return;
+                        } else if (info.needsTranscode || shouldUpscale) {
+                            // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session
+                            console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : 'Incompatible audio/video'})`);
 
-                    this.getCaptionTracks().setProbe(info, streamUrl);
+                            // Heuristic: If video is h264, it's likely compatible, so only copy video (audio transcode only)
+                            // BUT: If upscaling is enabled, we MUST encode.
+                            const videoMode = (info.video && info.video.includes('h264') && !shouldUpscale) ? 'copy' : 'encode';
+                            const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (shouldUpscale ? 'Upscaling' : 'Transcoding (Video)');
+                            const statusMode = shouldUpscale ? 'upscaling' : 'transcoding';
 
-                    const shouldUpscale = this.settings.upscaleEnabled && this.playbackQuality === 'auto';
-                    if (this.isQualityCapRestrictive(this.playbackQuality, info)) {
-                        await this.startQualityPlayback(
-                            channel,
-                            streamUrl,
-                            this.playbackQuality,
-                            info,
-                            playAbortController.signal,
-                            playId
-                        );
-                        return;
-                    } else if (!hevcDirectAttempted && !timeshift && channel.type !== 'archive' &&
-                        this.canAttemptDirectHevc(info, streamUrl, globalHeight, shouldUpscale)) {
-                        const needsProxy = this.settings.forceProxy || streamUrl.includes('pluto.tv');
-                        this.isUsingProxy = needsProxy;
-                        const directUrl = needsProxy ? this.getProxiedUrl(streamUrl) : streamUrl;
-                        this.currentUrl = directUrl;
-                        this.updateTranscodeStatus('direct', 'Direct HEVC (experimental)');
-                        let retrying = false;
-                        const onFatal = () => {
-                            if (retrying || this._playId !== playId) return;
-                            retrying = true;
-                            void this.play(channel, streamUrl, {
-                                preserveQuality: true, qualitySourceInfo: info,
-                                hevcDirectAttempted: true, variantFallback,
-                                xtreamFormatFallbackAttempted, startupPlayback
-                            }).catch(() => {});
-                        };
-                        this.playHls(directUrl, { playId, onFatal });
-                        this.updateNowPlaying(channel);
-                        this.showNowPlayingOverlay();
-                        this.fetchEpgData(channel);
-                        window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
-                        return;
-                    } else if (info.needsTranscode || shouldUpscale) {
-                        // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session
-                        console.log(`[Player] Auto: Using HLS transcode session (${shouldUpscale ? 'Upscaling' : 'Incompatible audio/video'})`);
-
-                        // Heuristic: If video is h264, it's likely compatible, so only copy video (audio transcode only)
-                        // BUT: If upscaling is enabled, we MUST encode.
-                        const videoMode = (info.video && info.video.includes('h264') && !shouldUpscale) ? 'copy' : 'encode';
-                        const statusText = videoMode === 'copy' ? 'Transcoding (Audio)' : (shouldUpscale ? 'Upscaling' : 'Transcoding (Video)');
-                        const statusMode = shouldUpscale ? 'upscaling' : 'transcoding';
-
-                        this.updateTranscodeStatus(statusMode, statusText);
-                        const playlistUrl = await this.startTranscodeSession(streamUrl, {
-                            videoMode,
-                            videoCodec: info.video,
-                            audioCodec: info.audio,
-                            audioChannels: info.audioChannels,
-                            videoHeight: info.height
-                        }, playAbortController.signal);
-                        if (this._playId !== playId) return;
-                        this.currentUrl = playlistUrl; // Update currentUrl for HLS reload
-
-                        this.playHls(playlistUrl, { playId });
-
-                        this.updateNowPlaying(channel);
-                        this.showNowPlayingOverlay();
-                        this.fetchEpgData(channel);
-                        window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
-                        return;
-                    } else if (info.needsRemux) {
-                        // Firefox can render the fragmented-MP4 video while
-                        // silently dropping its remuxed AAC audio. Use the HLS
-                        // session path there, copying video and normalizing audio.
-                        if (NodeCastUrl.prefersHlsRemuxFallback()) {
-                            console.log('[Player] Auto: Using compatible HLS remux');
-                            this.updateTranscodeStatus('remuxing', 'Remux (Compatible)');
+                            this.updateTranscodeStatus(statusMode, statusText);
                             const playlistUrl = await this.startTranscodeSession(streamUrl, {
-                                videoMode: 'copy',
+                                videoMode,
                                 videoCodec: info.video,
                                 audioCodec: info.audio,
                                 audioChannels: info.audioChannels,
-                                forceAudioTranscode: true
+                                videoHeight: info.height
                             }, playAbortController.signal);
                             if (this._playId !== playId) return;
-                            this.currentUrl = playlistUrl;
+                            this.currentUrl = playlistUrl; // Update currentUrl for HLS reload
+
                             this.playHls(playlistUrl, { playId });
+
+                            this.updateNowPlaying(channel);
+                            this.showNowPlayingOverlay();
+                            this.fetchEpgData(channel);
+                            window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
+                            return;
+                        } else if (info.needsRemux) {
+                            // Firefox can render the fragmented-MP4 video while
+                            // silently dropping its remuxed AAC audio. Use the HLS
+                            // session path there, copying video and normalizing audio.
+                            if (NodeCastUrl.prefersHlsRemuxFallback()) {
+                                console.log('[Player] Auto: Using compatible HLS remux');
+                                this.updateTranscodeStatus('remuxing', 'Remux (Compatible)');
+                                const playlistUrl = await this.startTranscodeSession(streamUrl, {
+                                    videoMode: 'copy',
+                                    videoCodec: info.video,
+                                    audioCodec: info.audio,
+                                    audioChannels: info.audioChannels,
+                                    forceAudioTranscode: true
+                                }, playAbortController.signal);
+                                if (this._playId !== playId) return;
+                                this.currentUrl = playlistUrl;
+                                this.playHls(playlistUrl, { playId });
+                                this.updateNowPlaying(channel);
+                                this.showNowPlayingOverlay();
+                                this.fetchEpgData(channel);
+                                window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
+                                return;
+                            }
+
+                            // Other browsers retain the lower-overhead direct remux.
+                            console.log('[Player] Auto: Using remux (.ts container)');
+                            this.updateTranscodeStatus('remuxing', 'Remux (Auto)');
+                            this.reportBrowserPlaybackPath('auto_remux', playId);
+                            const remuxUrl = this.getRemuxUrl(streamUrl, info);
+                            this.currentUrl = remuxUrl;
+                            this.getCaptionTracks().useNative();
+                            this.video.src = remuxUrl;
+                            this.startVideoPlayback(playId).catch(e => {
+                                this.reportBrowserPlaybackFailure(e, playId);
+                                if (e.name !== 'AbortError') console.log('[Player] Autoplay prevented:', e);
+                            });
                             this.updateNowPlaying(channel);
                             this.showNowPlayingOverlay();
                             this.fetchEpgData(channel);
                             window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
                             return;
                         }
-
-                        // Other browsers retain the lower-overhead direct remux.
-                        console.log('[Player] Auto: Using remux (.ts container)');
-                        this.updateTranscodeStatus('remuxing', 'Remux (Auto)');
-                        this.reportBrowserPlaybackPath('auto_remux', playId);
-                        const remuxUrl = this.getRemuxUrl(streamUrl, info);
-                        this.currentUrl = remuxUrl;
-                        this.getCaptionTracks().useNative();
-                        this.video.src = remuxUrl;
-                        this.startVideoPlayback(playId).catch(e => {
-                            this.reportBrowserPlaybackFailure(e, playId);
-                            if (e.name !== 'AbortError') console.log('[Player] Autoplay prevented:', e);
-                        });
-                        this.updateNowPlaying(channel);
-                        this.showNowPlayingOverlay();
-                        this.fetchEpgData(channel);
-                        window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
-                        return;
+                        // Compatible - fall through to normal HLS.js path
+                        console.log('[Player] Auto: Using HLS.js (compatible)');
                     }
-                    // Compatible - fall through to normal HLS.js path
-                    console.log('[Player] Auto: Using HLS.js (compatible)');
                 } catch (err) {
+                    if (err.code === 'DVR_HANDOFF_UNCONFIRMED') throw err;
                     if (err.name === 'AbortError' || this._playId !== playId) return;
 
                     const fallbackUrl = await this.getXtreamTransportFallback(
@@ -1539,6 +1606,7 @@ class VideoPlayer {
                         return this.play(channel, fallbackUrl, {
                             preserveQuality,
                             throwOnError,
+                            timeshift,
                             xtreamFormatFallbackAttempted: true,
                             xtreamFallbackFormat: 'ts',
                             startupPlayback
@@ -1609,8 +1677,7 @@ class VideoPlayer {
                 let videoCodec = 'unknown';
                 try {
                     const probeRes = await this.requestPlaybackResource(
-                        `/api/probe?url=${encodeURIComponent(streamUrl)}`,
-                        { signal: playAbortController.signal }
+                        `/api/probe?url=${encodeURIComponent(streamUrl)}`
                     );
                     const info = await probeRes.json();
                     if (this._playId !== playId) return;
@@ -1768,7 +1835,7 @@ class VideoPlayer {
                             if (this.audioRecovery.requestMediaError(data, Hls.ErrorTypes.MEDIA_ERROR)) return;
                             this.reportBrowserPlaybackEvent('browser_playback_failed', 'hls_failed', playId);
                             console.error('Fatal HLS error:', data);
-                            if (!timeshift) void this.tryAlternativeStream(channel, playId);
+                            void this.tryAlternativeStream(channel, playId);
                         }
                     } else {
                         this.audioRecovery.requestMediaError(data, Hls.ErrorTypes.MEDIA_ERROR);
@@ -1830,7 +1897,7 @@ class VideoPlayer {
             if (err.name === 'AbortError' || this._playId !== playId) return;
             if (throwOnError) throw err;
             console.error('Error playing channel:', err);
-            this.showError('Failed to play channel');
+            this.showError(err.code === 'DVR_HANDOFF_UNCONFIRMED' ? 'Previous DVR connection release could not be confirmed. Retry after the connection clears.' : 'Failed to play channel');
         }
     }
 
@@ -1868,7 +1935,7 @@ class VideoPlayer {
             () => this.hls === hls && this._playId === playId,
             {
                 beforeRecovery: () => captions.prepareMediaRecovery(),
-                // DVR is already encoded as H.264/AAC; its timestamp
+                // DVR is already packaged as HLS; its timestamp
                 // discontinuities do not require speculative decoder resets.
                 recoverOnDiscontinuity: !timeshift,
                 enableStallRecovery: !archive,

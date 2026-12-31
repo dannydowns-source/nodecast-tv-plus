@@ -114,6 +114,18 @@ async function main() {
     await pendingHandoff;
     assert.equal(await pendingAttach,null);
     assert.equal(done,true);
+    const noStorage = new sandbox.window.TimeshiftClient({
+        fetch: async () => ({ok:false,status:507,json:async()=>({error:'Storage full',dvrCaptureNotStarted:true})})
+    });
+    const refusedAttach = noStorage.attach(7,'channel');
+    const safeRelease = noStorage.closeForHandoff();
+    await assert.rejects(refusedAttach,/Storage full/);
+    assert.equal(await safeRelease,true,'Confirmed pre-spawn refusal permits ordinary playback');
+    const unknown = new sandbox.window.TimeshiftClient({
+        fetch: async () => ({ok:false,status:503,json:async()=>({error:'Unavailable'})})
+    });
+    await assert.rejects(unknown.attach(7,'channel'),/Unavailable/);
+    await assert.rejects(unknown.closeForHandoff(),/not confirmed/);
     const sharedClient = new sandbox.window.TimeshiftClient({
         fetch: async url => ({ok:true,status:200,json:async()=>url.endsWith('/attach')
             ? {captureId:'shared',viewerLeaseId:'shared-lease',playlistUrl:'/playlist',statusUrl:'/status',detachUrl:'/detach'}

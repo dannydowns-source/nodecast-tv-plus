@@ -1,5 +1,5 @@
 /**
- * Opt-in live DVR mode. Keep ordinary live playback as the default, and use
+ * Automatic live DVR with a safe ordinary-playback fallback. Use
  * the media element's real seekable ranges rather than assuming server wall
  * clock times map directly to the HLS presentation timeline.
  */
@@ -103,6 +103,7 @@ class TimeshiftControls {
             this.cancelWarmup = null;
             this.ready = false;
             this.status = null;
+            this.dragging = false;
             this.handoff = client.closeForHandoff();
             this.render();
         }
@@ -110,16 +111,11 @@ class TimeshiftControls {
     }
 
     stop() {
-        ++this.startGeneration;
-        const client = this.client;
-        this.client = null;
-        this.cancelWarmup?.();
-        this.cancelWarmup = null;
-        this.ready = false;
-        this.status = null;
-        this.dragging = false;
-        if (client) void client.close();
-        this.render();
+        // Stop / page navigation must retain the strict acknowledgement too:
+        // a later play may follow immediately, before the provider releases.
+        const handoff = this.stopForHandoff();
+        handoff.catch(() => {});
+        return handoff;
     }
 
     // The live edge is the HLS recommended sync position where available,

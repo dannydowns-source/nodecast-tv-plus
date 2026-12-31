@@ -12,7 +12,8 @@ router.use(auth.requireAuth);
 function sendError(res, error) {
     const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
     res.set('Cache-Control', 'no-store').status(status).json({
-        error: status >= 500 ? 'Timeshift request failed' : error.message
+        error: status >= 500 ? 'Timeshift request failed' : error.message,
+        ...(error?.dvrCaptureNotStarted === true ? { dvrCaptureNotStarted: true } : {})
     });
 }
 
