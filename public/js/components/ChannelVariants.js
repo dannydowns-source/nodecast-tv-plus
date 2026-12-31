@@ -37,7 +37,7 @@ class ChannelVariants {
     }
     static remember(channel, storage = window.localStorage) {
         const prefs = this.preferences(storage);
-        prefs[this.key(channel)] = String(channel.id);
+        prefs[this.key(channel, this.rules(storage))] = String(channel.id);
         try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); } catch {}
     }
     static manage(channel, catalogue, onSave) {
