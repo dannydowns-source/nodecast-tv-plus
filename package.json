@@ -21,7 +21,7 @@
     "test:xtream": "node scripts/xtream-epg-collision-test.js && node scripts/catalogue-identity-test.js && node scripts/catalogue-identity-recovery-test.js",
     "test:xtream-api": "node scripts/xtream-api-compatibility-test.js",
     "test:xtream-account": "node scripts/xtream-account-test.js",
-    "test:variants": "node scripts/channel-variant-test.js && node scripts/channel-grouping-safety-test.js && node scripts/variant-fallback-diagnostics-test.js && node scripts/channel-selection-race-test.js",
+    "test:variants": "node scripts/channel-variant-test.js && node scripts/channel-grouping-safety-test.js && node scripts/variant-fallback-diagnostics-test.js && node scripts/channel-selection-race-test.js && node scripts/live-codec-summary-test.js",
     "test:catalogue-resilience": "node scripts/channel-catalogue-resilience-test.js && node scripts/live-catalogue-lifecycle-test.js",
     "test:catalogue-search": "node scripts/catalogue-search-test.js",
     "test:transcode": "node scripts/transcode-test.js",

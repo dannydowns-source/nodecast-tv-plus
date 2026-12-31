@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const s=fs.readFileSync(require('node:path').join(__dirname,'../public/js/components/VideoPlayer.js'),'utf8');
+const P=new Function('return class {'+s.slice(s.indexOf('    getLiveCodecSummary()'),s.indexOf('    getLiveBufferSeconds()'))+'}')();
+const p=new P();
+assert.equal(p.getLiveCodecSummary(),null);
+p.sourceStreamInfo={video:'hevc',height:2160,needsTranscode:true,url:'secret'};
+p.settings={maxResolution:'1080p'};
+assert.deepEqual(p.getLiveCodecSummary(),{video:'HEVC',height:2160,cap:'1080p',serverTranscodeRecommended:true});
+p.sourceStreamInfo={video:'https://secret',height:-1};
+p.settings={maxResolution:'secret'};
+assert.deepEqual(p.getLiveCodecSummary(),{video:'Unknown',height:null,cap:'Other',serverTranscodeRecommended:false});
+console.log('Codec diagnostics checks passed.');

@@ -244,6 +244,20 @@ class VideoPlayer {
     /**
      * Get HLS.js configuration with buffer settings optimized for stable playback
      */
+    getLiveCodecSummary() {
+        const info = this.sourceStreamInfo;
+        if (!info) return null;
+        const codec = String(info.video || '').toLowerCase();
+        const video = /^(hevc|h265|h\.265|hvc1|hev1)$/.test(codec) ? 'HEVC' :
+            /^(h264|h\.264|avc|avc1)$/.test(codec) ? 'H.264' :
+            /^(av1|vp9|mpeg2video)$/.test(codec) ? codec.toUpperCase() : 'Unknown';
+        const height = Number(info.height);
+        const cap = this.settings?.maxResolution || '1080p';
+        return {video, height: Number.isInteger(height) && height > 0 && height <= 16384 ? height : null,
+            cap: ['auto','original','720p','1080p','2160p','4k','480p','360p'].includes(cap) ? cap : 'Other',
+            serverTranscodeRecommended: info.needsTranscode === true};
+    }
+
     getLiveBufferSeconds() {
         const value = this.settings?.liveBufferSeconds;
         return [10, 15, 20, 30].includes(value) ? value : 15;

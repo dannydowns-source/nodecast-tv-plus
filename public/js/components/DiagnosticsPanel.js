@@ -166,6 +166,15 @@ class DiagnosticsPanel {
             DiagnosticsPanel.addLine(playback, `${session.status || 'Unavailable'} · ${session.ageSeconds ?? 'Unknown'} seconds · Trace ${session.traceId || 'Unavailable'}`);
         }
 
+        const codec = window.app?.player?.getLiveCodecSummary?.();
+        if (codec) {
+            const source = DiagnosticsPanel.addCard(root, 'Source video compatibility (this device)');
+            DiagnosticsPanel.addLine(source, 'Source codec: ' + codec.video);
+            DiagnosticsPanel.addLine(source, 'Source height: ' + (codec.height ? codec.height + 'p' : 'Unknown'));
+            DiagnosticsPanel.addLine(source, 'Configured resolution cap: ' + codec.cap);
+            DiagnosticsPanel.addLine(source, 'Server probe recommends transcoding: ' + (codec.serverTranscodeRecommended ? 'Yes' : 'No'));
+            DiagnosticsPanel.addLine(source, 'Source properties are not proof of rendered resolution or hardware decoding.');
+        }
         const fallback = DiagnosticsPanel.addCard(root, 'Live stream fallback (this device)');
         const fallbackEvents = window.app?.player?.getVariantFallbackEvents?.() || [];
         if (!fallbackEvents.length) DiagnosticsPanel.addLine(fallback, 'No recent fallback events.');
