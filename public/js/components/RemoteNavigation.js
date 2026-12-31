@@ -14,6 +14,10 @@ function choose(origin, candidates, key){
  }
  return best;
 }
+function cardKey(el){
+ const card=el?.closest?.('[data-remote-card]');
+ return card?JSON.stringify([card.dataset.sourceId,card.dataset.movieId??null,card.dataset.seriesId??null]):null;
+}
 function handle(e,doc=document){
  const focused=doc.activeElement, modal=doc.querySelector('dialog[open]');
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
@@ -21,6 +25,12 @@ function handle(e,doc=document){
  }
  if(!e.defaultPrevented&&['Escape','BrowserBack','GoBack'].includes(e.key)&&modal){
   e.preventDefault();modal.close();return;
+ }
+ if(!e.defaultPrevented&&!e.repeat&&['BrowserBack','GoBack','Escape'].includes(e.key)&&!focused?.closest?.('input,textarea,select,[contenteditable]')){
+  const app=typeof window!=='undefined'?window.app:null;
+  if(app?.currentPage==='watch'){const back=doc.getElementById('watch-back-btn');if(back){e.preventDefault();back.click();return;}}
+  if(app?.currentPage==='series'){const back=doc.querySelector('.series-back-btn');if(back?.getClientRects().length){e.preventDefault();back.click();return;}}
+  if(app&&app.currentPage!=='home'){e.preventDefault();app.navigateTo('home');return;}
  }
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
@@ -38,9 +48,17 @@ function handle(e,doc=document){
  if(next){next.el.focus({preventScroll:true});next.el.scrollIntoView({block:'nearest',inline:'nearest'});}
  e.preventDefault();
 }
-if(typeof module!=='undefined')module.exports={choose,handle};
+if(typeof module!=='undefined')module.exports={choose,handle,cardKey};
 if(typeof document!=='undefined'){
  document.addEventListener('keydown',e=>handle(e),true);
+ let lastCard=null;
+ document.addEventListener('focusin',e=>{lastCard=cardKey(e.target);});
+ new MutationObserver(()=>{
+  if(!lastCard||document.activeElement!==document.body||document.querySelector('dialog[open]'))return;
+  const card=[...document.querySelectorAll('.page.active [data-remote-card]')].find(el=>cardKey(el)===lastCard&&el.getClientRects().length);
+  card?.focus({preventScroll:true});
+ }).observe(document.body,{childList:true,subtree:true});
+ if(typeof HTMLDialogElement==='undefined')return;
  const open=HTMLDialogElement.prototype.showModal;
  HTMLDialogElement.prototype.showModal=function(){
   const previous=document.activeElement;
