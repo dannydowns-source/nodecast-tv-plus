@@ -80,11 +80,12 @@ function getNowPlaying(sourceIdValue, now = Date.now()) {
     };
 }
 
-function getFullGuide(sourceIdValue, now = Date.now()) {
+function getFullGuide(sourceIdValue, now = Date.now(), requestedStart) {
     const sourceId = normalizeSourceId(sourceIdValue);
     const db = getDb();
-    const windowStart = now - GUIDE_WINDOW_MS;
-    const windowEnd = now + GUIDE_WINDOW_MS;
+    if(requestedStart!==undefined&&(!Number.isSafeInteger(requestedStart)||requestedStart<now-31*GUIDE_WINDOW_MS||requestedStart>now+GUIDE_WINDOW_MS))throw new TypeError('Guide date outside supported range');
+    const windowStart = requestedStart ?? now - GUIDE_WINDOW_MS;
+    const windowEnd = requestedStart===undefined?now+GUIDE_WINDOW_MS:windowStart+GUIDE_WINDOW_MS;
     const rows = db.prepare(FULL_GUIDE_SQL).all(
         sourceId,
         windowStart - MAX_PROGRAMME_SPAN_MS,
@@ -120,3 +121,4 @@ module.exports = {
     getNowPlaying,
     normalizeSourceId
 };
+

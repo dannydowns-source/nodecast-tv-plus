@@ -1013,6 +1013,7 @@ class ChannelList {
             tvgLogo: stream.stream_icon,
             tv_archive: stream.tv_archive,
             tv_archive_duration: stream.tv_archive_duration,
+            catchupMode: stream.catchupMode, catchupDays: stream.catchupDays, catchupTemplate: stream.catchupTemplate,
             ...(sourceType === 'm3u' ? { url: stream.stream_url } : {}),
             groupId: `${sourceType}_${sourceId}_${stream.category_id}`,
             groupTitle: categoryNames.get(String(stream.category_id)) || 'Uncategorized',
@@ -1399,6 +1400,7 @@ class ChannelList {
             tvgLogo: item.stream_icon,
             tv_archive: item.tv_archive,
             tv_archive_duration: item.tv_archive_duration,
+            catchupMode: item.catchupMode, catchupDays: item.catchupDays, catchupTemplate: item.catchupTemplate,
             ...(sourceType === 'm3u'
                 ? { url: item.stream_url || item.url || null }
                 : {}),
@@ -2757,4 +2759,5 @@ class ChannelList {
 
 // Export
 window.ChannelList = ChannelList;
+
 

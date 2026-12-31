@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const sandbox = { window: {}, AbortController, console, setTimeout, clearTimeout, setInterval, clearInterval,
     NodeCastUrl: { resolve: url => '/base' + url } };
-for (const file of ['ArchiveClient', 'VideoPlayer', 'ChannelList', 'EpgGuide']) {
+for (const file of ['ArchiveClient', 'VideoPlayer', 'ChannelList', 'CatchupPolicy', 'EpgGuide']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../public/js/components/' + file + '.js'), 'utf8'), sandbox);
 }
 const { ArchiveClient, VideoPlayer, ChannelList, EpgGuide } = sandbox.window;
@@ -94,3 +94,4 @@ async function main() {
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
+

@@ -555,6 +555,8 @@ class SyncService {
             );
             CREATE INDEX IF NOT EXISTS temp.idx_epg_programs_staging_run
                 ON epg_programs_staging(run_id, source_id);
+            CREATE INDEX IF NOT EXISTS temp.idx_epg_programs_staging_channel
+                ON epg_programs_staging(run_id,source_id,channel_id,start_time,end_time);
 
             CREATE TEMP TABLE IF NOT EXISTS epg_channels_staging (
                 run_id TEXT NOT NULL,
@@ -566,6 +568,8 @@ class SyncService {
                 data JSON,
                 PRIMARY KEY (run_id, id)
             );
+            CREATE INDEX IF NOT EXISTS temp.idx_epg_channels_staging_item
+                ON epg_channels_staging(run_id,source_id,item_id);
         `);
 
         const deleteStagedProgrammes = db.prepare(
@@ -631,7 +635,15 @@ class SyncService {
         });
 
         const activateStagedGuide = db.transaction(() => {
-            db.prepare('DELETE FROM epg_programs WHERE source_id = ?').run(sourceId);
+            const guideNow=Date.now(), historyStart=guideNow-30*86400000;
+            db.prepare(`DELETE FROM epg_programs WHERE source_id = ? AND (
+                end_time <= ? OR end_time > ? OR NOT EXISTS (
+                    SELECT 1 FROM temp.epg_channels_staging c WHERE c.run_id=? AND c.source_id=? AND c.item_id=epg_programs.channel_id
+                ) OR EXISTS (
+                    SELECT 1 FROM temp.epg_programs_staging p WHERE p.run_id=? AND p.source_id=? AND p.channel_id=epg_programs.channel_id
+                    AND p.start_time<epg_programs.end_time AND p.end_time>epg_programs.start_time
+                )
+            )`).run(sourceId,historyStart,guideNow,runId,sourceId,runId,sourceId);
             db.prepare(`
                 INSERT INTO epg_programs (
                     channel_id, source_id, start_time, end_time, title, description, data
@@ -756,6 +768,7 @@ class SyncService {
                 stream_icon: ch.tvgLogo,
                 stream_url: ch.url,
                 tvgId: ch.tvgId || null,
+                catchupMode: ch.catchupMode, catchupDays: ch.catchupDays, catchupSource: ch.catchupSource,
                 channel_number: normalizeChannelNumber(ch.tvgChno),
                 tvgChno: normalizeChannelNumber(ch.tvgChno),
             }));
@@ -808,3 +821,4 @@ class SyncService {
 
 module.exports = new SyncService();
 module.exports.SyncService = SyncService;
+

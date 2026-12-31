@@ -482,6 +482,7 @@ class WatchPage {
 
         // Load recommended (movies) or episodes (series)
         if (content.type === 'movie') {
+            void this.refreshMovieDetails(content);
             this.episodesSection?.classList.add('hidden');
             this.recommendedSection?.classList.remove('hidden');
             await this.loadRecommended(content.sourceId, content.categoryId);
@@ -2932,6 +2933,27 @@ class WatchPage {
         if (this.playBtnText) {
             this.playBtnText.textContent = 'Play';
         }
+    }
+
+    // Metadata only: do not wait for providers before starting playback, or
+    // change the media URL, resume position, runtime probe or player settings.
+    async refreshMovieDetails(content) {
+        if(content?.type!=='movie')return;
+        const movie={name:content.title,description:content.description,stream_icon:content.poster,year:content.year,rating:content.rating};
+        let meta=MovieMetadata.normalize(movie);
+        try{const response=await API.request('GET','/proxy/xtream/'+encodeURIComponent(content.sourceId)+'/vod_info?vod_id='+encodeURIComponent(content.id));meta=MovieMetadata.normalize(movie,response);}catch{}
+        if(this.content!==content)return;
+        const update=()=>{if(this.content!==content)return;
+            this.contentTitleEl.textContent=meta.title||content.title||'';
+            this.descriptionEl.textContent=meta.description||'No synopsis available.';
+            this.yearEl.textContent=meta.releaseDate||content.year||'';
+            this.ratingEl.textContent=meta.rating?'★ '+meta.rating:'';
+            if(meta.poster||meta.posterFallback)MovieMetadata.setArtwork(this.posterEl,meta.poster,meta.posterFallback);
+        };
+        update();
+        const extra=await MovieMetadata.enrich(meta,'movie');
+        if(this.content!==content)return;
+        if(extra){meta=MovieMetadata.merge(meta,extra,{movie:true});update();}
     }
 
     favoriteRefs(content=this.content) {

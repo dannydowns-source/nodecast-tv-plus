@@ -69,6 +69,7 @@ function parseData(value) {
 
 function formatLiveChannel(row) {
     const data = parseData(row.data);
+    if(data.catchupSource){data.catchupTemplate=true;delete data.catchupSource;}
     return {
         ...data,
         stream_id: row.item_id,
@@ -312,3 +313,4 @@ module.exports = {
     getLiveChannelPage,
     getLiveChannel
 };
+

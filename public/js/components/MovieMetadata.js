@@ -10,13 +10,13 @@ class MovieMetadata {
             const value = values.find(v => Array.isArray(v) ? v.length : typeof v === 'string' && v.trim());
             return Array.isArray(value) ? value.map(v=>typeof v==='string'?v:v?.name).filter(Boolean).join(', ') : value || '';
         };
-        const cast = names(info.cast, info.actors, movie.cast);
-        const people = [info.cast, info.actors, movie.cast].filter(Array.isArray).flat();
+        const cast = names(info.cast, info.actors, data.cast, data.actors, movie.cast);
+        const people = [info.cast, info.actors, data.cast, data.actors, movie.cast].filter(Array.isArray).flat();
         const countries = names(info.production_countries, info.country, movie.country).split(', ').filter(c=>! /^(english|french|spanish|german|italian|hindi|arabic|japanese|korean|mandarin|portuguese)$/i.test(c.trim())).join(', ');
         return {
             title: this.displayTitle(pick(info.name, data.name, movie.name)),
             originalTitle: pick(info.original_title, info.o_name, movie.original_title),
-            description: pick(info.plot, info.description, movie.plot),
+            description: pick(info.plot, info.description, info.overview, data.plot, data.description, data.overview, movie.plot, movie.description, movie.overview),
             poster: pick(info.movie_image, info.cover_big, movie.stream_icon, movie.cover),
             backdrop: names(info.backdrop_path).split(', ')[0],
             cast,
@@ -25,10 +25,10 @@ class MovieMetadata {
                 const photo=pick(person?.profile_path,person?.image,person?.photo);
                 return {name, photo: /^https?:\/\//i.test(photo) ? photo : /^\/[\w.-]+$/.test(photo) ? 'https://image.tmdb.org/t/p/w185'+photo : '', role:pick(person?.character,person?.role)};
             }),
-            directors: names(info.director, info.directors, movie.director),
-            genres: names(info.genre, info.genres, movie.genre),
+            directors: names(info.director, info.directors, data.director, data.directors, movie.director),
+            genres: names(info.genre, info.genres, data.genre, data.genres, movie.genre, movie.genres),
             countries,
-            releaseDate: pick(info.releasedate, info.release_date, info.releaseDate, movie.releaseDate, movie.year),
+            releaseDate: pick(info.releasedate, info.release_date, info.releaseDate, data.releaseDate, data.release_date, data.year, movie.releaseDate, movie.year),
             rating: pick(info.rating, movie.rating),
             parentalRating: pick(info.mpaa_rating, info.age_rating, info.certification),
             duration: pick(info.duration, movie.duration),
@@ -45,10 +45,11 @@ class MovieMetadata {
             return result?.data||null;
         }catch{return null;}
     }
-    static merge(meta,extra) {
+    static merge(meta,extra,{movie=false}={}) {
         if(!extra)return meta;
         const merged={...meta};
         for(const key of ['originalTitle','description','poster','backdrop','countries','status','firstAirDate','endDate'])if(!merged[key]&&extra[key])merged[key]=extra[key];
+        if(movie)for(const key of ['directors','genres','releaseDate','duration','durationSeconds','rating'])if(!merged[key]&&extra[key])merged[key]=extra[key];
         if(extra.poster && extra.poster !== meta.poster)merged.posterFallback=extra.poster;
         if(extra.castMembers?.length)merged.castMembers=extra.castMembers;
         return merged;
@@ -108,3 +109,4 @@ class MovieMetadata {
     }
 }
 window.MovieMetadata = MovieMetadata;
+

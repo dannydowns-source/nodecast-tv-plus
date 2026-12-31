@@ -44,6 +44,12 @@ class GuidePage {
         }
     }
 
+    async playArchive(channel,archiveRequest,title) {
+        if(this.app.currentPage!=='guide')return;
+        this.mountPreview(true);
+        await this.app.player.play({...channel,type:'archive',name:title||channel.name,archiveRequest},null,{throwOnError:true});
+    }
+
     mountPreview(force = false) {
         const panel = this.app.epgGuide.programmePanel;
         const video = this.app.player?.video;
@@ -85,3 +91,4 @@ class GuidePage {
 }
 
 window.GuidePage = GuidePage;
+

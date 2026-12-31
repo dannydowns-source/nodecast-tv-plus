@@ -385,18 +385,20 @@ class MoviesPage {
         const close = document.createElement('button'); close.textContent = 'Close'; close.className = 'btn btn-secondary'; close.onclick = () => dialog.close();
         const play = document.createElement('button'); play.textContent = 'Play movie'; play.className = 'btn btn-primary'; play.onclick = () => { dialog.close(); this.playMovie(movie); };
         const render = metadata => content.replaceChildren(MovieMetadata.renderDetails(metadata));
-        render(MovieMetadata.normalize(movie));
+        let meta=MovieMetadata.normalize(movie);
+        render(meta);
         dialog.append(content,status,play,close);
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog); dialog.showModal();
         try {
             const response = await API.request('GET', '/proxy/xtream/'+encodeURIComponent(movie.sourceId)+'/vod_info?vod_id='+encodeURIComponent(movie.stream_id));
             if (!dialog.open) return;
-            const meta=MovieMetadata.normalize(movie,response);
+            meta=MovieMetadata.normalize(movie,response);
             render(meta); status.textContent='';
-            const extra=await MovieMetadata.enrich(meta,'movie');
-            if(dialog.open && extra)render(MovieMetadata.merge(meta,extra));
-        } catch { if(dialog.open) status.textContent='Detailed provider metadata unavailable. Showing catalogue information.'; }
+        } catch { if(dialog.open) status.textContent='Provider details unavailable; checking metadata sources…'; }
+        if(!dialog.open)return;
+        const extra=await MovieMetadata.enrich(meta,'movie');
+        if(dialog.open){if(extra){render(MovieMetadata.merge(meta,extra,{movie:true}));status.textContent='';}else if(status.textContent)status.textContent='Detailed metadata unavailable. Showing catalogue information.';}
     }
 
     async playMovie(movie) {
@@ -424,3 +426,4 @@ class MoviesPage {
 }
 
 window.MoviesPage = MoviesPage;
+

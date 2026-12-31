@@ -29,17 +29,17 @@ const limitStarts = rateLimit({
 
 router.post('/sources/:sourceId/start', limitStarts, async (req, res) => {
     try {
-        const { itemId, startAt, endAt, offsetMinutes = 0, days } = req.body || {};
+        const { itemId, startAt, endAt, offsetMinutes = 0, days, manualDays } = req.body || {};
         const resolved = await resolveChannel(req.params.sourceId, itemId);
         if (!getLiveChannel(resolved.sourceId, itemId)) return res.status(404).json({ error: 'Channel unavailable' });
         let url;
         try {
-            url = await resolveXtreamArchive(resolved, { startAt, endAt, offsetMinutes, days, format: 'ts' });
+            url = await resolveXtreamArchive(resolved, { startAt, endAt, offsetMinutes, days, manualDays, format: 'ts' });
         } catch { return res.status(400).json({ error: 'Programme archive is unavailable or expired' }); }
         if (res.destroyed) return;
         const session = archiveHls.start({
             owner: req.user.id, url, durationSeconds: (endAt - startAt) / 1000,
-            skipSeconds: (startAt % 60000) / 1000
+            skipSeconds: resolved.source.type === 'm3u' ? 0 : (startAt % 60000) / 1000
         });
         const base = withBasePath('/api/archive/' + session.id, requestBasePath(req));
         res.status(201).json({ ...session, playlistUrl: base + '/index.m3u8', statusUrl: base + '/status', stopUrl: base + '/stop' });
@@ -77,3 +77,4 @@ router.post('/:id/stop', async (req, res) => {
 });
 
 module.exports = router;
+

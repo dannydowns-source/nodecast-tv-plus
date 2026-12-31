@@ -68,6 +68,9 @@ class EpgGuide {
     init() {
         this.prevBtn.addEventListener('click', () => this.navigate(-2));
         this.nextBtn.addEventListener('click', () => this.navigate(2));
+        document.getElementById('guide-prev-day')?.addEventListener('click',()=>this.navigate(-24));
+        document.getElementById('guide-next-day')?.addEventListener('click',()=>this.navigate(24));
+        document.getElementById('guide-today')?.addEventListener('click',()=>this.navigate(-this.timeOffset));
 
         this.sourceSelect?.addEventListener('change', () => {
             this.selectedSource = this.sourceSelect.value;
@@ -144,10 +147,15 @@ class EpgGuide {
     /**
      * Navigate time
      */
-    navigate(hours) {
-        this.timeOffset += hours;
-        this.render();
+    async navigate(hours) {
+        this.timeOffset = Math.max(-30*24,Math.min(24,this.timeOffset+hours));
+        const start=this.guideStart();
+        const generation=this.guideGeneration=(this.guideGeneration||0)+1;
+        try {await this.fetchEpgData(false,start,generation);if(generation===this.guideGeneration)this.render();}
+        catch {if(generation===this.guideGeneration){this.timeOffset=this.renderedOffset||0;this.dateDisplay.textContent='Guide unavailable — retry';}}
     }
+    guideStart(){return Math.floor(Date.now()/3600000)*3600000+this.timeOffset*3600000;}
+
 
     /**
      * Start background EPG display refresh timer
@@ -233,8 +241,9 @@ class EpgGuide {
     /**
      * Fetch EPG data from sources
      */
-    async fetchEpgData() {
-        const data = await this._fetchFromSources('full');
+    async fetchEpgData(_forceRefresh, start=this.guideStart(), generation=this.guideGeneration=(this.guideGeneration||0)+1) {
+        const data = await this._fetchFromSources('full',start);
+        if(generation!==this.guideGeneration)return;
         this.channels = data.channels;
         this.programmes = data.programmes;
         this.channelMap = this._indexChannels(this.channels);
@@ -266,7 +275,7 @@ class EpgGuide {
         await this._loadFavorites();
     }
 
-    async _fetchFromSources(mode) {
+    async _fetchFromSources(mode,start) {
         const allSources = await API.sources.getAll();
         const sources = allSources.filter(source =>
             (source.type === 'epg' || source.type === 'xtream')
@@ -281,7 +290,7 @@ class EpgGuide {
         const results = await Promise.allSettled(sources.map(source =>
             mode === 'now'
                 ? API.proxy.epg.getNow(source.id)
-                : API.proxy.epg.get(source.id)
+                : API.proxy.epg.get(source.id,start)
         ));
         const successful = results.filter(result => result.status === 'fulfilled');
 
@@ -351,7 +360,7 @@ class EpgGuide {
             return channelMap.get(tvgId);
         }
         if (channelName && channelMap) {
-            return channelMap.get(channelName.toLowerCase()) || null;
+            return channelMap.get(channelName.toLowerCase()) || channelMap.get(channelName.replace(/(?:[●•◉⏪↶◦○·]|\.)\s*$/u,'').trim().toLowerCase()) || null;
         }
         return null;
     }
@@ -481,12 +490,9 @@ class EpgGuide {
         this.updateFilteredChannels();
 
         // Calculate time range and store for batch rendering
-        this.startTime = new Date();
-        this.startTime.setHours(this.startTime.getHours() + this.timeOffset);
-        this.startTime.setMinutes(0, 0, 0);
-
-        this.endTime = new Date(this.startTime);
-        this.endTime.setHours(this.endTime.getHours() + 24); // Show 24 hours of programming
+        this.startTime = new Date(this.guideStart());
+        this.endTime = new Date(this.startTime.getTime()+86400000);
+        this.renderedOffset=this.timeOffset;
 
         // Update date display
         this.updateDateDisplay(this.startTime);
@@ -663,7 +669,7 @@ class EpgGuide {
             </button>
             <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
-            <span class="epg-channel-name">${escapeHtml(name)}${this.archiveDays(sourceChannel) ? ' <span title="Provider advertises catch-up" aria-label="Catch-up advertised">↶</span>' : ''}</span>
+            <span class="epg-channel-name">${escapeHtml(name)}${this.archiveDays(sourceChannel) ? ' <span title="Catch-up may be available" aria-label="Catch-up capability">↶</span>' : ''}</span>
             <div class="resize-handle"></div>
           </div>
           <div class="epg-programs">
@@ -870,7 +876,7 @@ class EpgGuide {
 
         while (current < end) {
             slots.push(new Date(current));
-            current.setMinutes(current.getMinutes() + 30);
+            current.setTime(current.getTime() + 30*60000);
         }
 
         return slots;
@@ -901,15 +907,16 @@ class EpgGuide {
 
             const width = (progEnd - progStart) / 60000 * this.pixelsPerMinute;
             const isCurrent = new Date(prog.start) <= now && new Date(prog.stop) > now;
+            const replay=this.canReplay(channel,new Date(prog.start).getTime(),new Date(prog.stop).getTime(),now.getTime());
 
             html += `
-        <div class="epg-program ${isCurrent ? 'current' : ''}" 
-             style="width: ${width}px;"
+        <div class="epg-program ${isCurrent ? 'current' : replay ? 'catchup' : ''}" 
+             style="width: ${width}px;${replay?'border-bottom:3px solid #43b58a;':''}"
              data-title="${escapeHtml(prog.title || '')}"
              data-description="${escapeHtml(prog.description || '')}"
              data-start="${escapeHtml(prog.start)}"
              data-stop="${escapeHtml(prog.stop)}">
-          <div class="epg-program-title">${this.archiveDays(channel) && new Date(prog.stop) <= now && new Date(prog.start).getTime() >= now.getTime()-this.archiveDays(channel)*86400000 ? '<span title="Catch-up advertised">↶ </span>' : ''}${escapeHtml(prog.title || 'Unknown')}</div>
+          <div class="epg-program-title">${replay ? '<span title="Catch-up programme">↶ </span>' : ''}${escapeHtml(prog.title || 'Unknown')}</div>
           <div class="epg-program-time">
             ${new Date(prog.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </div>
@@ -984,12 +991,32 @@ class EpgGuide {
     /**
      * Show program details modal
      */
-    archiveDays(channel) {
-        if (!channel) return 0;
-        if (channel.sourceType !== 'xtream') return 0;
-        const enabled = [1, '1', true].includes(channel.tv_archive);
-        const days = Number(channel.tv_archive_duration);
-        return enabled && Number.isFinite(days) && days > 0 ? Math.min(days, 30) : 0;
+    archiveOverride(channel){
+        try{return JSON.parse(localStorage.getItem('nodecast.catchup.'+channel.sourceId+':'+channel.streamId)||'{}')||{};}catch{return {};}
+    }
+    archiveCapability(channel){
+        return window.CatchupPolicy?.capability(channel,this.archiveOverride(channel||{}))||{days:0,kind:'unknown'};
+    }
+    archiveDays(channel){return this.archiveCapability(channel).days;}
+    canReplay(channel,start,end,now=Date.now()){return !!window.CatchupPolicy?.eligible(this.archiveCapability(channel),start,end,now);}
+    configureArchive(channel){
+        const current=this.archiveOverride(channel);
+        const dlg=document.createElement('dialog');dlg.style.cssText='padding:20px;max-width:90vw;background:var(--bg-secondary,#182230);color:inherit';
+        const label=document.createElement('label');label.textContent='Catch-up days (blank = automatic; 0 = off)';
+        const days=document.createElement('input');days.type='number';days.min='0';days.max='30';days.value=current.disabled?'0':current.days??'';label.append(days);
+        const zoneLabel=document.createElement('label');zoneLabel.textContent='Provider time zone (IANA, e.g. Europe/London; default UTC)';
+        const zone=document.createElement('input');zone.value=current.zone||'UTC';zoneLabel.append(zone);
+        const save=document.createElement('button');save.textContent='Save';const cancel=document.createElement('button');cancel.textContent='Cancel';
+        const error=document.createElement('p');error.setAttribute('role','status');
+        save.onclick=()=>{const value=days.value.trim();if(value!==''&&value!=='0'&&!window.CatchupPolicy.validDays(value)){error.textContent='Enter 0–30 days.';return;}
+            try{window.CatchupPolicy.zoneOffset(zone.value.trim(),Date.now());localStorage.setItem('nodecast.catchup.'+channel.sourceId+':'+channel.streamId,JSON.stringify({days:value&&value!=='0'?Number(value):undefined,disabled:value==='0',zone:zone.value.trim()}));dlg.close();this.render();}catch{error.textContent='Enter a valid time-zone name.';}};
+        cancel.onclick=()=>dlg.close();dlg.append(label,document.createElement('br'),zoneLabel,error,save,cancel);dlg.addEventListener('close',()=>dlg.remove(),{once:true});document.body.append(dlg);dlg.showModal();
+    }
+    playArchive(channel,start,end,title){
+        if(!this.canReplay(channel,start,end))return;
+        const override=this.archiveOverride(channel);
+        const offsetMinutes=window.CatchupPolicy.zoneOffset(override.zone||'UTC',start);
+        return window.app?.pages?.guide?.playArchive(channel,{startAt:start,endAt:end,offsetMinutes,days:this.archiveDays(channel),manualDays:override.days},title);
     }
     initProgrammePanel() {
         const panel = document.createElement('section');
@@ -1016,7 +1043,8 @@ class EpgGuide {
         panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleString()+' – '+new Date(stop).toLocaleTimeString();
         panel.querySelector('#epg-selected-description').textContent = data.description || 'No description available';
         const status = panel.querySelector('#epg-selected-status');
-        status.textContent = stop <= now ? (this.archiveDays(channel) && start >= now-this.archiveDays(channel)*86400000 ? 'Provider advertises catch-up' : 'Past programme') : start > now ? 'Upcoming programme' : 'On now';
+        const replay=this.canReplay(channel,start,stop,now);
+        status.textContent = stop <= now ? (replay ? (this.archiveCapability(channel).kind==='advertised'?'Catch-up available':'Catch-up may be available — provider verification required') : 'Past programme — archive unavailable or expired') : start > now ? 'Upcoming programme' : 'On now';
         const progress = panel.querySelector('#epg-selected-progress');
         const airing = Number.isFinite(start) && Number.isFinite(stop) && start <= now && now < stop;
         progress.hidden = !airing;
@@ -1044,6 +1072,10 @@ class EpgGuide {
             select.disabled = !airing;
             panel.querySelector('#epg-version-actions').append(select);
         }
+        panel.querySelector('#epg-replay')?.remove();
+        panel.querySelector('#epg-catchup-settings')?.remove();
+        if(replay){const watch=document.createElement('button');watch.id='epg-replay';watch.className='btn btn-primary';watch.textContent='Watch catch-up';watch.onclick=()=>{this.playArchive(channel,start,stop,data.title)?.catch(()=>{status.textContent='Replay unavailable from provider';});};panel.querySelector('#epg-version-actions').append(watch);}
+        const settings=document.createElement('button');settings.id='epg-catchup-settings';settings.textContent='Catch-up settings';settings.onclick=()=>this.configureArchive(channel);panel.querySelector('#epg-version-actions').append(settings);
         panel.querySelector('#epg-manage-variants')?.remove();
         const manage = document.createElement('button');
         manage.id = 'epg-manage-variants'; manage.textContent = 'Manage grouping';
@@ -1102,3 +1134,4 @@ class EpgGuide {
 
 // Export
 window.EpgGuide = EpgGuide;
+

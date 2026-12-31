@@ -59,6 +59,13 @@ async function enrich(type,title,year,season) {
     const data=await lookup(type,title,year);
     if(!data)return null;
     const result=details(data);
+    if(type==='movie'){
+        result.directors=(Array.isArray(data.credits?.crew)?data.credits.crew:[]).filter(p=>p.job==='Director').map(p=>p.name).filter(Boolean).join(', ');
+        result.genres=(Array.isArray(data.genres)?data.genres:[]).map(g=>g.name).filter(Boolean).join(', ');
+        result.releaseDate=data.release_date;
+        if(Number.isFinite(data.runtime)&&data.runtime>0){result.duration=data.runtime+' min';result.durationSeconds=data.runtime*60;}
+        if(Number.isFinite(data.vote_average))result.rating=data.vote_average;
+    }
     if(type==='tv' && Number.isInteger(season) && season>=0 && season<=1000){
         const value=await request('/tv/'+data.id+'/season/'+season);
         result.episodes=(value?.episodes||[]).map(e=>({number:e.episode_number,title:e.name,description:e.overview,poster:image(e.still_path),releaseDate:e.air_date}));
@@ -66,3 +73,4 @@ async function enrich(type,title,year,season) {
     return result;
 }
 module.exports={titleParts,matchResult,image,lookup,request,details,enrich};
+

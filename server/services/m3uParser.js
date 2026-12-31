@@ -86,7 +86,10 @@ function parseExtinf(line) {
         tvgName: /tvg-name="([^"]*)"/i,
         tvgLogo: /tvg-logo="([^"]*)"/i,
         tvgChno: /tvg-chno="([^"]*)"/i,
-        groupTitle: /group-title="([^"]*)"/i
+        groupTitle: /group-title="([^"]*)"/i,
+        catchupMode: /(?:^|\s)catchup="([^"]*)"/i,
+        catchupDays: /(?:^|\s)catchup-days="([^"]*)"/i,
+        catchupSource: /(?:^|\s)catchup-source="([^"]*)"/i
     };
 
     for (const [key, pattern] of Object.entries(attrPatterns)) {
@@ -371,4 +374,5 @@ async function countEntries(url) {
 }
 
 module.exports = { parse, parseExtinf, fetchAndParse, parseStreaming, fetchAndParseStreaming, countEntries };
+
 

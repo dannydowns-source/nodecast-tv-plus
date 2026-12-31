@@ -359,9 +359,12 @@
               <input type="text" id="epg-search" placeholder="Search channels..." class="search-input">
               <button type="button" class="search-clear" title="Clear search">&times;</button>
             </div>
+            <button id="guide-prev-day" class="btn btn-ghost">−1 day</button>
+            <button id="guide-today" class="btn btn-ghost">Today</button>
             <button id="guide-prev" class="btn btn-ghost">&larr; Earlier</button>
             <span id="guide-date" class="guide-date">Today</span>
             <button id="guide-next" class="btn btn-ghost">Later &rarr;</button>
+            <button id="guide-next-day" class="btn btn-ghost">+1 day</button>
           </div>
         </div>
         <div id="epg-grid" class="epg-grid">
@@ -1828,7 +1831,7 @@
   <script src="js/passwordVisibility.js?v=1"></script>
   <script src="js/onboarding.js?v=1"></script>
   <script src="js/icons.js"></script>
-  <script src="js/api.js?v=12"></script>
+  <script src="js/api.js?v=13"></script>
   <script src="js/components/SubtitlePreferences.js?v=3"></script>
   <script src="js/components/VodDuration.js?v=1"></script>
   <script src="js/components/PlaybackQuality.js?v=1"></script>
@@ -1839,19 +1842,20 @@
   <script src="js/components/RecordingLibrary.js?v=2"></script>
   <script src="js/components/ArchiveClient.js?v=1"></script>
   <script src="js/components/VideoPlayer.js?v=27"></script>
-  <script src="js/components/ChannelList.js?v=16"></script>
+  <script src="js/components/ChannelList.js?v=17"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>
   <script src="js/components/ChannelVariants.js?v=6"></script>
-  <script src="js/components/EpgGuide.js?v=14"></script>
+  <script src="js/components/CatchupPolicy.js?v=1"></script>
+  <script src="js/components/EpgGuide.js?v=15"></script>
   <script src="js/pages/HomePage.js?v=8"></script>
   <script src="js/pages/LivePage.js?v=3"></script>
-  <script src="js/pages/Guide.js?v=4"></script>
+  <script src="js/pages/Guide.js?v=5"></script>
   <script src="js/components/CategoryPreferences.js?v=1"></script>
-  <script src="js/components/MovieMetadata.js?v=7"></script>
+  <script src="js/components/MovieMetadata.js?v=8"></script>
   <script src="js/components/WatchProgress.js?v=5"></script>
     <script src="js/components/VodVariants.js?v=3"></script>
-    <script src="js/pages/MoviesPage.js?v=20"></script>
+    <script src="js/pages/MoviesPage.js?v=21"></script>
   <script src="js/components/SeriesMetadata.js?v=3"></script>
   <script src="js/pages/SeriesPage.js?v=18"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
@@ -1861,10 +1865,11 @@
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
   <script src="js/pages/MfaOnboarding.js?v=1"></script>
-  <script src="js/pages/WatchPage.js?v=29"></script>
+  <script src="js/pages/WatchPage.js?v=30"></script>
   <script src="js/components/RemoteNavigation.js?v=6"></script>
   <script src="js/app.js?v=16"></script>
 </body>
 
 </html>
+
 

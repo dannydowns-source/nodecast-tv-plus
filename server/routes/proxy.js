@@ -179,6 +179,7 @@ function getStreamsFromDb(sourceId, type, categoryId = null, includeHidden = fal
     // Map to Xtream format
     return items.map(item => {
         const data = JSON.parse(item.data || '{}');
+        if(type==='live' && data.catchupSource){data.catchupTemplate=true;delete data.catchupSource;}
         // Override with our local fields if needed, or just return the mixed object
         // We should ensure critical fields are present
         return {
@@ -529,15 +530,15 @@ router.get('/native-guide/:sourceId/:itemId', async (req,res)=>{
         const rows=getDb().prepare(`SELECT start_time AS start, end_time AS stop,title,description FROM epg_programs
             WHERE source_id IN (${allowed.map(()=>'?').join(',')}) AND channel_id=? AND end_time>? AND start_time<?
             GROUP BY start_time,end_time,title ORDER BY start_time LIMIT 200`).all(...allowed,id,now-86400000,now+86400000);
-        const days=Number(channel.tv_archive_duration);
-        const eligible=source.type==='xtream' && Number(channel.tv_archive)===1 && Number.isFinite(days) && days>0;
-        res.set('Cache-Control','no-store').json({programmes:rows.map(row=>({...row,replayAvailable:eligible && row.stop<=now && row.start>=now-days*86400000}))});
+        const policy=require('../../public/js/components/CatchupPolicy');
+        const cap=policy.capability({...channel,sourceType:source.type});
+        res.set('Cache-Control','no-store').json({programmes:rows.map(row=>({...row,replayAvailable:policy.eligible(cap,row.start,row.stop,now)}))});
     }catch{res.status(500).json({error:'Guide unavailable'});}
 });
 
 router.get('/epg/:sourceId', async (req, res) => {
     try {
-        res.json(epgGuideData.getFullGuide(req.params.sourceId));
+        res.json(epgGuideData.getFullGuide(req.params.sourceId, Date.now(), req.query.start === undefined ? undefined : Number(req.query.start)));
     } catch (err) {
         if (err instanceof TypeError) {
             return res.status(400).json({ error: err.message });
@@ -968,3 +969,4 @@ router.get('/image', proxySafetyHeaders, async (req, res) => {
 });
 
 module.exports = router;
+
