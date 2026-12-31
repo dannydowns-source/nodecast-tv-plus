@@ -171,3 +171,16 @@ assert.equal(epMetaA.releaseDate,'2020-01-01');
 assert.equal(seriesMeta.episode({episode_num:3}).poster,'');
 assert.equal(seriesMeta.series({name:'Sparse'},null).status,'');
 console.log('Series metadata tests passed.');
+
+const aliasEpisode = seriesMeta.episode({title:'Alias',movie_image:'unique.jpg',description:'Episode synopsis'});
+assert.equal(aliasEpisode.poster,'unique.jpg');
+assert.equal(aliasEpisode.description,'Episode synopsis');
+const jsonEpisode = seriesMeta.episode({info:JSON.stringify({still_path:'still.jpg',overview:'Unique overview'})});
+assert.equal(jsonEpisode.poster,'still.jpg');
+assert.equal(jsonEpisode.description,'Unique overview');
+const manualStorage = {getItem:k=>store.get('manual:'+k),setItem:(k,v)=>store.set('manual:'+k,v)};
+assert.equal(variants.setRule(manualRows[1].sourceChannel,manualRows[0].sourceChannel,manualStorage),true);
+variants.remember(manualRows[1].sourceChannel,manualStorage);
+assert.equal(variants.group(manualRows,variants.preferences(manualStorage),variants.rules(manualStorage))[0].sourceChannel.id,'manual-b');
+assert.match(fs.readFileSync(path.join(__dirname,'../public/js/components/ChannelList.js'),'utf8'), /channel\.variants\?\.length > 1 \? `<button class="variant-btn/);
+console.log('Acceptance repair checks passed.');
