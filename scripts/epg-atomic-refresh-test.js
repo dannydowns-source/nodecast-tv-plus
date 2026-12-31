@@ -450,6 +450,12 @@ async function assertLargeImportRemainsStagedAndBounded() {
 
 async function run() {
     try {
+        const descriptionSource = await createEpgSource('Now playing description');
+        seedGuide(descriptionSource.id, 'Current show');
+        const { getNowPlaying } = require('../server/services/epgGuideData');
+        const current = getNowPlaying(descriptionSource.id, Date.UTC(2026, 6, 14, 6, 30));
+        assert.equal(current.programmes.length, 1);
+        assert.equal(current.programmes[0].description, 'Current show description');
         await assertParserRejectsIncompleteXml();
         await assertFailedRefreshPreservesActiveGuide();
         await assertIncompleteGeneratorPreservesActiveGuide();
