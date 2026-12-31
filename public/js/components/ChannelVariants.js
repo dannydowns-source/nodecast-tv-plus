@@ -1,0 +1,37 @@
+class ChannelVariants {
+    static identity(name) {
+        let base = String(name || '').trim();
+        const tags = [];
+        const suffix = /(?:\s+|\s*[-|]\s*|\s*\[|\s*\()(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080P|720P|2160P)(?:\]|\))?$/i;
+        let match;
+        while ((match = base.match(suffix))) {
+            tags.unshift(match[1].toUpperCase());
+            base = base.slice(0, match.index).trim();
+        }
+        return { base: base.toLowerCase().replace(/\s+/g,' '), tags };
+    }
+    static group(rows) {
+        const buckets = new Map();
+        for (const row of rows) {
+            const c = row.sourceChannel;
+            const identity = this.identity(c.name);
+            const key = JSON.stringify([String(c.sourceId), c.groupId || c.groupTitle || '', identity.base]);
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push({ row, identity });
+        }
+        const representatives = new Map();
+        const omitted = new Set();
+        for (const items of buckets.values()) {
+            if (items.length < 2 || !items[0].identity.base || !items.some(x=>x.identity.tags.length)) continue;
+            const signatures = new Set(items.map(x=>x.identity.tags.join('|')));
+            if (signatures.size !== items.length) continue;
+            const epgIds = new Set(items.flatMap(x=>[x.row.sourceChannel.tvgId, x.row.epgChannel?.id]).filter(Boolean).map(String));
+            if (epgIds.size > 1) continue;
+            const primary = items.find(x=>!x.identity.tags.length) || items[0];
+            representatives.set(primary.row, {...primary.row, variants: items.map(x=>x.row.sourceChannel)});
+            for (const x of items) if (x !== primary) omitted.add(x.row);
+        }
+        return rows.filter(row=>!omitted.has(row)).map(row=>representatives.get(row)||row);
+    }
+}
+window.ChannelVariants = ChannelVariants;
