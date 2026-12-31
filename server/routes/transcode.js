@@ -52,13 +52,15 @@ router.post('/session', async (req, res) => {
         videoHeight,
         maxResolution,
         livePlayback,
-        playbackLeaseId
+        playbackLeaseId,
+        recoverySoftware
     } = req.body;
 
     if (!url) {
         return res.status(400).json({ error: 'URL is required' });
     }
 
+    if (recoverySoftware !== undefined && typeof recoverySoftware !== 'boolean') return res.status(400).json({error:'Invalid recovery mode'});
     if (forceAudioTranscode !== undefined && typeof forceAudioTranscode !== 'boolean') {
         return res.status(400).json({ error: 'forceAudioTranscode must be true or false' });
     }
@@ -105,13 +107,13 @@ router.post('/session', async (req, res) => {
             ffprobePath,
             userAgent,
             seekOffset: seekOffset || 0,
-            hwEncoder: settings.hwEncoder || 'software',
-            maxResolution: resolutionOverride || settings.maxResolution || '1080p',
+            hwEncoder: recoverySoftware === true ? 'software' : (settings.hwEncoder || 'software'),
+            maxResolution: recoverySoftware === true ? '720p' : (resolutionOverride || settings.maxResolution || '1080p'),
             quality: settings.quality || 'medium',
             audioMixPreset: settings.audioMixPreset || 'auto', // Audio downmix preset
             // Upscaling options
             // A session quality cap must never upscale a lower-resolution source.
-            upscaleEnabled: resolutionOverride ? false : (settings.upscaleEnabled || false),
+            upscaleEnabled: recoverySoftware === true || resolutionOverride ? false : (settings.upscaleEnabled || false),
             upscaleMethod: settings.upscaleMethod || 'hardware',
             upscaleTarget: settings.upscaleTarget || '1080p',
             videoMode: videoMode, // 'copy' or 'encode'
