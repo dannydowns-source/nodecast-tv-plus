@@ -30,10 +30,18 @@ class SeriesPage {
         this.favoriteIds = new Set(); // Track favorite series IDs
         this.showFavoritesOnly = false;
 
+        this.categoryPreferences = new CategoryPreferences('series');
         this.init();
     }
 
     init() {
+        document.getElementById('series-manage-categories')?.addEventListener('click', async () => {
+            await this.loadCategories();
+            this.categoryPreferences.open(this.manageableCategories || [], this.sources, async () => {
+                await this.loadCategories();
+                await this.loadSeries();
+            });
+        });
         // Source change handler
         this.sourceSelect?.addEventListener('change', async () => {
             await this.loadCategories();
@@ -164,6 +172,8 @@ class SeriesPage {
                 }
             }
 
+            this.manageableCategories = this.categories;
+            this.categories = this.categoryPreferences.apply(this.categories, this.hiddenCategoryIds);
             // Populate dropdown
             this.categories.forEach(c => {
                 const option = document.createElement('option');
