@@ -520,7 +520,9 @@ router.get('/native-guide/:sourceId/:itemId', async (req,res)=>{
         const rows=getDb().prepare(`SELECT start_time AS start, end_time AS stop,title,description FROM epg_programs
             WHERE source_id IN (${allowed.map(()=>'?').join(',')}) AND channel_id=? AND end_time>? AND start_time<?
             GROUP BY start_time,end_time,title ORDER BY start_time LIMIT 200`).all(...allowed,id,now-86400000,now+86400000);
-        res.set('Cache-Control','no-store').json({programmes:rows});
+        const days=Number(channel.tv_archive_duration);
+        const eligible=source.type==='xtream' && Number(channel.tv_archive)===1 && Number.isFinite(days) && days>0;
+        res.set('Cache-Control','no-store').json({programmes:rows.map(row=>({...row,replayAvailable:eligible && row.stop<=now && row.start>=now-days*86400000}))});
     }catch{res.status(500).json({error:'Guide unavailable'});}
 });
 
