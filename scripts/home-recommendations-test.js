@@ -149,3 +149,15 @@ const {recommend}=require('../server/services/homeRecommendations');
  handle({key:'Escape',preventDefault:()=>prevented++},doc);
  assert.deepEqual([clicked,focused,prevented],[1,1,1]);
 }
+
+{
+ const assert=require('node:assert/strict'),{canRestore}=require('../public/js/components/RemoteNavigation');
+ const previous=global.getComputedStyle;
+ try{
+ global.getComputedStyle=el=>({visibility:el.visibility||'visible'});
+ const control={isConnected:true,disabled:false,tabIndex:0,getAttribute:()=>null,closest:()=>null,getClientRects:()=>[{}]};
+ assert.equal(canRestore(control),true);
+ for(const change of [{isConnected:false},{disabled:true},{tabIndex:-1},{visibility:'hidden'},{getClientRects:()=>[]},{closest:()=>({})},{getAttribute:()=> 'true'}])assert.equal(canRestore({...control,...change}),false);
+ assert.equal(canRestore(null),false);
+ }finally{if(previous===undefined)delete global.getComputedStyle;else global.getComputedStyle=previous;}
+}
