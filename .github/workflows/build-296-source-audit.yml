@@ -1,0 +1,66 @@
+name: Build 296 exact upstream source audit (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths:
+      - '.github/workflows/build-296-source-audit.yml'
+      - '.github/scripts/inventory-btbn-source-cache.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      UPSTREAM: FFmpeg-Builds/FFmpeg-Builds
+      UPSTREAM_RUN: '52961829823'
+      CACHE_ARTIFACT: '18328786193'
+      CACHE_SHA256: '56ea885847c0031fba72fe73d6f73490fbe96c38440cee8b81e25b5048ee3920'
+      CACHE_SIZE: '2290437695'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and archive exact FFmpeg source and BtbN build recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source-audit
+          for kind in ffmpeg recipe; do
+            if [[ $kind == ffmpeg ]]; then
+              origin=https://github.com/FFmpeg/FFmpeg.git
+              commit=$(jq -er .ffmpegCommit scripts/media-distribution.json)
+            else
+              origin=https://github.com/FFmpeg-Builds/FFmpeg-Builds.git
+              commit=$(jq -er .buildRecipeCommit scripts/media-distribution.json)
+            fi
+            [[ $commit =~ ^[a-f0-9]{40}$ ]]
+            git init --quiet "$RUNNER_TEMP/$kind"
+            git -C "$RUNNER_TEMP/$kind" fetch --no-tags --depth=1 "$origin" "$commit"
+            [[ $(git -C "$RUNNER_TEMP/$kind" rev-parse FETCH_HEAD) == "$commit" ]]
+            git -C "$RUNNER_TEMP/$kind" archive --format=tar --prefix="$kind/" FETCH_HEAD | gzip -n > "source-audit/$kind-$commit.tar.gz"
+          done
+          sha256sum source-audit/*.tar.gz > source-audit/source-archives.sha256
+          cp scripts/media-distribution.json source-audit/
+      - name: Retrieve exact upstream dependency source cache
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$UPSTREAM/actions/runs/$UPSTREAM_RUN" > source-audit/upstream-run.json
+          jq -e --arg sha "$(jq -er .buildRecipeCommit scripts/media-distribution.json)" '.head_sha == $sha and .conclusion == "success"' source-audit/upstream-run.json >/dev/null
+          gh api "repos/$UPSTREAM/actions/runs/$UPSTREAM_RUN/artifacts?name=download-cache" > source-audit/cache-metadata.json
+          jq -e --arg id "$CACHE_ARTIFACT" --arg hash "sha256:$CACHE_SHA256" --arg size "$CACHE_SIZE" '.artifacts | length == 1 and .[0].id == ($id|tonumber) and .[0].digest == $hash and .[0].size_in_bytes == ($size|tonumber) and .[0].expired == false' source-audit/cache-metadata.json >/dev/null
+          curl --fail --silent --show-error --location --retry 2 --max-time 900 \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$UPSTREAM/actions/artifacts/$CACHE_ARTIFACT/zip" \
+            -o "$RUNNER_TEMP/cache.zip"
+          echo "$CACHE_SHA256  $RUNNER_TEMP/cache.zip" | sha256sum --check
+          python3 .github/scripts/inventory-btbn-source-cache.py "$RUNNER_TEMP/cache.zip" source-audit/cache-inventory.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-296-source-audit
+          path: source-audit/
+          if-no-files-found: error
