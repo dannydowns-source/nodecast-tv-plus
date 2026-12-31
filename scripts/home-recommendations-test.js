@@ -55,3 +55,27 @@ const {recommend}=require('../server/services/homeRecommendations');
  await player.playVariants(V.queue(V.select(g,a),'movie',{enabled:true,fallback:true}),async x=>({url:'test',content:{id:x.stream_id}}));player.vodPlaybackStarted=true;assert.equal(await player.tryVodFallback(),false);assert.equal(player.content.id,11);
  console.log('Milestone 23 version regression tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+ // Milestone 24: failure exhaustion, cancellation and edition isolation.
+(async()=>{
+ const V=require('../public/js/components/VodVariants');
+ const a={sourceId:1,stream_id:1,name:'Fixture (HD)',year:2020};
+ const b={...a,stream_id:2,name:'Fixture (4K)'};
+ const r={enabled:true,fallback:true};
+ for(const change of [{language:'fr'},{edition:'Director cut'},{name:'Fixture (4K) (CA)'},{year:2021},{sourceId:2}]){
+   assert.equal(V.group([a,{...b,...change}],'movie',r).length,2);
+ }
+ const versions=Array.from({length:9},(_,i)=>({...a,stream_id:i+1}));
+ const item={...a,vodVariants:versions};
+ let q=V.queue(item,'movie',r),attempts=[];
+ assert.equal(q.length,5);
+ assert.equal(await V.next(q,async x=>{attempts.push(x.stream_id);throw Error('fixture failure');}),null);
+ assert.deepEqual(attempts,[1,2,3,4,5]);
+ q=V.queue(item,'movie',r);attempts=[];
+ assert.equal(await V.next(q,async x=>{attempts.push(x.stream_id);const e=Error('cancelled');e.name='AbortError';throw e;}),null);
+ assert.deepEqual(attempts,[1]);
+ q=V.queue(item,'movie',r);
+ assert.equal(await V.next(q,async()=>{throw Error('must not resolve');},()=>false),null);
+ assert.equal(q.length,5);
+ console.log('Milestone 24 playback failure boundary tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
