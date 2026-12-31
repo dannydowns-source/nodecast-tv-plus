@@ -14,7 +14,7 @@ function matchResult(rows, title, year, type) {
     return matches.length===1?matches[0]:null;
 }
 async function request(path, params={}) {
-    const token=process.env.TMDB_READ_TOKEN;
+    const token=require('./tmdbSettings').token();
     if(!token)return null;
     const url=new URL(base+path);
     for(const [k,v] of Object.entries(params))if(v)url.searchParams.set(k,String(v));
@@ -31,7 +31,7 @@ async function request(path, params={}) {
     pending.set(key,work);return work;
 }
 async function lookup(type, title, year) {
-    if(!['movie','tv'].includes(type)||!process.env.TMDB_READ_TOKEN)return null;
+    if(!['movie','tv'].includes(type)||!require('./tmdbSettings').token())return null;
     const parts=titleParts(title);if(!parts.title)return null;
     const result=await request('/search/'+type,{query:parts.title,[type==='tv'?'first_air_date_year':'year']:year||parts.year});
     const match=matchResult(result?.results,parts.title,year||parts.year,type);
