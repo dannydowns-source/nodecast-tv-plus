@@ -6,6 +6,7 @@ delete process.env.TMDB_READ_TOKEN;
 const settings=require('../server/services/tmdbSettings');
 const tmdb=require('../server/services/tmdbMetadata');
 (async()=>{
+ assert.deepEqual(tmdb.titleParts('EN - Star Trek: The Next Generation'),{title:'Star Trek: The Next Generation',year:''});
  assert.deepEqual(tmdb.titleParts('P+ - Star Trek: The Next Generation (1987)'),{title:'Star Trek: The Next Generation',year:'1987'});
  assert.deepEqual(tmdb.titleParts('AMZ - Stargate SG-1 (1997) (CA)'),{title:'Stargate SG-1',year:'1997'});
  assert.equal(tmdb.matchResult([{name:'Show',first_air_date:'1997-01-01'},{name:'Show',first_air_date:'2000-01-01'}],'Show','1997','tv').first_air_date,'1997-01-01');
@@ -56,6 +57,7 @@ const tmdb=require('../server/services/tmdbMetadata');
  pendingImg.onerror(); assert.equal(pendingImg.src,'tmdb.jpg');
  const emptyImg={}; Movie.setArtwork(emptyImg,''); assert.equal(emptyImg.src,'placeholder');
  Movie.setArtwork(emptyImg,'tmdb.jpg'); assert.equal(emptyImg.src,'tmdb.jpg');
+ await testStartupRecovery();
  await testArtworkAuthorization();
  console.log('TMDB matching, credentials, cast, episodes, caching, artwork fallback and proxy security passed');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -114,4 +116,21 @@ async function testArtworkAuthorization(){
   if(previous===undefined)delete process.env.ALLOW_LOCAL_MEDIA_URLS;else process.env.ALLOW_LOCAL_MEDIA_URLS=previous;
   await new Promise(resolve=>server.close(resolve));
  }
+}
+
+async function testStartupRecovery(){
+ const ctx=vm.createContext({window:{},setTimeout:()=>1,clearTimeout:()=>{}});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/js/pages/WatchPage.js'),'utf8')+'\nthis.TestWatch=WatchPage;',ctx);
+ const p=Object.create(ctx.TestWatch.prototype);
+ const modes=[];
+ Object.assign(p,{contentType:'series',_diagnosticPlayId:1,video:{currentTime:0,pause(){},removeAttribute(){},load(){}},getCurrentPlaybackTime:()=>0,stopTranscodeSession:async()=>{},showLoading(){},hideLoading(){},updateTranscodeStatus(){},startTranscodeSession:async(url,opts)=>{modes.push(opts.videoMode);return 'playlist';},playHls(){}});
+ p.armStartupRecovery('stream',1,0);
+ await p.recoverStartup(p.startupRecovery);
+ await p.recoverStartup(p.startupRecovery);
+ await p.recoverStartup(p.startupRecovery);
+ assert.deepEqual(modes,['copy','encode']);assert.equal(p.startupRecovery,null);
+ p.armStartupRecovery('stream',1,0);p.video.currentTime=2;
+ await p.recoverStartup(p.startupRecovery);assert.equal(p.startupRecovery,null);
+ p.armStartupRecovery('stream',1,0);const stale=p.startupRecovery;p.cancelStartupRecovery();await p.recoverStartup(stale);assert.equal(modes.length,2);
+ p.contentType='channel';p.armStartupRecovery('stream',1,0);assert.equal(p.startupRecovery,null);
 }
