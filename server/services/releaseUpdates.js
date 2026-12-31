@@ -245,7 +245,7 @@ class ReleaseUpdateService {
 }
 
 const releaseUpdateService = new ReleaseUpdateService();
-const previewDiscovery=require('./enhancedPreviewUpdates').createDiscovery();
+const previewDiscovery=require('./enhancedPreviewUpdates').createDiscovery({cacheFile:require('node:path').join(process.env.NODECAST_DATA_DIR||require('node:path').join(__dirname,'../../data'),'enhanced-release-cache.json')});
 const stableGet=releaseUpdateService.getStatus.bind(releaseUpdateService);
 const stableCheck=releaseUpdateService.checkNow.bind(releaseUpdateService);
 releaseUpdateService.getStatus=async options=>{
