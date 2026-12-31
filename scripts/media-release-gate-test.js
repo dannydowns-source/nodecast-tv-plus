@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { verify, sha256 } = require('./media-release-gate');
+const { verify, sha256, inspect } = require('./media-release-gate');
 const sample = kind => ({ kind, source:'npm', platform:'win32-x64', sha256: (kind === 'ffmpeg' ? 'a':'b').repeat(64), version:kind+' version test', configuration:'configuration: --enable-gpl' });
 const records = [sample('ffmpeg'), sample('ffprobe')];
 function fixture(fn) {
@@ -30,4 +30,8 @@ test('missing, changed or incomplete compliance evidence blocks',()=>fixture((a,
     assert.throws(()=>verify(records,[{...a[0],correspondingSource:''},a[1]],d),/Incomplete/);
     fs.writeFileSync(f,'changed'); assert.throws(()=>verify(records,a,d),/mismatched/);
     fs.unlinkSync(f); assert.throws(()=>verify(records,a,d));
+}));
+
+test('unknown installed binary is rejected before execution',()=>fixture((a,d,f)=>{
+    assert.throws(()=>inspect('ffmpeg','npm',f,'win32-x64',a),/before execution/);
 }));
