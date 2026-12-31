@@ -142,6 +142,7 @@ function parsePlaylistWindow(playlist) {
     const timed = segments.filter(segment => segment.programTimeMs !== null && segment.durationMs > 0);
     return {
         segmentCount: segments.length,
+        bufferDurationMs: segments.reduce((sum, segment) => sum + segment.durationMs, 0),
         bufferStartMs: timed.length ? timed[0].programTimeMs : null,
         liveEdgeMs: timed.length
             ? timed[timed.length - 1].programTimeMs + timed[timed.length - 1].durationMs
@@ -242,6 +243,7 @@ function createTimeshiftService(dependencies = {}) {
             bufferStartMs: capture.bufferStartMs,
             liveEdgeMs: capture.liveEdgeMs,
             segmentCount: capture.segmentCount,
+            bufferDurationMs: capture.bufferDurationMs,
             errorCode: capture.errorCode || null,
             discontinuityCount: capture.discontinuityCount
         };
@@ -606,6 +608,7 @@ function createTimeshiftService(dependencies = {}) {
             bufferStartMs: parsed.bufferStartMs,
             liveEdgeMs: parsed.liveEdgeMs,
             segmentCount: parsed.segmentCount,
+            bufferDurationMs: parsed.bufferDurationMs,
             discontinuityCount: 0,
             lastIndexedPlaylist: servedPlaylist,
             indexedSegmentNames: new Set(parsePlaylistSegments(servedPlaylist).map(segment => segment.segmentName))
@@ -652,6 +655,7 @@ function createTimeshiftService(dependencies = {}) {
             bufferStartMs: null,
             liveEdgeMs: null,
             segmentCount: 0,
+            bufferDurationMs: 0,
             discontinuityCount: 0
         };
         const captureRoot = path.join(rootDirectory, capture.key);

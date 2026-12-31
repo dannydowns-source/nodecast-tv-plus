@@ -9,7 +9,7 @@ class TimeshiftControls {
         this.video = player.video;
         this.elements = elements;
         this.createClient = options.createClient || (onStatus => new window.TimeshiftClient({ onStatus }));
-        this.warmupMs = options.warmupMs || 30000;
+        this.warmupMs = options.warmupMs || 60000;
         this.windowSeconds = 120 * 60;
         this.client = null;
         this.ready = false;
@@ -54,6 +54,10 @@ class TimeshiftControls {
             clearTimeout(timeout);
             settle(result);
         };
+        // Wait for the requested live delay plus one segment of headroom,
+        // not just three segments. Otherwise the player can start at the
+        // oldest edge of an undersized playlist and immediately underrun.
+        const requiredMs = ((this.player.getLiveBufferSeconds?.() || 15) + 4) * 1000;
         const client = this.createClient(status => {
             if (this.client !== client) return;
             this.status = status;
@@ -63,7 +67,9 @@ class TimeshiftControls {
                 if (this.ready) onFailure();
                 else finish(null);
             } else if (status.state === 'live' && status.segmentCount >= 3) {
-                finish(client.getPlaylistUrl());
+                const availableMs = Number.isFinite(status.bufferDurationMs)
+                    ? status.bufferDurationMs : status.segmentCount * 4000;
+                if (availableMs >= requiredMs) finish(client.getPlaylistUrl());
             }
             this.render();
         });
@@ -124,7 +130,7 @@ class TimeshiftControls {
         }
         if (!Number.isFinite(first) || !Number.isFinite(end) || end <= first) return null;
         const sync = this.player.hls?.liveSyncPosition;
-        const live = archive ? end : Math.min(end, Math.max(first, Number.isFinite(sync) ? sync : end - 1));
+        const live = archive ? end : Math.min(end, Math.max(first, Number.isFinite(sync) ? sync : end - (this.player.getLiveBufferSeconds?.() || 15)));
         const start = archive ? first : live - this.windowSeconds;
         // Keep the scale fixed at 120 minutes even when only a few minutes
         // exist, and paint only actual seekable intervals (including gaps).

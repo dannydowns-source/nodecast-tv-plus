@@ -84,6 +84,7 @@ function getDefaultSettings() {
     forceVideoTranscode: false, // Force Video Transcode
     forceRemux: false,
     autoTranscode: true,
+    liveBufferSeconds: 15,
     streamFormat: 'm3u8',
     epgRefreshInterval: '24',
     automaticUpdateChecks: true,

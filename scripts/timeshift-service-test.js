@@ -68,6 +68,7 @@ async function main() {
     ].join('\n');
     const parsed = parsePlaylistWindow(playlist);
     assert.equal(parsed.segmentCount, 1);
+    assert.equal(parsed.bufferDurationMs, 4000);
     assert.equal(parsed.bufferStartMs, startedAt);
     assert.equal(parsed.liveEdgeMs, startedAt + 4000);
     assert.equal(
@@ -123,6 +124,7 @@ async function main() {
 
         const currentStatus = await service.getStatus({ captureId: viewerOne.captureId, viewerId: 2, viewerLeaseId: viewerTwo.viewerLeaseId });
         assert.equal(currentStatus.segmentCount, 1);
+        assert.equal(currentStatus.bufferDurationMs, 4000);
         assert.ok(currentStatus.disk && currentStatus.disk.availablePercent >= 0 && currentStatus.disk.availablePercent <= 100);
         const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
         assert.ok(currentPlaylist.includes('seg1234567890.ts'));

@@ -45,6 +45,12 @@ router.put('/', authService.requireAdmin, async (req, res) => {
         ) {
             return res.status(400).json({ error: 'automaticUpdateChecks must be true or false' });
         }
+        if (
+            Object.prototype.hasOwnProperty.call(updates, 'liveBufferSeconds')
+            && ![10, 15, 20, 30].includes(updates.liveBufferSeconds)
+        ) {
+            return res.status(400).json({ error: 'liveBufferSeconds must be 10, 15, 20 or 30' });
+        }
         const updatedSettings = await settings.update(updates);
 
         // If sync interval changed, restart the server-side sync timer

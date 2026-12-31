@@ -389,6 +389,8 @@ class SettingsPage {
         const volumeValueDisplay = document.getElementById('volume-value');
         const rememberVolumeToggle = document.getElementById('setting-remember-volume');
         const autoPlayNextToggle = document.getElementById('setting-autoplay-next');
+        const liveBufferSelect = document.getElementById('setting-live-buffer-seconds');
+        const bufferStatus = document.getElementById('live-buffer-save-status');
 
         // Load current settings
         if (this.app.player?.settings) {
@@ -398,7 +400,25 @@ class SettingsPage {
             volumeValueDisplay.textContent = this.app.player.settings.defaultVolume + '%';
             rememberVolumeToggle.checked = this.app.player.settings.rememberVolume;
             autoPlayNextToggle.checked = this.app.player.settings.autoPlayNextEpisode;
+            if (liveBufferSelect) liveBufferSelect.value = String(this.app.player.getLiveBufferSeconds());
         }
+
+        liveBufferSelect?.addEventListener('change', async () => {
+            const previous = this.app.player.getLiveBufferSeconds();
+            const seconds = Number(liveBufferSelect.value);
+            liveBufferSelect.disabled = true;
+            if (bufferStatus) bufferStatus.textContent = 'Saving…';
+            try {
+                const updated = await API.settings.update({ liveBufferSeconds: seconds });
+                this.app.player.settings.liveBufferSeconds = updated.liveBufferSeconds;
+                if (bufferStatus) bufferStatus.textContent = 'Saved. Applies on the next channel start.';
+            } catch {
+                liveBufferSelect.value = String(previous);
+                if (bufferStatus) bufferStatus.textContent = 'Could not save the buffer setting. Please try again.';
+            } finally {
+                liveBufferSelect.disabled = false;
+            }
+        });
 
         // Arrow keys toggle
         arrowKeysToggle.addEventListener('change', () => {
@@ -1281,6 +1301,10 @@ class SettingsPage {
             if (volumeValueDisplay) volumeValueDisplay.textContent = s.defaultVolume + '%';
             if (rememberVolumeToggle) rememberVolumeToggle.checked = s.rememberVolume;
             if (autoPlayNextToggle) autoPlayNextToggle.checked = s.autoPlayNextEpisode;
+            const liveBufferSelect = document.getElementById('setting-live-buffer-seconds');
+            if (liveBufferSelect && !liveBufferSelect.disabled) {
+                liveBufferSelect.value = String(this.app.player.getLiveBufferSeconds());
+            }
             if (forceProxyToggle) forceProxyToggle.checked = s.forceProxy || false;
             if (forceTranscodeToggle) forceTranscodeToggle.checked = s.forceTranscode || false;
             if (forceRemuxToggle) forceRemuxToggle.checked = s.forceRemux || false;

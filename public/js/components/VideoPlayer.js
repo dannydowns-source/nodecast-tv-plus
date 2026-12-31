@@ -138,6 +138,7 @@ class VideoPlayer {
             forceTranscode: false,
             forceRemux: false,
             autoTranscode: true,
+            liveBufferSeconds: 15,
             streamFormat: 'm3u8',
             epgRefreshInterval: '24'
         };
@@ -243,17 +244,27 @@ class VideoPlayer {
     /**
      * Get HLS.js configuration with buffer settings optimized for stable playback
      */
-    getHlsConfig() {
+    getLiveBufferSeconds() {
+        const value = this.settings?.liveBufferSeconds;
+        return [10, 15, 20, 30].includes(value) ? value : 15;
+    }
+
+    getHlsConfig({live = true} = {}) {
+        const delay = this.getLiveBufferSeconds();
         return {
             enableWorker: true,
             // Buffer settings to prevent underruns during background tab throttling
-            maxBufferLength: 30,           // Buffer up to 30 seconds of content
+            maxBufferLength: live ? Math.max(30, delay + 10) : 30, // Forward buffering target
             maxMaxBufferLength: 60,        // Absolute max buffer 60 seconds
             maxBufferSize: 60 * 1000 * 1000, // 60MB max buffer size
             maxBufferHole: 1.0,            // Allow 1s holes in buffer (helps with discontinuities)
             // Live stream settings - stay further from live edge for stability
-            liveSyncDurationCount: 3,      // Stay 3 segments behind live
-            liveMaxLatencyDurationCount: 10, // Allow up to 10 segments behind before catching up
+            // Use seconds, not segment counts, so provider segment lengths
+            // do not accidentally change the user's chosen latency target.
+            // HLS.js rejects mixing count-based and seconds-based settings.
+            ...(live
+                ? { liveSyncDuration: delay, liveMaxLatencyDuration: Math.max(45, delay + 30), maxLiveSyncPlaybackRate: 1 }
+                : { liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 10 }),
             liveBackBufferLength: 30,      // Keep 30s of back buffer for seeking
             // Audio discontinuity handling (fixes garbled audio during ad transitions)
             stretchShortVideoTrack: true,  // Stretch short segments to avoid gaps
@@ -402,7 +413,10 @@ class VideoPlayer {
 
         this.video.addEventListener('play', updatePlayUI);
         this.video.addEventListener('pause', updatePlayUI);
-        this.video.addEventListener('playing', () => this.recordBrowserPlaybackStarted(this._playId));
+        this.video.addEventListener('playing', () => {
+            this.loadingSpinner?.classList.remove('show');
+            this.recordBrowserPlaybackStarted(this._playId);
+        });
         this.video.addEventListener('error', () => {
             this.reportBrowserPlaybackEvent('browser_playback_failed', 'media_error', this._playId);
         });
@@ -1684,9 +1698,12 @@ class VideoPlayer {
 
     createActiveHls(playId, timeshift = false, archive = false) {
         this.audioRecovery?.dispose();
-        const config = this.getHlsConfig();
+        const config = this.getHlsConfig({ live: !archive });
         if (timeshift || archive) {
-            config.liveMaxLatencyDurationCount = Infinity;
+            // Never force a DVR viewer who has intentionally rewound to jump
+            // back to the buffered live edge.
+            if (timeshift) config.liveMaxLatencyDuration = Infinity;
+            else config.liveMaxLatencyDurationCount = Infinity;
             config.maxLiveSyncPlaybackRate = 1;
         }
         if (archive) config.startPosition = 0;
@@ -1695,7 +1712,13 @@ class VideoPlayer {
         captions.bindHls(hls, Hls.Events);
         this.audioRecovery = new HlsAudioRecovery(hls, this.video, Hls.Events,
             () => this.hls === hls && this._playId === playId,
-            { beforeRecovery: () => captions.prepareMediaRecovery() });
+            {
+                beforeRecovery: () => captions.prepareMediaRecovery(),
+                // DVR is already encoded as H.264/AAC; its timestamp
+                // discontinuities do not require speculative decoder resets.
+                recoverOnDiscontinuity: !timeshift,
+                enableStallRecovery: !archive
+            });
         return hls;
     }
 
@@ -2286,8 +2309,8 @@ class VideoPlayer {
 
 }
 
-// Saved by the sign-in log panel (Settings > Logs), never by the player.
-VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries']);
+// Saved by dedicated settings controls, never by cached player volume updates.
+VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries', 'liveBufferSeconds']);
 
 // Export
 window.VideoPlayer = VideoPlayer;

@@ -94,7 +94,77 @@ async function run() {
     assert.equal(direct.hls, directHls);
     assert.deepEqual(events, []);
 
-    console.log('Player session handoff test passed.');
+    // Actual player config: seconds-based timings must not be mixed with
+    // HLS.js's count-based options; DVR must not snap rewound viewers live.
+    const buffered = newPlayer();
+    buffered.settings = buffered.getDefaultSettings();
+    assert.equal(buffered.getLiveBufferSeconds(), 15);
+    let configured, recoveryOptions;
+    context.Hls = class { constructor(config) { configured = config; } };
+    context.Hls.Events = {};
+    context.HlsAudioRecovery = class {
+        constructor(_hls, _video, _events, _current, options) { recoveryOptions = options; }
+        dispose() {}
+    };
+    buffered.getCaptionTracks = () => ({ bindHls() {} });
+    buffered.createActiveHls(1, true);
+    assert.equal(configured.liveSyncDuration, 15);
+    assert.equal(configured.liveMaxLatencyDuration, Infinity);
+    assert.equal(configured.liveSyncDurationCount, undefined);
+    assert.equal(configured.liveMaxLatencyDurationCount, undefined);
+    assert.equal(configured.maxLiveSyncPlaybackRate, 1);
+    assert.equal(recoveryOptions.recoverOnDiscontinuity, false);
+    assert.equal(recoveryOptions.enableStallRecovery, true);
+    assert.equal(Object.hasOwn(buffered.settingsForSave(), 'liveBufferSeconds'), false,
+        'Volume autosaves in another tab must not overwrite the separately saved buffer.');
+    buffered.settings.liveBufferSeconds = 30;
+    buffered.createActiveHls(1);
+    assert.equal(configured.liveSyncDuration, 30);
+    assert.equal(configured.liveMaxLatencyDuration, 60);
+    assert.equal(configured.maxBufferLength, 40);
+    assert.equal(recoveryOptions.recoverOnDiscontinuity, true);
+    buffered.settings.liveBufferSeconds = -100;
+    assert.equal(buffered.getLiveBufferSeconds(), 15);
+    buffered.createActiveHls(1, false, true);
+    assert.equal(configured.liveSyncDuration, undefined);
+    assert.equal(configured.startPosition, 0);
+    assert.equal(configured.liveMaxLatencyDurationCount, Infinity);
+    assert.equal(recoveryOptions.enableStallRecovery, false);
+
+    // Exercise the Settings page's real change handler, including rollback
+    // when the authenticated persistence request fails.
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public/js/pages/Settings.js'), 'utf8'), context);
+    const elements = new Map();
+    context.document.getElementById = id => {
+        if (!elements.has(id)) elements.set(id, {
+            addEventListener(type, handler) { this[type] = handler; }
+        });
+        return elements.get(id);
+    };
+    const page = Object.create(context.window.SettingsPage.prototype);
+    buffered.settings.liveBufferSeconds = 15;
+    page.app = { player: buffered };
+    const updates = [];
+    context.API = { settings: { update: async update => {
+        updates.push(JSON.parse(JSON.stringify(update)));
+        return update;
+    } } };
+    page.initPlayerSettings();
+    const select = elements.get('setting-live-buffer-seconds');
+    assert.equal(select.value, '15');
+    select.value = '20';
+    await select.change();
+    assert.deepEqual(updates, [{liveBufferSeconds: 20}]);
+    assert.equal(buffered.settings.liveBufferSeconds, 20);
+    assert.equal(select.disabled, false);
+    context.API.settings.update = async () => { throw new Error('offline'); };
+    select.value = '30';
+    await select.change();
+    assert.equal(select.value, '20');
+    assert.equal(buffered.settings.liveBufferSeconds, 20);
+    assert.match(elements.get('live-buffer-save-status').textContent, /Could not save/);
+
+    console.log('Player session handoff, live buffer configuration and settings controls tests passed.');
 }
 
 run().catch(error => {

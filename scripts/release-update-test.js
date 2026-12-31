@@ -177,6 +177,14 @@ async function run() {
             body: JSON.stringify({ automaticUpdateChecks: 'yes' })
         });
         assert.equal(invalidPreference.status, 400);
+        for (const invalidBuffer of [0, 12, 120, '15', null]) {
+            const invalid = await fetch(`${baseUrl}/api/settings`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ liveBufferSeconds: invalidBuffer })
+            });
+            assert.equal(invalid.status, 400, 'Invalid live buffer values must be rejected before writing settings.');
+        }
     } finally {
         await close(server);
     }

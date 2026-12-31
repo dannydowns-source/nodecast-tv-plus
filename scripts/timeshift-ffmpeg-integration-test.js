@@ -30,7 +30,7 @@ require.cache[mediaAccessPath] = {
 const mediaToolNetwork = require('../server/services/mediaToolNetwork');
 const { createTimeshiftService, parsePlaylistSegments } = require('../server/services/timeshiftService');
 
-async function runCapture({ codec, size, rate, pixelFormat }) {
+async function runCapture({ codec, size, rate, pixelFormat, live = false }) {
     const ffmpegPath = resolveFFmpegPath().path;
     assert.ok(ffmpegPath, 'FFmpeg is required for the timeshift integration test.');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-dvr-ffmpeg-'));
@@ -39,12 +39,14 @@ async function runCapture({ codec, size, rate, pixelFormat }) {
     let provider;
     let service;
     const requests = [];
+    let sourceStartedAt;
+    const windowSeconds = live ? 24 : 12;
     try {
         const generated = spawnSync(ffmpegPath, [
             '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
             'testsrc2=size=' + size + ':rate=' + rate,
             '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
-            '-t', '24', '-c:v', codec, '-pix_fmt', pixelFormat, '-g', String(rate * 2),
+            '-t', live ? '90' : '24', '-c:v', codec, '-pix_fmt', pixelFormat, '-g', String(rate * 2),
             '-preset', 'ultrafast', '-threads:v', '2',
             ...(codec === 'libx265' ? ['-x265-params', 'pools=2:frame-threads=2:log-level=error:scenecut=0'] : ['-sc_threshold', '0']),
             '-c:a', 'aac', '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0',
@@ -55,7 +57,18 @@ async function runCapture({ codec, size, rate, pixelFormat }) {
             requests.push(req.url);
             const match = /^\/(index\.m3u8|segment\d+\.ts)$/.exec(req.url);
             if (!match) { res.writeHead(404); res.end(); return; }
-            const content = fs.readFileSync(path.join(media, match[1]));
+            let content = fs.readFileSync(path.join(media, match[1]));
+            if (live && match[1] === 'index.m3u8') {
+                // A genuinely rolling provider manifest: publish one source
+                // segment every two wall-clock seconds; never signal ENDLIST.
+                sourceStartedAt ??= Date.now();
+                const published = Math.min(45, 6 + Math.floor((Date.now() - sourceStartedAt) / 2000));
+                const first = Math.max(0, published - 6);
+                const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:2',
+                    '#EXT-X-MEDIA-SEQUENCE:' + first];
+                for (let i = first; i < published; i++) lines.push('#EXTINF:2.000,', 'segment' + i + '.ts');
+                content = Buffer.from(lines.join('\n') + '\n');
+            }
             res.writeHead(200, {
                 'content-type': match[1].endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
                 'content-length': content.length
@@ -80,7 +93,7 @@ async function runCapture({ codec, size, rate, pixelFormat }) {
             authorizeUrl: value => assertSafeOutboundUrl(value, { allowPrivateHosts: providerUrls }),
             rootDirectory: path.join(root, 'capture'),
             ffmpegPath,
-            config: { windowSeconds: 12 },
+            config: { windowSeconds },
             loadCaptureRecord: () => null,
             persist: () => {},
             persistSegments: () => {},
@@ -107,12 +120,37 @@ async function runCapture({ codec, size, rate, pixelFormat }) {
         do {
             playlist = await service.getPlaylist(credentials);
             segments = parsePlaylistSegments(playlist);
-            if (segments.length >= 3) break;
+            if (segments.length >= (live ? 5 : 3)) break;
             await sleep(100);
         } while (Date.now() < deadline);
-        assert.ok(segments.length >= 3, `The recorder did not publish three real HLS segments. Provider requests: ${JSON.stringify(requests.slice(0,30))}; process: ${diagnostics.join(' ').replace(/https?:\/\/[^\s]+/g, '[test URL]')}`);
+        assert.ok(segments.length >= (live ? 5 : 3), `The recorder did not publish enough real HLS segments. Provider requests: ${JSON.stringify(requests.slice(0,30))}; process: ${diagnostics.join(' ').replace(/https?:\/\/[^\s]+/g, '[test URL]')}`);
         const duration = segments.reduce((sum, segment) => sum + segment.durationMs, 0);
-        assert.ok(duration <= 12000, 'The advertised window must fit the configured duration.');
+        assert.ok(duration <= windowSeconds * 1000, 'The advertised window must fit the configured duration.');
+        if (live) {
+            assert.ok(duration >= 19000, 'The DVR must warm up enough actual media for the 15-second target.');
+            const initialName = segments.at(-1).segmentName;
+            let lastName = initialName;
+            let lastAdvance = Date.now();
+            let advancements = 0;
+            const continuousUntil = Date.now() + 35000;
+            while (Date.now() < continuousUntil) {
+                await sleep(1000);
+                const current = parsePlaylistSegments(await service.getPlaylist(credentials));
+                const name = current.at(-1)?.segmentName;
+                if (name && name !== lastName) {
+                    lastName = name;
+                    advancements++;
+                    lastAdvance = Date.now();
+                }
+                assert.ok(Date.now() - lastAdvance < 12000, 'Continuous capture stopped publishing segments.');
+                assert.ok(current.reduce((sum, segment) => sum + segment.durationMs, 0) <= windowSeconds * 1000);
+            }
+            assert.ok(advancements >= 5, 'The recorder must continue producing segments beyond the reported 30-second failure.');
+            assert.equal(spawnCount, 1, 'Continuous playback must still use one shared capture process.');
+            assert.equal((await service.getStatus(credentials)).state, 'live');
+            segments = parsePlaylistSegments(await service.getPlaylist(credentials));
+            console.log('Sustained rolling HLS capture passed: 35 seconds after warmup; ' + advancements + ' new segments, one FFmpeg process.');
+        }
         assert.ok(requests.some(url => url === '/index.m3u8'));
         assert.ok(requests.some(url => /^\/segment\d+\.ts$/.test(url)));
         const secondCredentials = { captureId: b.captureId, viewerId: 2, viewerLeaseId: b.viewerLeaseId };
@@ -145,5 +183,6 @@ async function runCapture({ codec, size, rate, pixelFormat }) {
 async function main() {
     await runCapture({ codec: 'libx264', size: '1280x720', rate: 10, pixelFormat: 'yuv420p' });
     await runCapture({ codec: 'libx265', size: '3840x2160', rate: 5, pixelFormat: 'yuv420p10le' });
+    await runCapture({ codec: 'libx264', size: '320x180', rate: 10, pixelFormat: 'yuv420p', live: true });
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

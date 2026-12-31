@@ -10,6 +10,7 @@ async function run() {
   const dbPath = path.join(dataDir, 'db.json');
 
   try {
+    assert.equal((await db.settings.get()).liveBufferSeconds, 15, 'Default live playback buffer is 15 seconds.');
     const count = 12;
     const created = await Promise.all(Array.from({ length: count }, (_, index) =>
       db.sources.create({
@@ -46,6 +47,7 @@ async function run() {
     const sourceId = created[0].id;
     await Promise.all([
       db.settings.update({ defaultVolume: 37 }),
+      db.settings.update({ liveBufferSeconds: 20 }),
       db.users.create({ username: 'ConcurrentViewer', role: 'viewer' }),
       db.hiddenItems.hide(sourceId, 'channel', 'hidden-channel'),
       db.favorites.add(sourceId, 'favorite-channel'),
@@ -53,6 +55,7 @@ async function run() {
     ]);
     const mixed = await db.loadDb();
     assert.equal(mixed.settings.defaultVolume, 37);
+    assert.equal(mixed.settings.liveBufferSeconds, 20);
     assert.equal(mixed.users.length, 1);
     assert.equal(mixed.hiddenItems.length, 1);
     assert.equal(mixed.favorites.length, 1);
@@ -152,6 +155,7 @@ async function run() {
     assert.equal((await restartedDb.sources.getAll()).length, count);
     assert.equal((await restartedDb.sources.getById(recovered.id)).name, 'Recovered source');
     assert.equal((await restartedDb.settings.get()).defaultVolume, 37);
+    assert.equal((await restartedDb.settings.get()).liveBufferSeconds, 20, 'Buffer preference persists across restart and unrelated setting saves.');
 
     console.log('Concurrent JSON database mutations passed.');
   } finally {
