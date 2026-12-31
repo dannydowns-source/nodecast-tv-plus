@@ -1038,6 +1038,7 @@ class EpgGuide {
                     const variant = variants[Number(select.value)];
                     ChannelVariants.remember(variant);
                     window.app?.pages?.guide?.playPreview(variant);
+                    this.render();
                 }
                 select.value = '';
             };
