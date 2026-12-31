@@ -53,15 +53,20 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,16,24,16);
         status=new TextView(this);root.addView(status);setContentView(root);
+        status.setText("Connect to your Windows NodeCast server");
         EditText server=new EditText(this);server.setSingleLine(true);server.setHint("HTTPS NodeCast server");
         server.setText(getPreferences(0).getString("server",""));root.addView(server);
-        EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Windows SHA-256 certificate fingerprint");
+        EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Certificate fingerprint (64 characters)");
         fingerprint.setText(getPreferences(0).getString("fingerprint",""));root.addView(fingerprint);
+        TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose LAN connection addresses and Android pairing fingerprint. Both devices must be on the same network.");root.addView(help);
         EditText user=new EditText(this);user.setSingleLine(true);user.setHint("Username");root.addView(user);
         EditText password=new EditText(this);password.setSingleLine(true);password.setHint("Password");password.setInputType(129);root.addView(password);
         button(root,"Sign in",()->{
             String url=server.getText().toString(),name=user.getText().toString(),secret=password.getText().toString();
-            String pin=fingerprint.getText().toString();
+            String pin=fingerprint.getText().toString().trim();
+            if(!url.trim().toLowerCase(Locale.ROOT).startsWith("https://")){status.setText("Enter the HTTPS address shown in the Windows tray.");server.requestFocus();return;}
+            if(!pin.replace(":","").replace(" ","").matches("[0-9a-fA-F]{64}")){status.setText("Copy the 64-character Android pairing fingerprint from Windows.");fingerprint.requestFocus();return;}
+            if(name.trim().isEmpty()||secret.isEmpty()){status.setText("Enter your NodeCast username and password.");return;}
             password.setText("");
             work(()->{
                 NodeCastClient next=new NodeCastClient(url,pin);next.login(name,secret);
