@@ -371,6 +371,7 @@ class SettingsPage {
         this.refreshLandingOptions = refreshLandingOptions;
         this.renderInterfaceSettings(this.app.navigationSettings);
         this.loadTmdbSettings();
+        this.loadTraktSettings();
     }
 
     renderInterfaceSettings(navigation) {
@@ -1248,6 +1249,17 @@ class SettingsPage {
         if (tabName === 'transcode') {
             this.loadHardwareInfo();
         }
+    }
+
+    async loadTraktSettings(){
+        const panel=document.getElementById('trakt-settings');if(!panel)return;
+        const status=panel.querySelector('[role=status]'),connect=panel.querySelector('#trakt-connect'),disconnect=panel.querySelector('#trakt-disconnect'),poll=panel.querySelector('#trakt-poll');
+        const refresh=async()=>{const s=await API.request('GET','/trakt');status.textContent=!s.configured?'Server credentials required':s.connected?'Connected':'Not connected';connect.disabled=!s.configured||s.connected;disconnect.disabled=!s.connected;poll.disabled=true;};
+        const run=fn=>async()=>{connect.disabled=disconnect.disabled=poll.disabled=true;try{await fn();}catch{status.textContent='Trakt request failed — reopen settings to retry';}};
+        connect.onclick=run(async()=>{const d=await API.request('POST','/trakt/connect',{});status.textContent='Enter code '+d.userCode+' at trakt.tv/activate, then check authorization.';poll.disabled=false;disconnect.disabled=false;});
+        poll.onclick=run(async()=>{const d=await API.request('POST','/trakt/poll',{});if(d.state==='pending'){status.textContent='Waiting for authorization. Check again shortly.';poll.disabled=false;disconnect.disabled=false;}else await refresh();});
+        disconnect.onclick=run(async()=>{await API.request('DELETE','/trakt');await refresh();});
+        try{await refresh();}catch{status.textContent='Trakt unavailable';}
     }
 
     async loadTmdbSettings() {
