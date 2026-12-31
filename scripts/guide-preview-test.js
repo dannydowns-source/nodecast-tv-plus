@@ -102,3 +102,10 @@ assert.equal(variants.group([makeRow('CTV HD'),makeRow('CTV 4K',1,'news')]).leng
 assert.equal(variants.group([makeRow('CTV HD'),makeRow('CTV HD')]).length,2);
 assert.equal(sample.length,4);
 console.log('Channel variant grouping tests passed.');
+
+const preferenceRows = sample.map((row,i)=>({sourceChannel:{...row.sourceChannel,id:String(i)}}));
+variants.remember(preferenceRows[2].sourceChannel,storage);
+assert.equal(variants.group(preferenceRows,variants.preferences(storage))[0].sourceChannel.id,'2');
+assert.equal(variants.group(preferenceRows.filter(r=>r.sourceChannel.id!=='2'),variants.preferences(storage))[0].sourceChannel.id,'0');
+assert.equal(variants.preferences(storage)[variants.key(preferenceRows[2].sourceChannel)],'2');
+console.log('Preferred channel version tests passed.');
