@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "platform": "win32-x64",
+  "sources": {
+    "ffmpeg": {"url": "https://github.com/FFmpeg/FFmpeg.git", "commit": "c9f829d6537c35a5754b54464cc884e3ad4b69ac"},
+    "x264": {"url": "https://github.com/mirror/x264.git", "commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"},
+    "x265": {"url": "https://github.com/Multicorewareinc/x265.git", "commit": "39debe9af6a462ca1c6bd091cb58e05c08af96f8"}
+  }
+}

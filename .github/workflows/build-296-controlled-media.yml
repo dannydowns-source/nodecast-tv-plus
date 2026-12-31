@@ -1,0 +1,93 @@
+name: Build 296 controlled media candidate (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths:
+      - '.github/scripts/controlled-media-sources.json'
+      - '.github/scripts/build-controlled-media.sh'
+      - '.github/workflows/build-296-controlled-media.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and inventory cross-build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          packages=(gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 nasm cmake ninja-build make pkg-config)
+          pinned=()
+          for p in "${packages[@]}"; do
+            version=$(apt-cache policy "$p" | awk '$1=="Candidate:" {print $2; exit}')
+            [[ -n "$version" && "$version" != "(none)" ]]
+            pinned+=("$p=$version")
+          done
+          printf '%s\n' "${pinned[@]}" | tee toolchain-install.txt
+          sudo apt-get install -y --no-install-recommends "${pinned[@]}"
+      - name: Compile controlled media candidate and archive corresponding sources
+        run: bash .github/scripts/build-controlled-media.sh controlled
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: controlled-build-evidence
+          path: |
+            controlled/evidence/
+            toolchain-install.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: controlled/media/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: controlled/source/
+          if-no-files-found: error
+  windows-test:
+    needs: compile
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev --omit=optional
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: candidate-media
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - name: Validate exact controlled binaries and exercise native and fallback DVR
+        shell: pwsh
+        run: |
+          $media=(Resolve-Path candidate-media).Path
+          $env:PATH=$media+';'+$env:PATH
+          $hashFile=Get-ChildItem candidate-evidence -Recurse -Filter binaries.sha256 | Select-Object -First 1
+          if (!$hashFile) { throw 'Missing build hashes' }
+          foreach ($line in (Get-Content $hashFile.FullName)) {
+            if ($line -notmatch '^([a-f0-9]{64})  (ffmpeg|ffprobe)\.exe$') {throw 'Invalid build hash entry'}
+            $file=Join-Path $media ($Matches[2]+'.exe')
+            if ((Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant() -ne $Matches[1]) {throw 'Candidate hash mismatch'}
+          }
+          foreach ($name in @('ffmpeg','ffprobe')) {
+            $exe=(Get-Command ($name+'.exe') -ErrorAction Stop).Source
+            if ($exe -ne (Join-Path $media ($name+'.exe'))) {throw "Unexpected executable: $exe"}
+            & $exe -version
+            if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          }
+          ffmpeg -hwaccels
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/timeshift-native-ffmpeg-test.js
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/timeshift-ffmpeg-integration-test.js
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
