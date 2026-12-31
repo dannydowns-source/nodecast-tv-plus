@@ -256,6 +256,7 @@ class SeriesPage {
             return;
         }
 
+        VodVariants.controls(this.searchInput?.parentElement,'series',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
         this.filteredSeries = this.seriesList.filter(s => {
@@ -270,6 +271,7 @@ class SeriesPage {
             return true;
         });
 
+        this.filteredSeries=VodVariants.group(this.filteredSeries,'series');
         console.log(`[Series] Displaying ${this.filteredSeries.length} of ${this.seriesList.length} series`);
 
         this.currentBatch = 0;
@@ -340,7 +342,9 @@ class SeriesPage {
                 </div>
             `;
 
+            if(VodVariants.read('series').enabled){const versions=document.createElement('button');versions.type='button';versions.className='btn btn-secondary vod-versions';versions.textContent='Other Versions'+(series.vodVariants?' ('+series.vodVariants.length+')':'');card.querySelector('.series-card-info').append(versions);}
             card.addEventListener('click', (e) => {
+                if(e.target.closest('.vod-versions')){e.stopPropagation();VodVariants.choose(series,'series',this.seriesList,()=>this.filterAndRender(),x=>this.showSeriesDetails(x));return;}
                 if (e.target.closest('.favorite-btn')) {
                     const btn = e.target.closest('.favorite-btn');
                     this.toggleFavorite(series, btn);
