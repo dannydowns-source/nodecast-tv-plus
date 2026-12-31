@@ -38,6 +38,28 @@ class ChannelVariants {
         try { return JSON.parse(storage.getItem('nodecast.channelVariants') || '{}') || {}; }
         catch { return {}; }
     }
+    static qualityModes = ['automatic', 'highest', 'hd', 'efficient', 'sd'];
+    static qualityPreference(storage = window.localStorage) {
+        try {
+            const value = storage.getItem('nodecast.channelQuality');
+            return this.qualityModes.includes(value) ? value : 'automatic';
+        } catch { return 'automatic'; }
+    }
+    static setQualityPreference(value, storage = window.localStorage) {
+        if (!this.qualityModes.includes(value)) return false;
+        try { storage.setItem('nodecast.channelQuality', value); return true; } catch { return false; }
+    }
+    static qualityRank(channel, mode) {
+        const tags = this.identity(channel.name).tags;
+        const has = re => tags.some(t=>re.test(t));
+        const resolution = has(/^(4K|UHD|2160P)$/) ? 4 : has(/^(FHD|1080[PI])$/) ? 3 : has(/^(HD|720P)$/) ? 2 : has(/^(SD|480[PI]|576[PI])$/) ? 1 : 0;
+        const efficient = has(/^(HEVC|H\.?265)$/);
+        if (mode === 'highest') return resolution;
+        if (mode === 'hd') return ({2:4,3:3,1:2,4:1,0:0})[resolution];
+        if (mode === 'sd') return ({1:4,2:3,3:2,4:1,0:0})[resolution];
+        if (mode === 'efficient') return (efficient ? 10 : 0) + ({2:4,3:3,1:2,4:1,0:0})[resolution];
+        return tags.length ? 0 : 1;
+    }
     static remember(channel, storage = window.localStorage) {
         const prefs = this.preferences(storage);
         prefs[this.key(channel, this.rules(storage))] = String(channel.id);
@@ -53,6 +75,15 @@ class ChannelVariants {
         candidates.forEach((c,i)=>select.add(new Option(c.name, String(i))));
         const button = (label, action) => { const b=document.createElement('button'); b.textContent=label; b.onclick=action; return b; };
         const finish = () => { dialog.close(); onSave(); };
+        const quality = document.createElement('select');
+        quality.setAttribute('aria-label', 'Default channel quality');
+        const labels = ['Automatic (existing default)', 'Highest resolution', 'Prefer HD', 'Prefer HEVC / efficient', 'Prefer SD'];
+        this.qualityModes.forEach((mode,i)=>quality.add(new Option(labels[i],mode)));
+        quality.value = this.qualityPreference();
+        const qualityLabel = document.createElement('label');
+        qualityLabel.textContent = 'Default channel quality (manual choices take priority)';
+        qualityLabel.append(quality);
+        dialog.append(qualityLabel,button('Save default quality',()=>{if(this.setQualityPreference(quality.value)) finish();}));
         dialog.append(heading, select, button('Merge',()=>{if(select.value!=='' && this.setRule(channel,candidates[Number(select.value)])) finish();}), button('Keep separate',()=>{if(this.setRule(channel,null)) finish();}), button('Restore automatic grouping',()=>{this.clearRule(channel);finish();}), button('Cancel',()=>dialog.close()));
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog); dialog.showModal();
@@ -72,7 +103,7 @@ class ChannelVariants {
         }
         return own;
     }
-    static group(rows, preferences = this.preferences(), rules = this.rules()) {
+    static group(rows, preferences = this.preferences(), rules = this.rules(), quality = this.qualityPreference()) {
         const buckets = new Map();
         for (const row of rows) {
             const c = row.sourceChannel;
@@ -92,8 +123,10 @@ class ChannelVariants {
             const matchedIds = new Set(items.map(x=>x.row.epgChannel?.id).filter(Boolean).map(String));
             if (providerIds.size > 1 || matchedIds.size > 1) continue;
             const preferred = preferences[this.key(items[0].row.sourceChannel, rules)];
-            const primary = items.find(x=>String(x.row.sourceChannel.id) === preferred) || items.find(x=>!x.identity.tags.length) || items[0];
-            representatives.set(primary.row, {...primary.row, variants: items.map(x=>x.row.sourceChannel)});
+            const ranked = [...items].sort((a,b)=>this.qualityRank(b.row.sourceChannel,quality)-this.qualityRank(a.row.sourceChannel,quality));
+            const primary = items.find(x=>String(x.row.sourceChannel.id) === preferred) || ranked[0];
+            const epgChannel = primary.row.epgChannel || items.find(x=>x.row.epgChannel)?.row.epgChannel;
+            representatives.set(primary.row, {...primary.row, epgChannel, variants: ranked.map(x=>x.row.sourceChannel)});
             for (const x of items) if (x !== primary) omitted.add(x.row);
         }
         return rows.filter(row=>!omitted.has(row)).map(row=>representatives.get(row)||row);

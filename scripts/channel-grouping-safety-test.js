@@ -19,3 +19,16 @@ assert.equal(V.setRule(a.sourceChannel,row('c','Other','other').sourceChannel,st
 const programme={title:'News',start:'2026-01-01T00:00:00Z',stop:'2026-01-01T01:00:00Z'};
 assert.equal(V.sharedEpg(a.sourceChannel,[a.sourceChannel,b.sourceChannel],c=>c.id==='b'?programme:null),programme);
 console.log('Channel grouping safety checks passed.');
+
+const hd=row('hd','Example HD'), uhd=row('uhd','Example 4K'), hevc=row('hevc','Example HEVC HD');
+uhd.epgChannel=null;
+const qualityRows=[hd,uhd,hevc];
+assert.equal(V.group(qualityRows,{},{},"highest")[0].sourceChannel.id,'uhd');
+assert.equal(V.group(qualityRows,{},{},"highest")[0].epgChannel.id,'internal-1');
+assert.equal(V.group(qualityRows,{},{},"hd")[0].sourceChannel.id,'hd');
+assert.equal(V.group(qualityRows,{},{},"efficient")[0].sourceChannel.id,'hevc');
+assert.equal(V.group(qualityRows,{[V.baseKey(hd.sourceChannel)]:'hd'},{},"highest")[0].sourceChannel.id,'hd');
+assert.equal(V.setQualityPreference('highest',storage),true);
+assert.equal(V.qualityPreference(storage),'highest');
+assert.equal(V.setQualityPreference('invalid',storage),false);
+console.log('Channel quality preference checks passed.');
