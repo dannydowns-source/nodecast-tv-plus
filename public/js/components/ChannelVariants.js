@@ -10,7 +10,25 @@ class ChannelVariants {
         }
         return { base: base.toLowerCase().replace(/\s+/g,' '), tags };
     }
+    static rules(storage = window.localStorage) {
+        try { return JSON.parse(storage.getItem('nodecast.variantRules') || '{}') || {}; } catch { return {}; }
+    }
+    static recordId(c) { return JSON.stringify([String(c.sourceId), String(c.id)]); }
+    static setRule(channel, target, storage = window.localStorage) {
+        if (target && String(channel.sourceId) !== String(target.sourceId)) return false;
+        const rules = this.rules(storage);
+        rules[this.recordId(channel)] = target ? {merge: this.baseKey(target)} : {separate:true};
+        try { storage.setItem('nodecast.variantRules', JSON.stringify(rules)); return true; } catch { return false; }
+    }
+    static clearRule(channel, storage = window.localStorage) {
+        const rules = this.rules(storage); delete rules[this.recordId(channel)];
+        try { storage.setItem('nodecast.variantRules', JSON.stringify(rules)); } catch {}
+    }
     static key(c) {
+        const rule = this.rules()[this.recordId(c)];
+        return rule?.separate ? this.recordId(c) : rule?.merge || this.baseKey(c);
+    }
+    static baseKey(c) {
         return JSON.stringify([String(c.sourceId), c.groupId || c.groupTitle || '', this.identity(c.name).base]);
     }
     static preferences(storage = window.localStorage) {
@@ -48,9 +66,10 @@ class ChannelVariants {
         const representatives = new Map();
         const omitted = new Set();
         for (const items of buckets.values()) {
-            if (items.length < 2 || !items[0].identity.base || !items.some(x=>x.identity.tags.length)) continue;
+            const manual = items.some(x=>this.rules()[this.recordId(x.row.sourceChannel)]?.merge);
+            if (items.length < 2 || !items[0].identity.base || (!manual && !items.some(x=>x.identity.tags.length))) continue;
             const signatures = new Set(items.map(x=>x.identity.tags.join('|')));
-            if (signatures.size !== items.length) continue;
+            if (!manual && signatures.size !== items.length) continue;
             const epgIds = new Set(items.flatMap(x=>[x.row.sourceChannel.tvgId, x.row.epgChannel?.id]).filter(Boolean).map(String));
             if (epgIds.size > 1) continue;
             const preferred = preferences[this.key(items[0].row.sourceChannel)];
