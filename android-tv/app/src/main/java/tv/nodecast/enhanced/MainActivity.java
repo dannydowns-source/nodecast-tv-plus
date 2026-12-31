@@ -27,6 +27,9 @@ public final class MainActivity extends Activity {
     private LinearLayout list,root;
     private TextView status;
     private JSONObject lease;
+    private String tunedSource,tunedItem;
+    private LinearLayout guide;
+    private TextView programmeDetails;
     private String source,cursor;
     private boolean busy,closed;
     private final Runnable heartbeat=new Runnable(){public void run(){
@@ -69,10 +72,14 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout playback=new LinearLayout(this);root.addView(playback);
+        button(playback,"Guide",()->{if(tunedSource!=null)loadGuide(tunedSource,tunedItem);});
         button(playback,"Pause / Play",()->{if(player!=null){if(player.isPlaying())player.pause();else player.play();}});
         button(playback,"-30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable())player.seekTo(Math.max(0,player.getCurrentPosition()-30000));});
         button(playback,"+30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable()){long end=player.getDuration();if(end>0)player.seekTo(Math.min(end,player.getCurrentPosition()+30000));}});
         button(playback,"Go Live",()->{if(player!=null){player.seekToDefaultPosition();player.play();}});
+        programmeDetails=new TextView(this);root.addView(programmeDetails);
+        ScrollView guideScroll=new ScrollView(this);guide=new LinearLayout(this);guide.setOrientation(1);guideScroll.addView(guide);
+        root.addView(guideScroll,new LinearLayout.LayoutParams(-1,0,1));
         video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,2));
         for(int i=0;i<sources.length();i++){
             JSONObject s=sources.optJSONObject(i);if(s==null||!s.optBoolean("enabled",true))continue;
@@ -100,14 +107,51 @@ public final class MainActivity extends Activity {
         }
         if(list.getChildCount()>0)list.getChildAt(0).requestFocus();
     }
+    private void loadGuide(String sid,String item){
+        work(()->{
+            String path="api/proxy/native-guide/"+Uri.encode(sid)+"/"+Uri.encode(item);
+            JSONObject result=(JSONObject)client.request("GET",path,null);
+            JSONArray rows=result.optJSONArray("programmes");
+            ui(()->{
+                guide.removeAllViews();programmeDetails.setText("Programme guide");
+                if(rows==null||rows.length()==0){programmeDetails.setText("No guide data available");return;}
+                java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                    long start=row.optLong("start"),end=row.optLong("stop");
+                    String title=row.optString("title"),description=row.optString("description","");
+                    String detail=format.format(new Date(start))+" – "+format.format(new Date(end))+"  "+title+"\n"+description;
+                    Button b=button(guide,(end<=System.currentTimeMillis()?"Replay: ":"")+format.format(new Date(start))+" "+title,()->{
+                        programmeDetails.setText(detail);
+                        if(end<=System.currentTimeMillis())replay(sid,item,start,end);
+                        else if(start<=System.currentTimeMillis())tune(sid,item);
+                    });
+                    b.setOnFocusChangeListener((v,focused)->{if(focused)programmeDetails.setText(detail);});
+                }
+                if(guide.getChildCount()>0)guide.getChildAt(0).requestFocus();
+            });
+        });
+    }
+    private void replay(String sid,String item,long start,long end){
+        work(()->{
+            detach();
+            JSONObject body=new JSONObject().put("itemId",item).put("startAt",start).put("endAt",end);
+            JSONObject archive=(JSONObject)client.request("POST","api/archive/sources/"+Uri.encode(sid)+"/start",body);
+            lease=archive;
+            boolean ready=false;
+            for(int i=0;i<45;i++){
+                JSONObject state=(JSONObject)client.request("GET",archive.getString("statusUrl"),null);
+                if(state.optBoolean("ready")||state.optInt("segmentCount")>0){ready=true;break;}
+                Thread.sleep(1000);
+            }
+            if(!ready){detach();throw new IllegalStateException("Replay not ready");}
+            playSession(archive,sid,item,true);
+        });
+    }
     private void tune(String sid,String item){
         work(()->{
             detach();
             JSONObject attached=client.attach(sid,item);lease=attached;
-            String path=attached.getString("playlistUrl");
-            java.net.URI uri=client.resolve(path);
-            String cookie=client.cookieHeader(uri);
-            if(cookie.isEmpty())throw new IllegalStateException("Session cookie unavailable");
             boolean ready=false;
             for(int i=0;i<30;i++){
                 JSONObject state=(JSONObject)client.request("GET",attached.getString("statusUrl"),null);
@@ -115,7 +159,13 @@ public final class MainActivity extends Activity {
                 Thread.sleep(1000);
             }
             if(!ready){detach();throw new IllegalStateException("Timeshift buffer did not become ready");}
-            ui(()->{
+            playSession(attached,sid,item,false);
+        });
+    }
+    private void playSession(JSONObject session,String sid,String item,boolean archive) throws Exception {
+        java.net.URI uri=client.resolve(session.getString("playlistUrl"));
+        ui(()->{
+                tunedSource=sid;tunedItem=item;
                 if(player!=null)player.release();
                 OkHttpClient transport=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
                     .addInterceptor(chain->{
@@ -129,14 +179,13 @@ public final class MainActivity extends Activity {
                 player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
                 video.setPlayer(player);
                 player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType("application/x-mpegURL").build());
-                player.prepare();player.play();video.requestFocus();status.setText("Playing "+item);
+                player.prepare();player.play();video.requestFocus();status.setText((archive?"Replay: ":"Playing ")+item);
                 handler.removeCallbacks(heartbeat);handler.postDelayed(heartbeat,30000);
-            });
         });
     }
     private void detach() throws Exception{
         JSONObject old=lease;lease=null;
-        if(old!=null)client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));
+        if(old!=null){if(old.has("stopUrl"))client.request("POST",old.getString("stopUrl"),null);else client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));}
     }
     @Override protected void onStop(){
         handler.removeCallbacks(heartbeat);
