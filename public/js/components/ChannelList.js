@@ -634,6 +634,7 @@ class ChannelList {
               <div class="channel-name">${this.escapeHtml(channel.name)}</div>
               <div class="channel-program">${this.escapeHtml(this.getProgramInfo(channel) || '')}</div>
             </div>
+            ${channel.variants?.length > 1 ? '<button type="button" class="variant-btn btn btn-secondary" aria-label="Other Versions">Versions (' + channel.variants.length + ')</button>' : ''}
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
@@ -1942,6 +1943,12 @@ class ChannelList {
         });
     }
 
+    groupCompleteVariants(channels, complete) {
+        if (!complete || !document.getElementById('live-group-variants')?.checked) return channels;
+        return ChannelVariants.group(channels.map(sourceChannel => ({sourceChannel})))
+            .map(row => row.variants ? {...row.sourceChannel, variants: row.variants} : row.sourceChannel);
+    }
+
     _renderBoundedGroupChannels(groupName, state, { scrollAnchor = null } = {}) {
         const header = [...this.container.querySelectorAll('.group-header[data-group]')]
             .find(candidate => candidate.dataset.group === groupName);
@@ -1952,7 +1959,7 @@ class ChannelList {
             return;
         }
 
-        const channels = state.channels || [];
+        const channels = this.groupCompleteVariants(state.channels || [], !state.hasMore && !state.loading && !state.error);
         this.groupedChannels[groupName] = channels;
         const rendered = channels.map(channel => ({
             ...channel,
@@ -2004,9 +2011,32 @@ class ChannelList {
     _attachBoundedChannelListeners(container) {
         container.querySelectorAll('.channel-item').forEach(item => {
             item.addEventListener('click', event => {
-                if (!event.target.closest('.favorite-btn')) this.selectChannel(item.dataset);
+                if (!event.target.closest('.favorite-btn, .variant-btn')) this.selectChannel(item.dataset);
             });
             item.addEventListener('contextmenu', event => this.showContextMenu(event, 'channel', item.dataset));
+            item.querySelector('.variant-btn')?.addEventListener('click', event => {
+                event.stopPropagation();
+                const channel = this.renderedChannels.find(c => c._renderId === item.dataset.renderId);
+                if (!channel?.variants) return;
+                const dialog = document.createElement('dialog');
+                const heading = document.createElement('h3'); heading.textContent = 'Other Versions';
+                dialog.append(heading);
+                for (const variant of channel.variants) {
+                    const button = document.createElement('button');
+                    button.className = 'btn btn-secondary';
+                    button.textContent = variant.name;
+                    button.onclick = async () => {
+                        ChannelVariants.remember(variant);
+                        dialog.close();
+                        await this.playChannelRecord(variant);
+                        this.renderBounded({preserveScrollPosition:true});
+                    };
+                    dialog.append(button);
+                }
+                const cancel = document.createElement('button'); cancel.textContent = 'Cancel'; cancel.onclick = () => dialog.close(); dialog.append(cancel);
+                dialog.addEventListener('close', () => dialog.remove(), {once:true});
+                document.body.append(dialog); dialog.showModal();
+            });
             item.querySelector('.favorite-btn')?.addEventListener('click', event => {
                 event.stopPropagation();
                 this.toggleFavorite(Number(item.dataset.sourceId), item.dataset.channelId);
@@ -2236,7 +2266,7 @@ class ChannelList {
                 ? this.boundedSearchGroupPages.get(groupName)
                 : this.boundedGroupPages.get(groupName);
             const collapsed = this.collapsedGroups.has(groupName);
-            const channels = group.channels || state?.channels || [];
+            const channels = this.groupCompleteVariants(group.channels || state?.channels || [], !isFavorites && !!state && !state.hasMore && !state.loading && !state.error);
             this.groupedChannels[groupName] = channels;
             if (!collapsed) {
                 for (const channel of channels) {
