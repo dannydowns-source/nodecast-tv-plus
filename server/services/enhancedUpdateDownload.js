@@ -7,7 +7,7 @@ function checksum(text){
  if(matches.length!==1)throw Error('Missing or ambiguous installer checksum');
  return matches[0][1].toLowerCase();
 }
-async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=()=>{},signal}={}){
+async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=()=>{},signal,publicKey=process.env.NODECAST_UPDATE_PUBLIC_KEY}={}){
  if(!/^[a-f0-9]{12}$/.test(build))throw Error('Invalid build');
  const base='https://github.com/'+REPO+'/releases/download/enhanced-preview-'+build+'/';
  async function read(name,max,consume){
@@ -26,6 +26,8 @@ async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=(
   }throw Error('Too many redirects');
  }
  const chunks=[];await read('SHA256SUMS.txt',65536,b=>chunks.push(b));const expected=checksum(Buffer.concat(chunks).toString('utf8'));
+ let signature=null;
+ if(publicKey){const parts=[];await read('installer-signature.txt',1024,b=>parts.push(b));signature=Buffer.concat(parts).toString('utf8').trim();if(!require('./enhancedUpdateAuthenticity').verifyAuthenticity({build,sha256:expected,signature,publicKey}))throw Error('Installer signature verification failed');}
  await fs.mkdir(directory,{recursive:true});const stage=await fs.mkdtemp(path.join(directory,'update-'));const target=path.join(stage,NAME);let handle;
  try{
   handle=await fs.open(target,'wx',0o600);const hash=crypto.createHash('sha256');let size=0;
@@ -33,7 +35,7 @@ async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=(
   await handle.close();handle=null;
   signal?.throwIfAborted();
   if(hash.digest('hex')!==expected||size<2)throw Error('Installer integrity check failed');
-  return {path:target,sha256:expected,build,size};
+  return {path:target,sha256:expected,build,size,signature,authenticity:publicKey?'verified':'unverified'};
  }catch(e){await handle?.close().catch(()=>{});await fs.rm(stage,{recursive:true,force:true});throw e;}
 }
 module.exports={checksum,download};
