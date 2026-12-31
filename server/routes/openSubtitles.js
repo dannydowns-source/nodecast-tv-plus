@@ -1,0 +1,12 @@
+'use strict';
+const router=require('express').Router(),{rateLimit}=require('express-rate-limit'),{requireAuth}=require('../auth');
+const accounts=require('../services/openSubtitlesAccounts').createAccounts(),service=require('../services/openSubtitlesService').createService(accounts);
+router.use(requireAuth,rateLimit({limit:30,windowMs:60000,keyGenerator:req=>String(req.user.id)}));
+const handle=fn=>async(req,res)=>{try{res.json(await fn(req.user.id,req.body||{}));}catch{res.status(400).json({error:'Subtitle service unavailable'});}};
+router.get('/',handle(accounts.status));
+router.post('/login',handle(accounts.login));
+router.put('/settings',handle((id,b)=>accounts.settings(id,b.languages)));
+router.delete('/',handle(accounts.disconnect));
+router.post('/search',handle(service.search));
+router.post('/download',handle((id,b)=>service.download(id,b.fileId)));
+module.exports=router;
