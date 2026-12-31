@@ -16,4 +16,4 @@ Source: "..\..\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs creat
 Source: "..\..\package.json"; DestDir: "{app}"
 Source: "..\..\package-lock.json"; DestDir: "{app}"
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -File ""{app}\scripts\windows\Setup-NodeCast.ps1"""; Flags: waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\windows\Setup-NodeCast.ps1"""; Flags: waituntilterminated
