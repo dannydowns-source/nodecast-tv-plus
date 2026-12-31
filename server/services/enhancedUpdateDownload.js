@@ -7,13 +7,13 @@ function checksum(text){
  if(matches.length!==1)throw Error('Missing or ambiguous installer checksum');
  return matches[0][1].toLowerCase();
 }
-async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=()=>{}}={}){
+async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=()=>{},signal}={}){
  if(!/^[a-f0-9]{12}$/.test(build))throw Error('Invalid build');
  const base='https://github.com/'+REPO+'/releases/download/enhanced-preview-'+build+'/';
  async function read(name,max,consume){
   let url=base+name;
   for(let i=0;i<4;i++){
-   const response=await fetchImpl(url,{redirect:'manual',signal:AbortSignal.timeout(120000)});
+   const response=await fetchImpl(url,{redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000)});
    if([301,302,303,307,308].includes(response.status)){
     const next=new URL(response.headers.get('location'),url);
     if(next.protocol!=='https:'||next.username||next.password||next.port||!['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(next.hostname))throw Error('Unexpected download redirect');
@@ -31,6 +31,7 @@ async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=(
   handle=await fs.open(target,'wx',0o600);const hash=crypto.createHash('sha256');let size=0;
   await read(NAME,150*1024*1024,async b=>{hash.update(b);size+=b.length;await handle.writeFile(b);onProgress(size);});
   await handle.close();handle=null;
+  signal?.throwIfAborted();
   if(hash.digest('hex')!==expected||size<2)throw Error('Installer integrity check failed');
   return {path:target,sha256:expected,build,size};
  }catch(e){await handle?.close().catch(()=>{});await fs.rm(stage,{recursive:true,force:true});throw e;}
