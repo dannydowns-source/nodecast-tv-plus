@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
         status.setText("Connect to your Windows NodeCast server");
         EditText server=new EditText(this);server.setSingleLine(true);server.setHint("HTTPS NodeCast server");
         server.setText(getPreferences(0).getString("server",""));root.addView(server);
-        EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Certificate fingerprint (64 characters)");
+        EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Pairing code or full fingerprint");
         fingerprint.setText(getPreferences(0).getString("fingerprint",""));root.addView(fingerprint);
         TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose LAN connection addresses and Android pairing fingerprint. Both devices must be on the same network.");help.setTextColor(0xffc6c7d9);root.addView(help);
         button(root,"Paste connection details",()->{
@@ -74,14 +74,16 @@ public final class MainActivity extends Activity {
         button(root,"Sign in",()->{
             String url=server.getText().toString(),name=user.getText().toString(),secret=password.getText().toString();
             String pin=fingerprint.getText().toString().trim();
+            String normalized=pin.replace(":","").replace(" ","").replace("-","");
             if(!url.trim().toLowerCase(Locale.ROOT).startsWith("https://")){status.setText("Enter the HTTPS address shown in the Windows tray.");server.requestFocus();return;}
-            if(!pin.replace(":","").replace(" ","").matches("[0-9a-fA-F]{64}")){status.setText("Copy the 64-character Android pairing fingerprint from Windows.");fingerprint.requestFocus();return;}
+            if(!normalized.matches("(?:[0-9a-fA-F]{20}|[0-9a-fA-F]{64})")){status.setText("Enter the Windows pairing code or full fingerprint.");fingerprint.requestFocus();return;}
             if(name.trim().isEmpty()||secret.isEmpty()){status.setText("Enter your NodeCast username and password.");return;}
             password.setText("");
             work(()->{
-                NodeCastClient next=new NodeCastClient(url,pin);next.login(name,secret);
+                String verifiedPin=normalized.length()==20?NodeCastClient.pair(url,normalized):normalized;
+                NodeCastClient next=new NodeCastClient(url,verifiedPin);next.login(name,secret);
                 JSONArray sources=next.sources();client=next;
-                ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",pin).apply();profile=Uri.encode(url)+"|"+Uri.encode(pin.replace(":","").replace(" ","").toUpperCase(Locale.ROOT))+"|"+Uri.encode(name);showBrowser(sources);});
+                ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",verifiedPin).apply();profile=Uri.encode(url)+"|"+Uri.encode(verifiedPin.toUpperCase(Locale.ROOT))+"|"+Uri.encode(name);showBrowser(sources);});
             });
         });
         for(int i=0;i<root.getChildCount();i++){View v=root.getChildAt(i);if(v instanceof EditText){((EditText)v).setTextColor(0xffeeeeff);((EditText)v).setHintTextColor(0xffaeb0c7);}}
