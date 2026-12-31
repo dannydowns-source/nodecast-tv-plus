@@ -26,7 +26,7 @@ final class NativeChannelGroups {
             JSONObject row=rows.optJSONObject(i);if(row==null)continue;
             String[] identity=identity(row.optString("name"));
             String epg=row.optString("epg_channel_id",""),category=row.optString("category_id","");
-            if(epg.isEmpty()||category.isEmpty()||identity[0].isEmpty()||row.optString("stream_id").isEmpty()){
+            if(row.isNull("epg_channel_id")||row.isNull("category_id")||epg.isEmpty()||category.isEmpty()||identity[0].isEmpty()||row.optString("stream_id").isEmpty()){
                 result.add(new ArrayList<>(Collections.singletonList(row)));continue;
             }
             List<String> key=Arrays.asList(category,epg,identity[0]);

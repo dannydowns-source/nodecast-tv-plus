@@ -241,14 +241,41 @@ public final class MainActivity extends Activity {
         else if(list.getChildCount()>0)list.removeViewAt(list.getChildCount()-1);
         final int firstNew=list.getChildCount();
         if(rows==null)return;
-        for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.optJSONObject(i);if(row==null)continue;
-            String sid=favorites?row.optString("sourceId"):id;
-            String item=row.optString(favorites?"streamId":"stream_id");
-            Button b=button(list,row.optString("name"),()->tune(sid,item));
-            b.setOnLongClickListener(v->{work(()->{client.favorite(sid,item,!favorites);ui(()->status.setText(favorites?"Favourite removed":"Favourite added"));});return true;});
+        if(favorites){
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                addChannelButton(row,row.optString("sourceId"),row.optString("streamId"),true);
+            }
+        }else{
+            for(List<JSONObject> group:NativeChannelGroups.group(rows)){
+                JSONObject row=group.get(0);
+                if(group.size()==1){addChannelButton(row,id,row.optString("stream_id"),false);continue;}
+                String[] labels=new String[group.size()];
+                for(int i=0;i<group.size();i++)labels[i]=group.get(i).optString("name");
+                Button b=button(list,labels[0]+" ("+group.size()+" versions)",()->{
+                    if(busy)return;
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("Choose channel version")
+                        .setItems(labels,(dialog,index)->tune(id,group.get(index).optString("stream_id")))
+                        .setNegativeButton("Cancel",null).show();
+                });
+                b.setOnLongClickListener(v->{
+                    if(busy)return true;
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("Add version to favourites")
+                        .setItems(labels,(dialog,index)->work(()->{
+                            client.favorite(id,group.get(index).optString("stream_id"),true);
+                            ui(()->status.setText("Favourite added"));
+                        })).setNegativeButton("Cancel",null).show();
+                    return true;
+                });
+            }
         }
         if(list.getChildCount()>0)list.getChildAt(Math.min(firstNew,list.getChildCount()-1)).requestFocus();
+    }
+    private void addChannelButton(JSONObject row,String sid,String item,boolean favorites){
+        Button b=button(list,row.optString("name"),()->tune(sid,item));
+        b.setOnLongClickListener(v->{work(()->{client.favorite(sid,item,!favorites);ui(()->status.setText(favorites?"Favourite removed":"Favourite added"));});return true;});
     }
     private void loadGuide(String sid,String item){
         work(()->{
