@@ -34,7 +34,13 @@ try{
  $ready=$false
  for($i=0;$i -lt 30;$i++){
   Start-Sleep -Seconds 2
-  try{if((Invoke-WebRequest -Uri "http://127.0.0.1:$($config.port)" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200){$ready=$true;break}}catch{}
+  try{
+   $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+   $argsList=@($probe,[string]$config.port)
+   if($config.tlsCert){$argsList+=$config.tlsCert}
+   & $config.node @argsList
+   if($LASTEXITCODE -eq 0){$ready=$true;break}
+  }catch{}
  }
  if(!$ready){throw 'Upgraded server did not respond.'}
  Write-Host "Upgrade complete. Previous application: $old; data backup: $backup"
