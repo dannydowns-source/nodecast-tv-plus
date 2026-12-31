@@ -31,6 +31,20 @@ $menu.Items.Add('Android pairing fingerprint').add_Click({
  [System.Windows.Forms.MessageBox]::Show($pin,'Verify on Android TV (copied)')
  }finally{$cert.Dispose()}
 })
+$menu.Items.Add('Android connection details').add_Click({
+ try{
+ if(!$config.tlsCert -or $config.host -eq '127.0.0.1'){throw 'Android requires HTTPS and LAN access enabled on Windows.'}
+ $cert=New-Object Security.Cryptography.X509Certificates.X509Certificate2($config.tlsCert)
+ try{
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{$pin=[BitConverter]::ToString($sha.ComputeHash($cert.RawData)).Replace('-','')}finally{$sha.Dispose()}
+ $addresses=Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq 'Preferred'} | ForEach-Object {"https://$($_.IPAddress):$($config.port)"}
+ $details="Server addresses:`r`n"+($addresses -join "`r`n")+"`r`n`r`nCertificate fingerprint:`r`n"+$pin
+ [System.Windows.Forms.Clipboard]::SetText($details)
+ [System.Windows.Forms.MessageBox]::Show($details,'Android connection details (copied)')
+ }finally{$cert.Dispose()}
+ }catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}
+})
 $menu.Items.Add('Open data folder').add_Click({Start-Process explorer.exe -ArgumentList ('"'+$config.data+'"')})
 $menu.Items.Add('Exit tray').add_Click({[System.Windows.Forms.Application]::Exit()})
 $tray.ContextMenuStrip=$menu
