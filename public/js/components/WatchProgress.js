@@ -16,6 +16,31 @@ class WatchProgress {
         const p=this.percent(row);
         return '<span class="watch-progress-label">'+(this.watched(row)?'✓ Watched':p?p+'% watched':'Unwatched')+'</span><progress class="watch-progress-bar" max="100" value="'+p+'"></progress>';
     }
+    static shared(map,identities){
+        return identities.map(x=>map?.get(this.key(x.sourceId,x.type,x.id))).filter(Boolean)
+            .sort((a,b)=>this.percent(b)-this.percent(a))[0];
+    }
+    static async toggleGroup(map,identities,data){
+        const watched=identities.filter(x=>this.watched(map.get(this.key(x.sourceId,x.type,x.id))));
+        if(watched.length){
+            for(const x of watched){
+                const key=this.key(x.sourceId,x.type,x.id),row=map.get(key);
+                if(row.data?.manualWatched&&row.duration>0&&row.progress/row.duration<0.9){
+                    const restored={...row,data:{...row.data,manualWatched:false}};
+                    await API.request('POST','/history',{...x,progress:restored.progress,duration:restored.duration,data:restored.data});map.set(key,restored);
+                }else{
+                    await API.request('DELETE','/history/'+encodeURIComponent(x.id)+'?type='+x.type+'&sourceId='+encodeURIComponent(x.sourceId));map.delete(key);
+                }
+            }
+        }else{
+            const x=identities[0],key=this.key(x.sourceId,x.type,x.id),old=map.get(key);
+            const row={source_id:x.sourceId,item_type:x.type,item_id:x.id,parent_id:x.parentId,
+                progress:old?.progress||0,duration:old?.duration||0,data:{...old?.data,...data,manualWatched:true}};
+            await API.request('POST','/history',{...x,progress:row.progress,duration:row.duration,data:row.data});map.set(key,row);
+        }
+        const x=identities[0];
+        void API.request('POST','/trakt/event',{action:watched.length?'unwatched':'watched',progress:100,item:{type:x.type,title:data.title,year:data.year,season:data.season,episode:data.episode}}).catch(()=>{});
+    }
     static async importBatch(map,items){
         const result=await API.request('POST','/trakt/import/match',{items:items.map(x=>x.item)});
         let count=0;

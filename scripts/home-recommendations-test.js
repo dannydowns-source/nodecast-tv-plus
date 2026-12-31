@@ -6,3 +6,52 @@ const {recommend}=require('../server/services/homeRecommendations');
 (async()=>{const {mapBounded}=require('../server/services/homeRecommendations');let active=0,peak=0;const out=await mapBounded([1,2,3,4,5,6],async x=>{peak=Math.max(peak,++active);await new Promise(r=>setImmediate(r));active--;return x*2;},2);assert.equal(peak,2);assert.deepEqual(out,[2,4,6,8,10,12]);const {group}=require('../server/services/vodVariants');const a={type:'movie',sourceId:1,title:'Example (HD)',year:2020};assert.equal(group([a,{...a,title:'Example (4K)'}]).length,1);assert.equal(group([a,{...a,year:2021}]).length,2);assert.equal(group([a,{...a,sourceId:2}]).length,2);assert.equal(group([{...a,tmdbId:1},{...a,tmdbId:2}]).length,2);})().catch(e=>{console.error(e);process.exitCode=1;});
 
 {const V=require('../public/js/components/VodVariants');const a={sourceId:1,stream_id:1,name:'Example (HD)',year:2020},b={...a,stream_id:2,name:'Example (4K)'};assert.equal(V.group([a,b],'movie',{}).length,2);assert.equal(V.group([a,b],'movie',{enabled:true}).length,1);assert.equal(V.group([a,b],'movie',{enabled:true,preferred:{[V.key(b,'movie')]:true}})[0].stream_id,2);assert.equal(V.group([a,b],'movie',{enabled:true,separate:{[V.key(b,'movie')]:true}}).length,2);assert.equal(V.group([a,{...b,sourceId:2}],'movie',{enabled:true}).length,2);assert.equal(V.group([{...a,tmdb_id:1},{...b,tmdb_id:2}],'movie',{enabled:true}).length,2);assert.equal(V.group([a,b],'movie',{enabled:true})[0].vodVariants[1],b);}
+
+// Milestone 23: persistence, identity boundaries, shared state and fallback.
+(async()=>{
+ const V=require('../public/js/components/VodVariants'),W=require('../public/js/components/WatchProgress');
+ const local=new Map();global.localStorage={getItem:k=>local.get(k),setItem:(k,v)=>local.set(k,v)};
+ const a={sourceId:1,stream_id:11,name:'Example (HD)',year:2020},b={...a,stream_id:12,name:'Example (4K)'},c={...a,stream_id:13,name:'Example Alternate'},d={...a,stream_id:14,year:2021};
+ const r={enabled:true,fallback:true};
+ let g=V.group([a,b,c,d],'movie',r)[0];V.prefer(g,b,'movie',r);V.save('movie',r);
+ assert.equal(V.group([d,b,a,c],'movie')[1].stream_id,12,'preferred after playlist reorder');
+ assert.equal(V.group([a,c],'movie')[0].stream_id,11,'temporarily unavailable preferred version');
+ assert.equal(V.group([a,b,c],'movie')[0].stream_id,12,'preferred returns after refresh');
+ const replacement={...b,stream_id:19};assert.equal(V.group([a,replacement],'movie')[0].stream_id,19,'unique exact-name preference survives stream ID change');
+ assert.equal(V.mergeGroups(g,d,'movie',r),false,'different year cannot merge');
+ assert.equal(V.mergeGroups(g,{...c,sourceId:99},'movie',r),false,'different source cannot merge');
+ assert.equal(V.mergeGroups({...g,tmdb_id:1,vodVariants:[{...a,tmdb_id:1}]},{...c,tmdb_id:2},'movie',r),false,'TMDB disagreement cannot merge');
+ g=V.group([a,b,c],'movie',r)[0];assert(V.mergeGroups(g,c,'movie',r));V.save('movie',r);
+ g=V.group([c,b,a],'movie')[0];assert.equal(g.vodVariants.length,3);
+ V.separate(c,'movie',r);V.save('movie',r);assert.equal(V.group([a,b,c],'movie').length,2);
+ const fav=new Set([V.favoriteKey(b,'movie')]),calls=[];
+ const favoriteApi={remove:async(s,id,t)=>calls.push(['remove',s,id,t]),add:async(s,id,t)=>calls.push(['add',s,id,t])};
+ g=V.group([a,b],'movie',r)[0];assert(V.isFavorite(g,'movie',fav));assert(V.isFavorite(V.select(g,a),'movie',fav));
+ await V.toggleFavorite(g,'movie',fav,favoriteApi);assert(!V.isFavorite(g,'movie',fav));assert.deepEqual(calls[0],['remove',1,12,'movie']);
+ await V.toggleFavorite(g,'movie',fav,favoriteApi);assert(V.isFavorite(g,'movie',fav));assert.equal(calls.length,2);
+ const identities=V.movieIdentities(g),map=new Map([[W.key(1,'movie',11),{progress:20,duration:100}],[W.key(1,'movie',12),{progress:99,duration:100}]]);
+ assert(W.watched(W.shared(map,identities)));assert.equal(W.resume(map.get(W.key(1,'movie',11))),20);
+ global.API={request:async(...args)=>{calls.push(args);return {};}};
+ await W.toggleGroup(map,identities,{title:'Example',year:2020});assert(!W.watched(W.shared(map,identities)));assert.equal(W.resume(map.get(W.key(1,'movie',11))),20);
+ await W.toggleGroup(map,identities,{title:'Example',year:2020});assert(W.watched(W.shared(map,identities)));
+ await W.toggleGroup(map,identities,{title:'Example',year:2020});assert(!W.watched(W.shared(map,identities)));
+ const sa={sourceId:1,series_id:10,name:'Show (HD)',year:2020},sb={...sa,series_id:20,name:'Show (4K)'};
+ const series=V.group([sa,sb],'series',{enabled:true})[0];
+ map.set(W.key(1,'episode',99),{item_type:'episode',source_id:1,item_id:99,data:{seriesId:20,currentSeason:2,currentEpisode:3},progress:95,duration:100});
+ map.set(W.key(2,'episode',99),{item_type:'episode',source_id:2,item_id:99,data:{seriesId:20,currentSeason:2,currentEpisode:3},progress:95,duration:100});
+ const eps=V.episodeIdentities(series,{id:25},2,3,map);assert.equal(eps.length,2);assert(W.watched(W.shared(map,eps)));
+ assert.equal(V.episodeIdentities(series,{id:25},2,4,map).length,1);
+ assert.equal(V.matchingEpisode({episodes:{2:[{id:99,episode_num:'03'}]}},2,3).id,99);
+ assert.equal(V.matchingEpisode({episodes:{2:[{id:99,episode_num:3},{id:100,episode_num:3}]}},2,3),null);
+ let tried=[];let q=V.queue(V.select(g,a),'movie',{enabled:true,fallback:false});assert.equal(q.length,1);
+ q=V.queue(V.select(g,a),'movie',{enabled:true,fallback:true});const result=await V.next(q,async x=>{tried.push(x.stream_id);if(x.stream_id===11)throw Error('failed');return {url:'test'};});
+ assert.equal(result.candidate.stream_id,12);assert.deepEqual(tried,[11,12]);assert.equal(q.length,0);
+ let active=true;q=V.queue(g,'movie',{enabled:true,fallback:true});assert.equal(await V.next(q,async()=>{active=false;return {url:'test'};},()=>active),null);
+ const fs=require('node:fs'),vm=require('node:vm'),context={window:{},VodVariants:V,console};vm.runInNewContext(fs.readFileSync(require.resolve('../public/js/pages/WatchPage.js'),'utf8'),context);
+ const player=Object.create(context.window.WatchPage.prototype);player.app={currentPage:'watch'};player._diagnosticPlayId=1;player.cancelStartupRecovery=()=>{};player.updateTranscodeStatus=()=>{};player.hideLoading=()=>{};
+ player.play=async function(content){this.content=content;this.vodPlaybackStarted=false;this.vodFallback=content.vodFallback;this._diagnosticPlayId++;};
+ await player.playVariants(V.queue(V.select(g,a),'movie',{enabled:true,fallback:true}),async x=>({url:'test',content:{id:x.stream_id}}));
+ assert.equal(player.content.id,11);assert(await player.tryVodFallback());assert.equal(player.content.id,12);assert.equal(await player.tryVodFallback(),false);
+ await player.playVariants(V.queue(V.select(g,a),'movie',{enabled:true,fallback:true}),async x=>({url:'test',content:{id:x.stream_id}}));player.vodPlaybackStarted=true;assert.equal(await player.tryVodFallback(),false);assert.equal(player.content.id,11);
+ console.log('Milestone 23 version regression tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -20,6 +20,16 @@
     rel="stylesheet">
   <!-- HLS.js for video playback -->
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
+<style>
+  .vod-group-settings{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center}
+  .vod-group-settings label{display:flex;align-items:center;gap:.35rem;white-space:normal;font-size:.85rem}
+  .vod-versions-dialog{max-width:min(94vw,720px);max-height:85vh;overflow:auto;padding:1.2rem;border:1px solid var(--border-color,#465066);border-radius:12px;background:var(--bg-secondary,#202631);color:var(--text-primary,#fff)}
+  .vod-versions-dialog::backdrop{background:rgba(0,0,0,.65)}
+  .vod-version-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.4rem;margin:.5rem 0}
+  .vod-versions-dialog button,.vod-versions-dialog select,.vod-versions-dialog input{padding:.45rem .6rem;margin:.15rem 0;border-radius:6px;max-width:100%}
+  .vod-versions-dialog select,.vod-versions-dialog input{width:100%}
+  .vod-versions-dialog button:focus-visible{outline:2px solid #70b9ff;outline-offset:2px}
+</style>
 </head>
 
 <body>
@@ -1834,11 +1844,11 @@
   <script src="js/pages/Guide.js?v=4"></script>
   <script src="js/components/CategoryPreferences.js?v=1"></script>
   <script src="js/components/MovieMetadata.js?v=6"></script>
-  <script src="js/components/WatchProgress.js?v=4"></script>
-    <script src="js/components/VodVariants.js?v=1"></script>
-    <script src="js/pages/MoviesPage.js?v=17"></script>
+  <script src="js/components/WatchProgress.js?v=5"></script>
+    <script src="js/components/VodVariants.js?v=2"></script>
+    <script src="js/pages/MoviesPage.js?v=18"></script>
   <script src="js/components/SeriesMetadata.js?v=3"></script>
-  <script src="js/pages/SeriesPage.js?v=15"></script>
+  <script src="js/pages/SeriesPage.js?v=16"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
   <script src="js/pages/Settings.js?v=23"></script>
@@ -1846,7 +1856,7 @@
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
   <script src="js/pages/MfaOnboarding.js?v=1"></script>
-  <script src="js/pages/WatchPage.js?v=27"></script>
+  <script src="js/pages/WatchPage.js?v=28"></script>
   <script src="js/app.js?v=16"></script>
 </body>
 

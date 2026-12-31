@@ -98,7 +98,7 @@ class SeriesPage {
         if (this.seriesList.length === 0) {
             await this.loadCategories();
             await this.loadSeries();
-        }
+        } else {this.filterAndRender();}
     }
 
     hide() {
@@ -187,12 +187,13 @@ class SeriesPage {
     }
 
     async loadSeries() {
+        const loadId=this.seriesLoadId=(this.seriesLoadId||0)+1;
         this.isLoading = true;
         this.loadError = null;
         this.container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
 
         try {
-            this.seriesList = [];
+            const loadedSeries = [];
 
             const sourceId = this.sourceSelect.value;
             const categoryValue = this.categorySelect.value;
@@ -222,7 +223,7 @@ class SeriesPage {
                             if (this.hiddenCategoryIds.has(`${source.id}:${s.category_id}`)) {
                                 return;
                             }
-                            this.seriesList.push({
+                            loadedSeries.push({
                                 ...s,
                                 sourceId: source.id,
                                 id: `${source.id}:${s.series_id}`
@@ -234,15 +235,18 @@ class SeriesPage {
                 }
             }
 
+            if(this.seriesLoadId!==loadId)return;
+            this.seriesList=loadedSeries;
             console.log(`[Series] Total loaded: ${this.seriesList.length} series`);
             this.isLoading = false;
             this.filterAndRender();
         } catch (err) {
+            if(this.seriesLoadId!==loadId)return;
             console.error('Error loading series:', err);
             this.loadError = 'Error loading series';
             this.container.innerHTML = '<div class="empty-state"><p>Error loading series</p></div>';
         } finally {
-            this.isLoading = false;
+            if(this.seriesLoadId===loadId)this.isLoading = false;
         }
     }
 
@@ -259,19 +263,10 @@ class SeriesPage {
         VodVariants.controls(this.searchInput?.parentElement,'series',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
-        this.filteredSeries = this.seriesList.filter(s => {
-            // Filter by favorites if enabled
-            if (this.showFavoritesOnly) {
-                const favKey = `${s.sourceId}:${s.series_id}`;
-                if (!this.favoriteIds.has(favKey)) return false;
-            }
-            if (searchTerm && !s.name?.toLowerCase().includes(searchTerm)) {
-                return false;
-            }
-            return true;
+        this.filteredSeries=VodVariants.group(this.seriesList,'series').filter(item=>{
+            if(this.showFavoritesOnly&&!VodVariants.isFavorite(item,'series',this.favoriteIds))return false;
+            return !searchTerm||VodVariants.members(item).some(x=>x.name?.toLowerCase().includes(searchTerm));
         });
-
-        this.filteredSeries=VodVariants.group(this.filteredSeries,'series');
         console.log(`[Series] Displaying ${this.filteredSeries.length} of ${this.seriesList.length} series`);
 
         this.currentBatch = 0;
@@ -320,7 +315,7 @@ class SeriesPage {
             const year = series.year || series.releaseDate?.substring(0, 4) || '';
             const rating = series.rating ? `${Icons.star} ${escapeHtml(series.rating)}` : '';
 
-            const isFav = this.favoriteIds.has(`${series.sourceId}:${series.series_id}`);
+            const isFav = VodVariants.isFavorite(series,'series',this.favoriteIds);
 
             card.innerHTML = `
                 <div class="series-poster">
@@ -389,6 +384,10 @@ class SeriesPage {
             return;
         }
 
+        if(!series.vodVariants&&VodVariants.read('series').enabled){
+            const grouped=VodVariants.group(this.seriesList,'series').find(x=>VodVariants.members(x).some(v=>VodVariants.key(v,'series')===VodVariants.key(series,'series')));
+            if(grouped)series=VodVariants.select(grouped,series);
+        }
         this.currentSeries = series;
         this.currentSeriesInfo = null;
         const request = this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
@@ -407,9 +406,17 @@ class SeriesPage {
 
         try {
             // Fetch series info (seasons/episodes)
-            const [info,watchProgress] = await Promise.all([API.proxy.xtream.seriesInfo(series.sourceId, series.series_id),WatchProgress.load()]);
+            const [resolved,watchProgress]=await Promise.all([
+                VodVariants.next(VodVariants.queue(series,'series'),async candidate=>{
+                    const info=await API.proxy.xtream.seriesInfo(candidate.sourceId,candidate.series_id);
+                    return info?.episodes&&Object.values(info.episodes).some(rows=>Array.isArray(rows)&&rows.length)?{url:true,info}:null;
+                },()=>this.seriesDetailsRequest===request),WatchProgress.load()]);
+            const info=resolved?.info;
 
             if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
+            if(resolved&&VodVariants.key(resolved.candidate,'series')!==VodVariants.key(series,'series')){
+                series=VodVariants.select(series,resolved.candidate);this.currentSeries=series;
+            }
             this.renderSeriesMetadata(series,info);
             if (!info || !info.episodes) {
                 this.seasonsContainer.innerHTML = '<p class="hint">No episodes found</p>';
@@ -448,7 +455,7 @@ class SeriesPage {
                                     </span>
                                 </span>
                                 <span class="episode-play" aria-hidden="true">${Icons.play}</span>
-                                <span class="watch-progress">${WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.id)))}</span>
+                                <span class="watch-progress">${WatchProgress.render(WatchProgress.shared(watchProgress,VodVariants.episodeIdentities(series,ep,seasonNum,ep.episode_num,watchProgress)))}</span>
                             </button>
                         `; }).join('')}
                     </div>
@@ -470,12 +477,18 @@ class SeriesPage {
                 this.updateEpisodeCard(ep,SeriesMetadata.episode(original,series.name));
                 ep.addEventListener('click', () => this.playEpisode(ep));
                 const toggle=document.createElement('button'); toggle.type='button';toggle.className='btn btn-secondary watch-toggle';toggle.textContent='Toggle watched';ep.after(toggle);
-                toggle.onclick=async()=>{try{await WatchProgress.toggle(watchProgress,{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},{title:series.name,year:series.year,season:ep.closest('.season-group')?.querySelector('.season-name')?.textContent.match(/Season (\d+)/)?.[1],episode:ep.querySelector('.episode-number')?.textContent.replace('E','')});ep.querySelector('.watch-progress').innerHTML=WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.dataset.episodeId)));this.updateSeasonWatchedCounts();}catch{alert('Unable to update watched status');}};
+                toggle.onclick=async()=>{
+                    if(toggle.disabled)return;toggle.disabled=true;
+                    try{
+                        await WatchProgress.toggleGroup(watchProgress,VodVariants.episodeIdentities(series,original,season,original.episode_num,watchProgress),{title:series.name,year:series.year,season,episode:original.episode_num,seriesId:series.series_id});
+                    }catch{alert('Unable to update all watched versions');}
+                    finally{toggle.disabled=false;this.updateSeasonWatchedCounts();}
+                };
             });
             this.updateSeasonWatchedCounts();
             const importButton=document.createElement('button');importButton.className='btn btn-secondary';importButton.textContent='Import Trakt watched episodes';
             this.seasonsContainer.prepend(importButton);
-            importButton.onclick=async()=>{importButton.disabled=true;try{const rows=[...this.seasonsContainer.querySelectorAll('.episode-item')];let count=0;for(let i=0;i<Math.min(rows.length,500);i+=50){count+=await WatchProgress.importBatch(watchProgress,rows.slice(i,i+50).map(ep=>({identity:{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},item:{type:'episode',title:series.name,year:series.year,season:ep.closest('.season-group').dataset.season,episode:ep.querySelector('.episode-number').textContent.replace('E','')}})));}if(this.seriesDetailsRequest!==request)return;for(const ep of rows)ep.querySelector('.watch-progress').innerHTML=WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.dataset.episodeId)));this.updateSeasonWatchedCounts();importButton.textContent='Imported '+count+' episodes';}catch{importButton.textContent='Import unavailable';}finally{importButton.disabled=false;}};
+            importButton.onclick=async()=>{importButton.disabled=true;try{const rows=[...this.seasonsContainer.querySelectorAll('.episode-item')];let count=0;for(let i=0;i<Math.min(rows.length,500);i+=50){count+=await WatchProgress.importBatch(watchProgress,rows.slice(i,i+50).map(ep=>({identity:{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},item:{type:'episode',title:series.name,year:series.year,season:ep.closest('.season-group').dataset.season,episode:ep.querySelector('.episode-number').textContent.replace('E','')}})));}if(this.seriesDetailsRequest!==request)return;this.updateSeasonWatchedCounts();importButton.textContent='Imported '+count+' episodes';}catch{importButton.textContent='Import unavailable';}finally{importButton.disabled=false;}};
             this.enrichSeriesDetails(series,info,request).catch(err => console.warn('[Series] Metadata enrichment unavailable',err?.name));
 
         } catch (err) {
@@ -531,89 +544,48 @@ class SeriesPage {
     }
 
     updateSeasonWatchedCounts(){
-        this.seasonsContainer.querySelectorAll('.season-group').forEach(group=>{const rows=[...group.querySelectorAll('.episode-item')];const count=rows.filter(row=>WatchProgress.watched(this.watchProgress?.get(WatchProgress.key(row.dataset.sourceId,'episode',row.dataset.episodeId)))).length;group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';});
+        const map=this.watchProgress||new Map(),series=this.currentSeries;
+        if(!series)return;
+        this.seasonsContainer.querySelectorAll('.season-group').forEach(group=>{
+            const rows=[...group.querySelectorAll('.episode-item')];let count=0;
+            for(const row of rows){const season=group.dataset.season,ep=this.currentSeriesInfo?.episodes?.[season]?.[Number(row.dataset.episodeIndex)];if(!ep)continue;
+                const progress=WatchProgress.shared(map,VodVariants.episodeIdentities(series,ep,season,ep.episode_num,map));
+                row.querySelector('.watch-progress').innerHTML=WatchProgress.render(progress);if(WatchProgress.watched(progress))count++;
+            }
+            group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';
+        });
     }
     async playEpisode(episodeEl) {
-        const episodeId = episodeEl.dataset.episodeId;
-        const sourceId = parseInt(episodeEl.dataset.sourceId);
-        const container = episodeEl.dataset.container || 'mp4';
-
-        // Get season and episode number from the episode element context
-        const seasonGroup = episodeEl.closest('.season-group');
-        const seasonHeader = seasonGroup?.querySelector('.season-name')?.textContent || '';
-        const seasonMatch = seasonHeader.match(/Season (\d+)/);
-        const seasonNum = seasonMatch ? seasonMatch[1] : '1';
-        const episodeNum = episodeEl.querySelector('.episode-number')?.textContent?.replace('E', '') || '1';
-        const episode = this.currentSeriesInfo?.episodes?.[seasonNum]?.[Number(episodeEl.dataset.episodeIndex)];
-        const metadata = episodeEl.episodeMetadata || SeriesMetadata.episode(episode,this.currentSeries?.name);
-
-        try {
-            // Get stream URL for episode (use 'series' type)
-            const result = await API.proxy.xtream.getStreamUrl(sourceId, episodeId, 'series', container);
-
-            if (result && result.url) {
-                // Play in dedicated Watch page
-                if (this.app.pages.watch) {
-                    const episodeTitle = episodeEl.querySelector('.episode-title')?.textContent || `Episode ${episodeNum}`;
-
-                    this.app.pages.watch.play({
-                        type: 'series',
-                        resumeTime: WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(sourceId,'episode',episodeId))),
-                        id: episodeId,
-                        title: MovieMetadata.displayTitle(this.currentSeries?.name) || 'Series',
-                        subtitle: `S${seasonNum} E${episodeNum} - ${episodeTitle}`,
-                        poster: metadata.poster || this.currentSeries?.cover,
-                        description: metadata.description || this.currentSeries?.plot || '',
-                        year: this.currentSeries?.year,
-                        rating: this.currentSeries?.rating,
-                        sourceId: sourceId,
-                        seriesId: this.currentSeries?.series_id,
-                        seriesInfo: this.currentSeriesInfo,
-                        currentSeason: seasonNum,
-                        currentEpisode: episodeNum,
-                        containerExtension: container,
-                        duration: metadata.durationSeconds || episode?.duration
-                    }, result.url);
-                }
-            }
-        } catch (err) {
-            console.error('Error playing episode:', err);
-        }
+        const series=this.currentSeries,info=this.currentSeriesInfo;
+        const season=episodeEl.closest('.season-group')?.dataset.season;
+        const episode=info?.episodes?.[season]?.[Number(episodeEl.dataset.episodeIndex)];
+        if(!series||!episode)return;
+        const request=this.vodPlayRequest=(this.vodPlayRequest||0)+1;
+        const active=()=>this.vodPlayRequest===request&&['series','watch'].includes(this.app.currentPage);
+        const queue=VodVariants.queue(series,'series');
+        const resolve=async candidate=>{
+            const primary=VodVariants.key(candidate,'series')===VodVariants.key(series,'series');
+            const candidateInfo=primary?info:await API.proxy.xtream.seriesInfo(candidate.sourceId,candidate.series_id);
+            const ep=primary?episode:VodVariants.matchingEpisode(candidateInfo,season,episode.episode_num);
+            if(!ep)return null;
+            const metadata=primary?(episodeEl.episodeMetadata||SeriesMetadata.episode(ep,candidate.name)):SeriesMetadata.episode(ep,candidate.name);
+            const container=ep.container_extension||'mp4',result=await API.proxy.xtream.getStreamUrl(candidate.sourceId,ep.id,'series',container);
+            return {url:result?.url,content:{type:'series',id:ep.id,title:MovieMetadata.displayTitle(candidate.name)||'Series',
+                resumeTime:WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(candidate.sourceId,'episode',ep.id))),
+                subtitle:'S'+season+' E'+ep.episode_num+' - '+metadata.title,poster:metadata.poster||candidate.cover,
+                description:metadata.description||candidate.plot||'',year:candidate.year,rating:candidate.rating,sourceId:candidate.sourceId,
+                seriesId:candidate.series_id,seriesInfo:candidateInfo,currentSeason:season,currentEpisode:ep.episode_num,containerExtension:container,
+                duration:metadata.durationSeconds||ep.duration,vodFavoriteRefs:VodVariants.favoriteRefs(series,'series'),vodSeriesItems:VodVariants.members(series)}};
+        };
+        try{await this.app.pages.watch?.playVariants(queue,resolve,active);}
+        catch{if(active())alert('No playable episode version found');}
     }
 
-    async toggleFavorite(series, btn) {
-        const favKey = `${series.sourceId}:${series.series_id}`;
-        const isFav = this.favoriteIds.has(favKey);
-        const iconSpan = btn.querySelector('.fav-icon');
-
-        try {
-            // Optimistic update
-            if (isFav) {
-                this.favoriteIds.delete(favKey);
-                btn.classList.remove('active');
-                btn.title = 'Add to Favorites';
-                if (iconSpan) iconSpan.innerHTML = Icons.favoriteOutline;
-                await API.favorites.remove(series.sourceId, series.series_id, 'series');
-            } else {
-                this.favoriteIds.add(favKey);
-                btn.classList.add('active');
-                btn.title = 'Remove from Favorites';
-                if (iconSpan) iconSpan.innerHTML = Icons.favorite;
-                await API.favorites.add(series.sourceId, series.series_id, 'series');
-            }
-        } catch (err) {
-            console.error('Error toggling favorite:', err);
-            // Revert on error
-            if (isFav) {
-                this.favoriteIds.add(favKey);
-                btn.classList.add('active');
-                if (iconSpan) iconSpan.innerHTML = Icons.favorite;
-            } else {
-                this.favoriteIds.delete(favKey);
-                btn.classList.remove('active');
-                if (iconSpan) iconSpan.innerHTML = Icons.favoriteOutline;
-            }
-        }
+    async toggleFavorite(series,btn) {
+        if(btn.disabled)return;btn.disabled=true;
+        try {await VodVariants.toggleFavorite(series,'series',this.favoriteIds,API.favorites);}
+        catch {alert('Unable to update all favourite versions');await this.loadFavorites();}
+        finally {btn.disabled=false;this.filterAndRender();}
     }
 }
 

@@ -85,7 +85,7 @@ class MoviesPage {
         if (this.movies.length === 0) {
             await this.loadCategories();
             await this.loadMovies();
-        }
+        } else {this.filterAndRender();}
         const button=document.getElementById('movies-trakt-import');
         if(button)button.onclick=async()=>{button.disabled=true;try{let count=0;for(let i=0;i<Math.min(this.movies.length,500);i+=50){count+=await WatchProgress.importBatch(this.watchProgress,this.movies.slice(i,i+50).map(m=>({identity:{sourceId:m.sourceId,type:'movie',id:m.stream_id},item:{type:'movie',title:m.name,year:m.year}})));}this.filterAndRender();button.textContent='Imported '+count+' movies';}catch{button.textContent='Import unavailable';}finally{button.disabled=false;}};
     }
@@ -257,19 +257,10 @@ class MoviesPage {
         VodVariants.controls(this.searchInput?.parentElement,'movie',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
-        this.filteredMovies = this.movies.filter(m => {
-            // Filter by favorites if enabled
-            if (this.showFavoritesOnly) {
-                const favKey = `${m.sourceId}:${m.stream_id}`;
-                if (!this.favoriteIds.has(favKey)) return false;
-            }
-            if (searchTerm && !m.name?.toLowerCase().includes(searchTerm)) {
-                return false;
-            }
-            return true;
+        this.filteredMovies=VodVariants.group(this.movies,'movie').filter(item=>{
+            if(this.showFavoritesOnly&&!VodVariants.isFavorite(item,'movie',this.favoriteIds))return false;
+            return !searchTerm||VodVariants.members(item).some(x=>x.name?.toLowerCase().includes(searchTerm));
         });
-
-        this.filteredMovies=VodVariants.group(this.filteredMovies,'movie');
         console.log(`[Movies] Displaying ${this.filteredMovies.length} of ${this.movies.length} movies`);
 
         this.currentBatch = 0;
@@ -320,7 +311,7 @@ class MoviesPage {
             const year = movie.year || movie.releaseDate?.substring(0, 4) || '';
             const rating = movie.rating ? `${Icons.star} ${escapeHtml(movie.rating)}` : '';
 
-            const isFav = this.favoriteIds.has(`${movie.sourceId}:${movie.stream_id}`);
+            const isFav = VodVariants.isFavorite(movie,'movie',this.favoriteIds);
 
             card.innerHTML = `
                 <div class="movie-poster">
@@ -336,7 +327,7 @@ class MoviesPage {
                 <div class="movie-info">
                     <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
                     <div class="movie-title">${escapeHtml(movie.name)}</div>
-                    <div class="watch-progress">${WatchProgress.render(this.watchProgress?.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)))}</div>
+                    <div class="watch-progress">${WatchProgress.render(WatchProgress.shared(this.watchProgress,VodVariants.movieIdentities(movie)))}</div>
                     <button type="button" class="watch-toggle btn btn-secondary">Toggle watched</button>
                     <div class="movie-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
@@ -351,7 +342,8 @@ class MoviesPage {
                 if(e.target.closest('.vod-versions')){e.stopPropagation();VodVariants.choose(movie,'movie',this.movies,()=>this.filterAndRender(),x=>this.playMovie(x));return;}
                 if (e.target.closest('.watch-toggle')) {
                     e.stopPropagation(); const map=this.watchProgress ||= new Map();
-                    WatchProgress.toggle(map,{sourceId:movie.sourceId,type:'movie',id:movie.stream_id},{title:movie.name,year:movie.year}).then(()=>{card.querySelector('.watch-progress').innerHTML=WatchProgress.render(map.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)));}).catch(()=>alert('Unable to update watched status'));
+                    const button=e.target.closest('.watch-toggle');if(button.disabled)return;button.disabled=true;
+                    WatchProgress.toggleGroup(map,VodVariants.movieIdentities(movie),{title:movie.name,year:movie.year}).catch(()=>alert('Unable to update all watched versions')).finally(()=>{button.disabled=false;this.filterAndRender();});
                 } else if (e.target.closest('.movie-details-btn')) {
                     e.stopPropagation(); this.showMovieDetails(movie);
                 } else if (e.target.closest('.favorite-btn')) {
@@ -405,68 +397,26 @@ class MoviesPage {
     }
 
     async playMovie(movie) {
-        try {
-            // Get stream URL for movie using the actual container extension from API
-            // Xtream API returns container_extension (e.g., 'mp4', 'mkv', 'avi')
-            const container = movie.container_extension || 'mp4';
-            const result = await API.proxy.xtream.getStreamUrl(movie.sourceId, movie.stream_id, 'movie', container);
-
-            if (result && result.url) {
-                // Play in dedicated Watch page
-                if (this.app.pages.watch) {
-                    this.app.pages.watch.play({
-                        type: 'movie',
-                        resumeTime: WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id))),
-                        id: movie.stream_id,
-                        title: movie.name,
-                        poster: movie.stream_icon || movie.cover,
-                        description: movie.plot || '',
-                        year: movie.year || movie.releaseDate?.substring(0, 4),
-                        rating: movie.rating,
-                        sourceId: movie.sourceId,
-                        categoryId: movie.category_id,
-                        containerExtension: container,
-                        duration: movie.duration_secs ?? movie.duration
-                    }, result.url);
-                }
-            }
-        } catch (err) {
-            console.error('Error playing movie:', err);
-        }
+        const request=this.vodPlayRequest=(this.vodPlayRequest||0)+1;
+        const queue=VodVariants.queue(movie,'movie');
+        const active=()=>this.vodPlayRequest===request&&['movies','watch'].includes(this.app.currentPage);
+        const resolve=async candidate=>{
+            const container=candidate.container_extension||'mp4';
+            const result=await API.proxy.xtream.getStreamUrl(candidate.sourceId,candidate.stream_id,'movie',container);
+            return {url:result?.url,content:{type:'movie',id:candidate.stream_id,title:candidate.name,
+                resumeTime:WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(candidate.sourceId,'movie',candidate.stream_id))),
+                poster:candidate.stream_icon||candidate.cover,description:candidate.plot||'',year:candidate.year||candidate.releaseDate?.substring(0,4),
+                rating:candidate.rating,sourceId:candidate.sourceId,categoryId:candidate.category_id,containerExtension:container,
+                duration:candidate.duration_secs??candidate.duration,vodFavoriteRefs:VodVariants.favoriteRefs(movie,'movie')}};
+        };
+        try {await this.app.pages.watch?.playVariants(queue,resolve,active);}
+        catch {if(active())alert('No playable movie version found');}
     }
-    async toggleFavorite(movie, btn) {
-        const favKey = `${movie.sourceId}:${movie.stream_id}`;
-        const isFav = this.favoriteIds.has(favKey);
-        const iconSpan = btn.querySelector('.fav-icon');
-
-        try {
-            // Optimistic update
-            if (isFav) {
-                this.favoriteIds.delete(favKey);
-                btn.classList.remove('active');
-                btn.title = 'Add to Favorites';
-                if (iconSpan) iconSpan.innerHTML = Icons.favoriteOutline;
-                await API.favorites.remove(movie.sourceId, movie.stream_id, 'movie');
-            } else {
-                this.favoriteIds.add(favKey);
-                btn.classList.add('active');
-                btn.title = 'Remove from Favorites';
-                if (iconSpan) iconSpan.innerHTML = Icons.favorite;
-                await API.favorites.add(movie.sourceId, movie.stream_id, 'movie');
-            }
-        } catch (err) {
-            console.error('Error toggling favorite:', err);
-            // Revert on error
-            if (isFav) {
-                this.favoriteIds.add(favKey);
-                btn.classList.add('active');
-                if (iconSpan) iconSpan.innerHTML = Icons.favorite;
-            } else {
-                this.favoriteIds.delete(favKey);
-                btn.classList.remove('active');
-                if (iconSpan) iconSpan.innerHTML = Icons.favoriteOutline;
-            }
-        }
+    async toggleFavorite(movie,btn) {
+        if(btn.disabled)return;btn.disabled=true;
+        try {await VodVariants.toggleFavorite(movie,'movie',this.favoriteIds,API.favorites);}
+        catch {alert('Unable to update all favourite versions');await this.loadFavorites();}
+        finally {btn.disabled=false;this.filterAndRender();}
     }
 }
 

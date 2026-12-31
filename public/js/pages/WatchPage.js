@@ -284,6 +284,7 @@ class WatchPage {
         this.video?.addEventListener('playing', () => {
             if(this.content&&this.externalAutoContent!==this.content){this.externalAutoContent=this.content;if(localStorage.getItem('nodecast-os-auto')==='true')void this.searchExternalSubtitles(true);}
             if(this.externalSubtitleText&&this.externalSubtitleOffset!==this.playbackTimeOffset)this.rebuildExternalSubtitle();
+            this.vodPlaybackStarted=true;this.vodFallback=null;
             this.sendTraktEvent('start');
             this.recordBrowserPlaybackStarted(this._diagnosticPlayId);
         });
@@ -298,6 +299,7 @@ class WatchPage {
             this.onError(e);
             this.reportBrowserPlaybackEvent('browser_playback_failed', 'media_error', this._diagnosticPlayId);
             this.recoverDirectMediaError();
+            if(!this.startupRecovery&&[2,3,4].includes(this.video?.error?.code))void this.tryVodFallback();
         });
         this.video?.addEventListener('waiting', () => this.showLoading());
         this.video?.addEventListener('canplay', () => {
@@ -389,7 +391,41 @@ class WatchPage {
      * @param {Object} content - Movie or episode info
      * @param {string} streamUrl - Stream URL
      */
+    async playVariants(queue,resolve,isCurrent=()=>true) {
+        const request=this.vodVariantRequest=(this.vodVariantRequest||0)+1;
+        const valid=()=>this.vodVariantRequest===request&&isCurrent();
+        const start=async guard=>{
+            const result=await VodVariants.next(queue,resolve,guard);
+            if(!result||!guard())return false;
+            const content={...result.content,vodVariantRequest:request};
+            if(queue.length)content.vodFallback=nextGuard=>start(()=>valid()&&nextGuard());
+            await this.play(content,result.url);
+            return true;
+        };
+        if(!await start(valid)&&valid())throw new Error('No playable version');
+    }
+
+    async tryVodFallback(playId=this._diagnosticPlayId) {
+        const retry=this.vodFallback;
+        if(!retry||this.vodPlaybackStarted||this._diagnosticPlayId!==playId||this.app.currentPage!=='watch')return false;
+        this.vodFallback=null;
+        this.cancelStartupRecovery();
+        this.updateTranscodeStatus('warning','Trying another version…');
+        const current=()=>this._diagnosticPlayId===playId&&!this.vodPlaybackStarted&&this.app.currentPage==='watch';
+        try {
+            if(await retry(current))return true;
+        } catch {}
+        if(current()){this.hideLoading();this.updateTranscodeStatus('warning','No playable version found');}
+        return false;
+    }
+
     async play(content, streamUrl) {
+        if(content.vodVariantRequest===undefined||content.vodVariantRequest!==this.vodVariantRequest)this.vodVariantRequest=(this.vodVariantRequest||0)+1;
+        // Save the outgoing stream before assigning the new identity. Failed
+        // startup attempts must not overwrite a variant's existing history.
+        this.stop({saveHistory:this.vodPlaybackStarted!==false});
+        this.vodPlaybackStarted=false;
+        this.vodFallback=content.vodFallback||null;
         this.resetMediaTracks();
         this.playbackTimeOffset = 0;
         this.sourceDuration = 0;
@@ -429,9 +465,10 @@ class WatchPage {
         // Load video. A second selection may replace this request while its
         // settings, probe, or managed session is still loading.
         try {
-            await this.loadVideo(streamUrl);
+            await this.loadVideo(streamUrl,{skipStop:true});
         } catch (error) {
-            if (error?.name === 'AbortError') return;
+            if (error?.name === 'AbortError'||this.content!==content) return;
+            if(error?.name!=='NotAllowedError'&&await this.tryVodFallback())return;
             throw error;
         }
         if (this.content !== content || this.sourceUrl !== streamUrl) return;
@@ -454,8 +491,10 @@ class WatchPage {
             this.renderEpisodes();
         }
 
+        if(this.content!==content)return;
         // Check favorite status
         await this.checkFavorite();
+        if(this.content!==content)return;
         // Show overlay initially
         this.showOverlay();
 
@@ -1232,6 +1271,7 @@ class WatchPage {
             this.updateTranscodeStatus('warning','Playback could not start · '+(state.failure || 'No playable video received'));
             void this.stopTranscodeSession();
             this.hideLoading();
+            void this.tryVodFallback(state.playId);
             return;
         }
         const next = state.stage + 1;
@@ -1479,6 +1519,7 @@ class WatchPage {
                 this.cancelProbeSubtitleLoads();
                 void this.stopTranscodeSession();
             }
+            if(!this.startupRecovery)void this.tryVodFallback(playId);
         });
     }
 
@@ -1490,6 +1531,7 @@ class WatchPage {
     }
 
     stop({ saveHistory = true } = {}) {
+        this.vodFallback=null;
         this.externalSubtitleText=null;this.externalAutoContent=null;
         if(this.externalSubtitleTrack){this.externalSubtitleTrack.mode='disabled';for(const cue of Array.from(this.externalSubtitleTrack.cues||[]))this.externalSubtitleTrack.removeCue(cue);}
         this.cancelStartupRecovery();
@@ -1505,7 +1547,7 @@ class WatchPage {
 
         // Stop history tracking and save final progress
         this.stopHistoryTracking();
-        if (saveHistory) {
+        if (saveHistory&&this.vodPlaybackStarted!==false) {
             this.sendTraktEvent('stop');
             this.saveProgress({allowPaused:true});
         }
@@ -2892,38 +2934,34 @@ class WatchPage {
         }
     }
 
-    async checkFavorite() {
-        if (!this.content) return;
+    favoriteRefs(content=this.content) {
+        return content?.vodFavoriteRefs?.length?content.vodFavoriteRefs:[{sourceId:content.sourceId,id:content.type==='movie'?content.id:content.seriesId}];
+    }
 
+    async checkFavorite() {
+        const content=this.content;if(!content)return;
         try {
-            const itemId = this.contentType === 'movie' ? this.content.id : this.content.seriesId;
-            const itemType = this.contentType === 'movie' ? 'movie' : 'series';
-            const result = await API.favorites.check(this.content.sourceId, itemId, itemType);
-            this.isFavorite = result?.isFavorite || false;
+            const type=content.type==='movie'?'movie':'series';
+            const rows=await API.favorites.getAll(null,type);
+            if(this.content!==content)return;
+            const keys=new Set(rows.map(x=>String(x.source_id)+':'+String(x.item_id)));
+            this.isFavorite=this.favoriteRefs(content).some(x=>keys.has(String(x.sourceId)+':'+String(x.id)));
             this.updateFavoriteUI();
-        } catch (e) {
-            console.warn('Could not check favorite status');
-        }
+        }catch{console.warn('Could not check favorite status');}
     }
 
     async toggleFavorite() {
-        if (!this.content) return;
-
-        const itemId = this.contentType === 'movie' ? this.content.id : this.content.seriesId;
-        const itemType = this.contentType === 'movie' ? 'movie' : 'series';
-
+        const content=this.content;if(!content||this.favoriteBtn?.disabled)return;
+        const type=content.type==='movie'?'movie':'series';
+        if(this.favoriteBtn)this.favoriteBtn.disabled=true;
         try {
-            if (this.isFavorite) {
-                await API.favorites.remove(this.content.sourceId, itemId, itemType);
-                this.isFavorite = false;
-            } else {
-                await API.favorites.add(this.content.sourceId, itemId, itemType);
-                this.isFavorite = true;
-            }
-            this.updateFavoriteUI();
-        } catch (e) {
-            console.error('Error toggling favorite:', e);
-        }
+            const rows=await API.favorites.getAll(null,type);
+            const keys=new Set(rows.map(x=>String(x.source_id)+':'+String(x.item_id)));
+            const refs=this.favoriteRefs(content),existing=refs.filter(x=>keys.has(String(x.sourceId)+':'+String(x.id)));
+            if(existing.length){for(const x of existing)await API.favorites.remove(x.sourceId,x.id,type);}
+            else await API.favorites.add(content.sourceId,type==='movie'?content.id:content.seriesId,type);
+        }catch{console.warn('Could not update all favourite versions');}
+        finally{if(this.favoriteBtn)this.favoriteBtn.disabled=false;if(this.content===content)await this.checkFavorite();}
     }
 
     updateFavoriteUI() {
@@ -3071,6 +3109,32 @@ class WatchPage {
         });
     }
 
+    async playGroupedEpisode(season,number,episode) {
+        const current=this.content,group=current?.vodSeriesItems;
+        if(!group?.length||!episode)return false;
+        const primary=group.find(x=>String(x.series_id)===String(current.seriesId)&&String(x.sourceId)===String(current.sourceId));
+        if(!primary)return false;
+        const initialInfo=this.seriesInfo,request=this.vodEpisodeRequest=(this.vodEpisodeRequest||0)+1;
+        const isCurrent=()=>this.app.currentPage==='watch'&&this.vodEpisodeRequest===request;
+        const queue=VodVariants.queue({...primary,vodVariants:group},'series');
+        const progress=await WatchProgress.load();
+        if(!isCurrent()||this.content!==current)return true;
+        try{await this.playVariants(queue,async candidate=>{
+            const selected=VodVariants.key(primary,'series')===VodVariants.key(candidate,'series');
+            const info=selected?initialInfo:await API.proxy.xtream.seriesInfo(candidate.sourceId,candidate.series_id);
+            const ep=selected?episode:VodVariants.matchingEpisode(info,season,number);
+            if(!ep)return null;
+            const ext=ep.container_extension||'mp4',result=await API.proxy.xtream.getStreamUrl(candidate.sourceId,ep.id,'series',ext);
+            return {url:result?.url,content:{type:'series',id:ep.id,title:MovieMetadata.displayTitle(candidate.name)||current.title,
+                subtitle:'S'+season+' E'+number+' - '+(SeriesMetadata.episodeTitle(ep.title,candidate.name)||'Episode '+number),
+                poster:candidate.cover||current.poster,description:ep.info?.plot||candidate.plot||'',year:candidate.year,rating:candidate.rating,
+                sourceId:candidate.sourceId,seriesId:candidate.series_id,seriesInfo:info,currentSeason:season,currentEpisode:number,
+                containerExtension:ext,duration:ep.duration_secs??ep.duration,resumeTime:WatchProgress.resume(progress.get(WatchProgress.key(candidate.sourceId,'episode',ep.id))),
+                vodFavoriteRefs:current.vodFavoriteRefs,vodSeriesItems:group}};
+        },isCurrent);}catch{if(isCurrent())this.updateTranscodeStatus('warning','No playable episode version found');}
+        return true;
+    }
+
     async playEpisodeFromList(episodeEl) {
         const episodeId = episodeEl.dataset.episodeId;
         const seasonNum = episodeEl.dataset.season;
@@ -3080,6 +3144,7 @@ class WatchPage {
             String(ep.id) === String(episodeId)
         ));
 
+        if(await this.playGroupedEpisode(seasonNum,episodeNum,episode))return;
         try {
             const result = await API.proxy.xtream.getStreamUrl(this.content.sourceId, episodeId, 'series', container);
 
@@ -3098,6 +3163,7 @@ class WatchPage {
                     sourceId: this.content.sourceId,
                     seriesId: this.content.seriesId,
                     seriesInfo: this.seriesInfo,
+                    vodFavoriteRefs:this.content.vodFavoriteRefs,
                     currentSeason: seasonNum,
                     currentEpisode: episodeNum,
                     containerExtension: container,
@@ -3173,6 +3239,7 @@ class WatchPage {
         this.cancelNextEpisode();
 
         if (!nextEp) return;
+        if(await this.playGroupedEpisode(nextEp.seasonNum,nextEp.episode_num,nextEp))return;
 
         try {
             const container = nextEp.container_extension || 'mp4';
@@ -3191,6 +3258,7 @@ class WatchPage {
                     sourceId: this.content.sourceId,
                     seriesId: this.content.seriesId,
                     seriesInfo: this.seriesInfo,
+                    vodFavoriteRefs:this.content.vodFavoriteRefs,
                     currentSeason: nextEp.seasonNum,
                     currentEpisode: nextEp.episode_num,
                     containerExtension: container,
@@ -3289,7 +3357,7 @@ class WatchPage {
     }
 
     async saveProgress({ allowPaused = false, progressOverride = null } = {}) {
-        if (!this.content || !this.video || (!allowPaused && this.video.paused)) return;
+        if (!this.content || !this.video || this.vodPlaybackStarted===false || (!allowPaused && this.video.paused)) return;
 
         const effectiveOverride = progressOverride ?? this.pendingSeekProgress;
         const hasProgressOverride = effectiveOverride !== null
@@ -3319,6 +3387,7 @@ class WatchPage {
             await window.API.request('POST', '/history', {
                 id: this.content.id,
                 type: this.content.type === 'movie' ? 'movie' : 'episode',
+                parentId:this.content.seriesId||null,
                 sourceId: this.content.sourceId,
                 progress,
                 duration,
