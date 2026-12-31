@@ -101,6 +101,7 @@ async function main() {
         rootDirectory,
         config: { windowSeconds: 7200, idleStopMs: 60_000 },
         persist: record => persisted.push(record),
+        deleteCaptureRecord: () => {},
         persistSegments: () => {},
         clearSegmentIndex: () => {},
         spawnTool: (_command, spawnArgs) => {
@@ -145,16 +146,39 @@ async function main() {
             segmentName: '../secret.ts'
         }), null);
 
-        const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
+        const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId, releaseImmediately:true });
         assert.equal(afterDetach.viewerCount, 1, 'Detaching one viewer must not stop the shared capture.');
+        assert.equal(afterDetach.upstreamReleased, false);
+        assert.equal(children[0].killed, false);
         await assert.rejects(
             service.getStatus({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId }),
             /not found/
         );
 
         assert.ok(persisted.some(record => record.state === 'warming_up'));
+        // Last authenticated viewer receives confirmation only after child exit.
+        await assert.rejects(service.detachViewer({captureId:viewerTwo.captureId,viewerId:1,
+            viewerLeaseId:viewerTwo.viewerLeaseId,releaseImmediately:true}), /not found/);
+        const child = children[0];
+        child.kill = () => { child.killed = true; return true; };
+        let confirmed = false;
+        const handoff = service.detachViewer({captureId:viewerTwo.captureId,viewerId:2,
+            viewerLeaseId:viewerTwo.viewerLeaseId,releaseImmediately:true}).then(result => {
+            confirmed = true; return result;
+        });
+        await Promise.resolve();
+        assert.equal(child.killed,true);
+        assert.equal(confirmed,false);
+        assert.equal(spawnCount,1);
+        child.exitCode = 0;
+        child.emit('close',0);
+        assert.equal((await handoff).upstreamReleased,true);
+        assert.equal(service._captures.size,0);
+        assert.equal(fs.existsSync(path.join(rootDirectory,viewerTwo.captureId)),false);
+        await service.attachChannel({sourceId:44,itemId:'channel-b',viewerId:2});
+        assert.equal(spawnCount,2);
         await Promise.all([service.shutdown(), service.shutdown()]);
-        assert.equal(children[0].killed, true, 'Concurrent shutdown requests must both await the FFmpeg child stopping.');
+        assert.equal(children[1].killed, true, 'Concurrent shutdown requests must both await the FFmpeg child stopping.');
     } finally {
         await service.shutdown();
         fs.rmSync(rootDirectory, { recursive: true, force: true });
@@ -756,4 +780,5 @@ main().catch(error => {
     console.error(error);
     process.exitCode = 1;
 });
+
 

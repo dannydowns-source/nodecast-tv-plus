@@ -13,6 +13,7 @@ const { createCaptureKey } = require('./timeshiftIdentity');
 const { trimPlaylist } = require('./timeshiftPlaylist');
 const { readRecordingStorage } = require('./recordingStoragePolicy');
 const { sweepTimeshiftStorage } = require('./timeshiftStorage');
+const { confirmChildRelease } = require('./timeshiftHandoff');
 
 const SEGMENT_SECONDS = 4;
 // Do not append H.264/AAC to old stream-copy generations after an upgrade.
@@ -848,11 +849,23 @@ function createTimeshiftService(dependencies = {}) {
         return capture;
     }
 
-    async function detachViewer({ captureId, viewerId, viewerLeaseId } = {}) {
-        const capture = requireViewer(captureId, viewerId, viewerLeaseId);
+    async function detachViewer({ captureId, viewerId, viewerLeaseId, releaseImmediately = false } = {}) {
+        const existing = captures.get(String(captureId));
+        const retry = releaseImmediately === true && existing?.handoffLease?.id === String(viewerLeaseId)
+            && existing.handoffLease.viewerId === String(viewerId);
+        const capture = retry ? existing : requireViewer(captureId, viewerId, viewerLeaseId);
         capture.viewers.delete(String(viewerLeaseId));
+        if (releaseImmediately === true && capture.viewers.size === 0) {
+            // Bind retries to the same authenticated, detached viewer. A
+            // failed process stop must not be reported as a released input.
+            capture.handoffLease = {id: String(viewerLeaseId), viewerId: String(viewerId)};
+            await stopCapture(capture, 'handoff');
+            return {...statusOf(capture), upstreamReleased: true};
+        }
         scheduleIdleStop(capture);
-        return statusOf(capture);
+        return releaseImmediately === true
+            ? {...statusOf(capture), upstreamReleased: false}
+            : statusOf(capture);
     }
 
     async function removeCaptureStorage(capture) {
@@ -877,6 +890,12 @@ function createTimeshiftService(dependencies = {}) {
         capture.monitorTimer = null;
         capture.quotaTimer = null;
         const child = capture.child;
+        if (reason === 'handoff' || capture.handoffLease) {
+            // Retain the child on timeout so a subsequent stop cannot mistake
+            // an unconfirmed input for a released connection.
+            await confirmChildRelease(child, {schedule, cancel});
+            capture.child = null;
+        } else {
         capture.child = null;
         if (child && child.exitCode === null) {
             await new Promise(resolve => {
@@ -898,6 +917,7 @@ function createTimeshiftService(dependencies = {}) {
                 forceTimer.unref && forceTimer.unref();
             });
         }
+        }
         if (capture.refreshPromise) await capture.refreshPromise.catch(() => {});
         capture.state = reason === 'shutdown' ? 'interrupted' : reason === 'storage_limit' ? 'failed' : 'stopped';
         capture.errorCode = reason === 'storage_limit' ? 'STORAGE_LIMIT_EXCEEDED' : null;
@@ -911,7 +931,7 @@ function createTimeshiftService(dependencies = {}) {
             capture.stopping = false;
             return;
         }
-        if (reason === 'idle') await removeCaptureStorage(capture);
+        if (reason === 'idle' || reason === 'handoff') await removeCaptureStorage(capture);
         if (captures.get(capture.key) === capture) captures.delete(capture.key);
         })();
         capture.stopPromise = operation;
@@ -1001,4 +1021,5 @@ module.exports = {
     parsePlaylistWindow,
     ...instance
 };
+
 

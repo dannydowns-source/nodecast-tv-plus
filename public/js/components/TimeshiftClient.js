@@ -14,6 +14,11 @@ class TimeshiftClient {
         this.closed = false;
         this.generation = 0;
         this.pollingCapture = null;
+        this.pendingAttaches = new Set();
+        this.handoffRequested = false;
+        this.handoffPromise = null;
+        this.attachOutcomeUncertain = false;
+        this.nonStrictReleaseStarted = false;
     }
 
     async request(url, options = {}) {
@@ -37,8 +42,18 @@ class TimeshiftClient {
         return response.status === 204 ? null : response.json();
     }
 
-    async attach(sourceId, itemId) {
-        if (this.closed) throw new Error('Timeshift client has been closed');
+    attach(sourceId, itemId) {
+        if (this.closed) return Promise.reject(new Error('Timeshift client has been closed'));
+        const operation = this.attachInternal(sourceId, itemId);
+        this.pendingAttaches.add(operation);
+        operation.then(() => this.pendingAttaches.delete(operation), () => {
+            this.pendingAttaches.delete(operation);
+            this.attachOutcomeUncertain = true;
+        });
+        return operation;
+    }
+
+    async attachInternal(sourceId, itemId) {
         const generation = ++this.generation;
         this.stopStatusPolling();
         const previous = this.capture;
@@ -57,7 +72,7 @@ class TimeshiftClient {
             throw new Error('Timeshift server returned an incomplete viewer lease');
         }
         if (this.closed || generation !== this.generation) {
-            await this.release(result);
+            await this.release(result, this.handoffRequested);
             return null;
         }
         this.capture = result;
@@ -107,18 +122,53 @@ class TimeshiftClient {
         if (capture) await this.release(capture);
     }
 
-    async release(capture) {
+    async release(capture, strict = false) {
+        if (!strict) this.nonStrictReleaseStarted = true;
         try {
-            await this.request(capture.detachUrl, {
+            const response = await this.request(capture.detachUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ viewerLeaseId: capture.viewerLeaseId }),
+                body: JSON.stringify({
+                    viewerLeaseId: capture.viewerLeaseId,
+                    ...(strict ? {releaseImmediately: true} : {})
+                }),
                 keepalive: true
             });
+            if (strict && response?.upstreamReleased !== true) {
+                const error = new Error('Previous DVR stream is still in use or its release could not be confirmed');
+                error.code = 'DVR_HANDOFF_UNCONFIRMED';
+                throw error;
+            }
         } catch (error) {
+            if (strict) throw error;
             // A stale lease must not overwrite the current channel's status.
             if (this.capture === capture) this.onStatus({ ...capture, phase: 'detach-error', error });
         }
+    }
+
+    // Explicit channel handoff is distinct from a best-effort page teardown.
+    // Wait for late attach replies and their immediate release before another
+    // provider request may begin. Failure is surfaced, never treated as ack.
+    closeForHandoff() {
+        if (this.handoffPromise) return this.handoffPromise;
+        if (this.closed) return Promise.reject(new Error('DVR release was not confirmed'));
+        this.closed = true;
+        this.handoffRequested = true;
+        ++this.generation;
+        this.stopStatusPolling();
+        const capture = this.capture;
+        this.capture = null;
+        const operations = [...this.pendingAttaches];
+        if (capture) operations.push(this.release(capture, true));
+        this.handoffPromise = Promise.allSettled(operations).then(results => {
+            const failure = results.find(result => result.status === 'rejected');
+            if (failure) throw failure.reason;
+            if (this.attachOutcomeUncertain || this.nonStrictReleaseStarted) {
+                throw new Error('DVR release was not confirmed');
+            }
+            return true;
+        });
+        return this.handoffPromise;
     }
 
     async close() {
@@ -129,3 +179,4 @@ class TimeshiftClient {
 }
 
 window.TimeshiftClient = TimeshiftClient;
+

@@ -40,7 +40,8 @@ router.post('/:captureId/detach', async (req, res) => {
         const status = await timeshift.detachViewer({
             captureId: req.params.captureId,
             viewerId: req.user.id,
-            viewerLeaseId: req.body?.viewerLeaseId
+            viewerLeaseId: req.body?.viewerLeaseId,
+            releaseImmediately: req.body?.releaseImmediately === true
         });
         res.set('Cache-Control', 'no-store').json(status);
     } catch (error) {
@@ -120,3 +121,4 @@ router.get('/:captureId/segments/:segmentName', async (req, res) => {
 });
 
 module.exports = router;
+

@@ -90,6 +90,40 @@ async function main() {
     assert.equal(staleClient.getStatus(), null);
     assert.equal(staleCalls.length, 2);
     assert.deepEqual(JSON.parse(staleCalls[1].options.body), { viewerLeaseId: 'stale-lease' });
+    // Explicit handoff must wait for a late attach reply and for its release ack.
+    const handoffCalls = [];
+    let replyAttach, replyRelease;
+    const handoffClient = new sandbox.window.TimeshiftClient({
+        fetch: (url, options) => {
+            handoffCalls.push({url,options});
+            if (url.endsWith('/attach')) return new Promise(resolve => { replyAttach = resolve; });
+            return new Promise(resolve => { replyRelease = resolve; });
+        }
+    });
+    const pendingAttach = handoffClient.attach(7,'new-channel');
+    let done = false;
+    const pendingHandoff = handoffClient.closeForHandoff().then(() => {done=true;});
+    assert.equal(done,false);
+    replyAttach({ok:true,status:200,json:async()=>({
+        captureId:'old',viewerLeaseId:'old-lease',playlistUrl:'/playlist',statusUrl:'/status',detachUrl:'/detach'
+    })});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done,false);
+    assert.deepEqual(JSON.parse(handoffCalls[1].options.body),{viewerLeaseId:'old-lease',releaseImmediately:true});
+    replyRelease({ok:true,status:200,json:async()=>({upstreamReleased:true})});
+    await pendingHandoff;
+    assert.equal(await pendingAttach,null);
+    assert.equal(done,true);
+    const sharedClient = new sandbox.window.TimeshiftClient({
+        fetch: async url => ({ok:true,status:200,json:async()=>url.endsWith('/attach')
+            ? {captureId:'shared',viewerLeaseId:'shared-lease',playlistUrl:'/playlist',statusUrl:'/status',detachUrl:'/detach'}
+            : {upstreamReleased:false,viewerCount:1}})
+    });
+    await sharedClient.attach(7,'shared');
+    await assert.rejects(sharedClient.closeForHandoff(),/still in use/);
+    const uncertainClient = new sandbox.window.TimeshiftClient({fetch:async()=>{throw Error('network failure');}});
+    await assert.rejects(uncertainClient.attach(7,'unknown'),/network failure/);
+    await assert.rejects(uncertainClient.closeForHandoff(),/not confirmed/);
     console.log('Timeshift client tests passed.');
 }
 
@@ -97,3 +131,4 @@ main().catch(error => {
     console.error(error);
     process.exitCode = 1;
 });
+
