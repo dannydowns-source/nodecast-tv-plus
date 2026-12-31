@@ -86,6 +86,8 @@ class MoviesPage {
             await this.loadCategories();
             await this.loadMovies();
         }
+        const button=document.getElementById('movies-trakt-import');
+        if(button)button.onclick=async()=>{button.disabled=true;try{let count=0;for(let i=0;i<Math.min(this.movies.length,500);i+=50){count+=await WatchProgress.importBatch(this.watchProgress,this.movies.slice(i,i+50).map(m=>({identity:{sourceId:m.sourceId,type:'movie',id:m.stream_id},item:{type:'movie',title:m.name,year:m.year}})));}this.filterAndRender();button.textContent='Imported '+count+' movies';}catch{button.textContent='Import unavailable';}finally{button.disabled=false;}};
     }
 
     hide() {
