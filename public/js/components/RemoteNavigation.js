@@ -1,0 +1,36 @@
+/* Directional focus for keyboard and TV remotes; native form controls retain their keys. */
+(function(){
+'use strict';
+const selector='button, a[href], input, select, textarea, [tabindex], [role="button"]';
+function choose(origin, candidates, key){
+ const horizontal=key==='ArrowLeft'||key==='ArrowRight', sign=key==='ArrowLeft'||key==='ArrowUp'?-1:1;
+ let best=null,score=Infinity;
+ for(const c of candidates){
+  const forward=sign*(horizontal?c.x-origin.x:c.y-origin.y);
+  if(forward<=1)continue;
+  const cross=Math.abs(horizontal?c.y-origin.y:c.x-origin.x);
+  const value=forward+cross*3;
+  if(value<score){score=value;best=c;}
+ }
+ return best;
+}
+function handle(e,doc=document){
+ if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+ const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
+ if(current?.closest?.('input,select,textarea,[contenteditable]'))return;
+ const scope=dialog||doc;
+ const visible=el=>!el.disabled&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+ const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
+ if(!nodes.length)return;
+ if(!nodes.includes(current)){
+  if(!dialog&&doc.getElementById('page-watch')?.classList.contains('active'))return;
+  nodes[0].focus();e.preventDefault();return;
+ }
+ const center=el=>{const r=el.getBoundingClientRect();return {el,x:r.left+r.width/2,y:r.top+r.height/2};};
+ const next=choose(center(current),nodes.filter(el=>el!==current).map(center),e.key);
+ if(next){next.el.focus({preventScroll:true});next.el.scrollIntoView({block:'nearest',inline:'nearest'});}
+ e.preventDefault();
+}
+if(typeof module!=='undefined')module.exports={choose,handle};
+if(typeof document!=='undefined')document.addEventListener('keydown',e=>handle(e),true);
+})();
