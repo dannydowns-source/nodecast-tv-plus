@@ -12,6 +12,7 @@ const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 const { createCaptureKey } = require('./timeshiftIdentity');
 const { trimPlaylist } = require('./timeshiftPlaylist');
 const { readRecordingStorage } = require('./recordingStoragePolicy');
+const { sweepTimeshiftStorage } = require('./timeshiftStorage');
 
 const SEGMENT_SECONDS = 4;
 // Do not append H.264/AAC to old stream-copy generations after an upgrade.
@@ -25,6 +26,7 @@ const VIEWER_SWEEP_INTERVAL_MS = 15_000;
 const DEFAULT_MAX_ACTIVE_CAPTURES = 4;
 const DEFAULT_MAX_CAPTURE_BYTES = 20 * 1024 * 1024 * 1024;
 const MAX_CAPTURE_BYTES = 100 * 1024 * 1024 * 1024;
+const DEFAULT_TOTAL_CACHE_BYTES = 20 * 1024 * 1024 * 1024;
 const QUOTA_CHECK_INTERVAL_MS = 30_000;
 const SEGMENT_NAME_PATTERN = /^seg\d{6,12}\.ts$/;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -61,7 +63,13 @@ function getTimeshiftConfig(environment = process.env) {
         DEFAULT_MAX_CAPTURE_BYTES,
         MAX_CAPTURE_BYTES
     );
+    const maxTotalCacheBytes = boundedInteger(
+        environment.NODECAST_TIMESHIFT_MAX_TOTAL_BYTES,
+        DEFAULT_TOTAL_CACHE_BYTES,
+        MAX_CAPTURE_BYTES
+    );
     return Object.freeze({
+        maxTotalCacheBytes,
         windowMinutes,
         windowSeconds: windowMinutes * 60,
         idleStopMs,
@@ -206,6 +214,57 @@ function createTimeshiftService(dependencies = {}) {
     let storageCheckedAt = -Infinity;
     let storageSnapshot = null;
     let storagePending = null;
+    let sweepPending = null;
+    let lastSweep = null;
+    let maintenanceTimer = null;
+    const sweepCache = dependencies.sweepCache || sweepTimeshiftStorage;
+
+    function checkTemporaryStorage() {
+        if (sweepPending) return sweepPending;
+        // Yield before touching disk so attachChannel can reserve its pending
+        // key before this sweep begins. A new capture waits for the same sweep.
+        const operation = Promise.resolve().then(() => sweepCache({
+            rootDirectory,
+            format: CAPTURE_FORMAT,
+            maxBytes: config.maxTotalCacheBytes,
+            isProtected: key => captures.has(key) || pending.has(key)
+        })).then(result => {
+            lastSweep = result;
+            storageCheckedAt = -Infinity;
+            return result;
+        }).finally(() => {
+            if (sweepPending === operation) sweepPending = null;
+        });
+        sweepPending = operation;
+        return operation;
+    }
+
+    function startStorageMaintenance() {
+        if (shuttingDown || maintenanceTimer) return;
+        const sweep = () => checkTemporaryStorage().catch(() => {
+            // Capture admission fails closed if the cache cannot be verified.
+            // Failure here must not prevent normal server startup/direct play.
+            console.warn('[Timeshift] Temporary cache maintenance could not complete');
+        });
+        void sweep();
+        maintenanceTimer = scheduleInterval(sweep, 5 * 60 * 1000);
+        maintenanceTimer.unref?.();
+    }
+
+    async function requireTemporaryStorage() {
+        let result;
+        try { result = await checkTemporaryStorage(); }
+        catch {
+            const error = new Error('Timeshift storage could not be verified');
+            error.statusCode = 503;
+            throw error;
+        }
+        if (!result.canWrite) {
+            const error = new Error('Timeshift storage limit or disk reserve reached');
+            error.statusCode = 507;
+            throw error;
+        }
+    }
 
     async function getStorageStatus() {
         if (storagePending) return storagePending;
@@ -218,7 +277,10 @@ function createTimeshiftService(dependencies = {}) {
                     totalBytes: snapshot.totalBytes,
                     availableBytes: snapshot.availableBytes,
                     availablePercent: snapshot.availablePercent,
-                    usedPercent: snapshot.usedPercent
+                    usedPercent: snapshot.usedPercent,
+                    reserveBytes: snapshot.reserveBytes,
+                    cacheUsedBytes: lastSweep?.usedBytes ?? null,
+                    cacheLimitBytes: config.maxTotalCacheBytes
                 };
             } catch {
                 // Do not fail playback if filesystem statistics are unavailable.
@@ -324,6 +386,13 @@ function createTimeshiftService(dependencies = {}) {
     async function enforceCaptureQuota(capture) {
         if (capture.stopping || !capture.directory) return;
         try {
+            // Check global pressure even before the first manifest exists.
+            let storage;
+            try { storage = await checkTemporaryStorage(); } catch {}
+            if (!storage?.canWrite && !capture.stopping) {
+                await stopCapture(capture, 'storage_limit');
+                return;
+            }
             const entries = await fs.readdir(capture.directory, { withFileTypes: true });
             // Only reclaim files already retired by the muxer, with a
             // grace period for clients holding an earlier playlist snapshot.
@@ -348,6 +417,7 @@ function createTimeshiftService(dependencies = {}) {
                 totalBytes += stat.size;
             }
             if (totalBytes > config.maxCaptureBytes) await stopCapture(capture, 'storage_limit');
+
         } catch {
             // A directory can disappear during a reconnect; the next generation owns its quota check.
         }
@@ -709,7 +779,15 @@ function createTimeshiftService(dependencies = {}) {
             }
             let promise = pending.get(resolved.key);
             if (!promise) {
-                promise = (async () => await recoverCapture(resolved) || await createCapture(resolved))().finally(() => {
+                promise = (async () => {
+                    await requireTemporaryStorage();
+                    if (shuttingDown) {
+                        const error = new Error('Timeshift service is shutting down');
+                        error.statusCode = 503;
+                        throw error;
+                    }
+                    return await recoverCapture(resolved) || await createCapture(resolved);
+                })().finally(() => {
                     pending.delete(resolved.key);
                     pendingSources.delete(resolved.key);
                 });
@@ -895,11 +973,14 @@ function createTimeshiftService(dependencies = {}) {
 
     async function shutdown() {
         shuttingDown = true;
+        if (maintenanceTimer) cancelInterval(maintenanceTimer);
+        maintenanceTimer = null;
+        if (sweepPending) await sweepPending.catch(() => {});
         await Promise.allSettled(Array.from(pending.values()));
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { resolveChannel, attachChannel, detachViewer, getStatus, getStorageStatus, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
+    return { resolveChannel, attachChannel, detachViewer, getStatus, getStorageStatus, checkTemporaryStorage, startStorageMaintenance, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();
@@ -920,3 +1001,4 @@ module.exports = {
     parsePlaylistWindow,
     ...instance
 };
+

@@ -42,6 +42,8 @@ async function main() {
     assert.equal(getTimeshiftConfig({ NODECAST_TIMESHIFT_VIEWER_LEASE_MS: '9999999' }).viewerLeaseMs, 900_000);
     assert.equal(config.maxActiveCaptures, 4);
     assert.equal(config.maxCaptureBytes, 20 * 1024 * 1024 * 1024);
+    assert.equal(config.maxTotalCacheBytes, 20 * 1024 * 1024 * 1024);
+    assert.equal(getTimeshiftConfig({ NODECAST_TIMESHIFT_MAX_TOTAL_BYTES: '1024' }).maxTotalCacheBytes, 1024);
 
     const args = buildFfmpegArgs({
         url: 'https://provider.example/live/user/pass/99.m3u8',
@@ -156,6 +158,37 @@ async function main() {
     } finally {
         await service.shutdown();
         fs.rmSync(rootDirectory, { recursive: true, force: true });
+    }
+
+    // Cache admission must fail before starting an upstream connection.
+    const quotaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-admission-'));
+    let quotaSpawns = 0;
+    let quotaChecks = 0;
+    const quotaService = createTimeshiftService({
+        rootDirectory: quotaRoot,
+        getSource: async () => ({id: 44, type: 'm3u', enabled: true, connectionRevision: 2}),
+        getChannel: async (_sourceId,itemId) => ({item_id: itemId, stream_url: 'https://provider.example/live/' + itemId}),
+        authorizeUrl: async value => value,
+        sweepCache: async ({isProtected}) => {
+            quotaChecks++;
+            assert.ok(typeof isProtected === 'function');
+            if (quotaChecks === 1) return {canWrite: false};
+            throw Error('storage probe failed');
+        },
+        loadCaptureRecord: () => null,
+        ffmpegPath: '/fake/ffmpeg',
+        spawnTool: () => { quotaSpawns++; return new FakeChild(); }
+    });
+    try {
+        await assert.rejects(quotaService.attachChannel({sourceId:44,itemId:'quota',viewerId:1}),
+            error => error.statusCode === 507);
+        await assert.rejects(quotaService.attachChannel({sourceId:44,itemId:'quota',viewerId:1}),
+            error => error.statusCode === 503);
+        assert.equal(quotaSpawns, 0);
+        assert.equal(quotaService._captures.size, 0);
+    } finally {
+        await quotaService.shutdown();
+        fs.rmSync(quotaRoot,{recursive:true,force:true});
     }
 
     // A failed browser teardown must not leave permanent recording leases.
@@ -723,3 +756,4 @@ main().catch(error => {
     console.error(error);
     process.exitCode = 1;
 });
+

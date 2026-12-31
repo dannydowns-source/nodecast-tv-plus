@@ -367,6 +367,7 @@ server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || undefined, asyn
         return;
     }
 
+    require('./services/timeshiftService').startStorageMaintenance();
     require('./routes/recordings').startScheduler();
     releaseUpdateService.start();
 
@@ -384,3 +385,4 @@ server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || undefined, asyn
         }
     }).catch(err => console.warn('[Startup] Background initialization failed:', err.code || 'background_error'));
 });
+

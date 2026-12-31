@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:guide-preview
+      - run: npm run test:timeshift
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
       - uses: actions/upload-artifact@v4
@@ -29,3 +30,4 @@ jobs:
           name: premium-guide-test-report
           path: playwright-report/
           if-no-files-found: ignore
+
