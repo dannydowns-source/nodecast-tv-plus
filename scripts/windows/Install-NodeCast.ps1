@@ -44,7 +44,7 @@ if($EnableLan){
  New-NetFirewallRule -Name $task -DisplayName 'NodeCast Enhanced (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Program $node -Profile Private -RemoteAddress LocalSubnet | Out-Null
 }
 if(!$NoStartup){
- $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -File "'+$runner+'"') -WorkingDirectory $app
+ $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$runner+'"') -WorkingDirectory $app
  $trigger=New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
  $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
  Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -RunLevel Limited -Force | Out-Null
@@ -52,8 +52,21 @@ if(!$NoStartup){
  $startup=[Environment]::GetFolderPath('Startup')
  $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $startup 'NodeCast Enhanced.lnk'))
  $shortcut.TargetPath=Join-Path $PSHOME 'powershell.exe'
- $shortcut.Arguments='-NoProfile -WindowStyle Hidden -STA -File "'+(Join-Path $app 'scripts/windows/Manage-NodeCast.ps1')+'"'
+ $shortcut.Arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "'+(Join-Path $app 'scripts/windows/Manage-NodeCast.ps1')+'"'
  $shortcut.WorkingDirectory=$app
  $shortcut.Save()
+ $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ $probeArgs=@($probe,[string]$Port)
+ if($config.tlsCert){$probeArgs+= $config.tlsCert}
+ $deadline=[DateTime]::UtcNow.AddSeconds(60)
+ $ready=$false
+ do {
+  & $node @probeArgs
+  if($LASTEXITCODE -eq 0){$ready=$true;break}
+  Start-Sleep -Seconds 1
+ } while([DateTime]::UtcNow -lt $deadline)
+ if(!$ready){throw 'Server did not respond within 60 seconds. Installation files were preserved; check the scheduled task before retrying.'}
+ Start-Process -FilePath $shortcut.TargetPath -ArgumentList $shortcut.Arguments -WorkingDirectory $app
 }
-Write-Host "Installed to $app. Data: $data. Open http://localhost:$Port after startup."
+ $scheme=if($EnableLan){'https'}else{'http'}
+Write-Host "Installed to $app. Data: $data. Open ${scheme}://127.0.0.1:$Port after startup."
