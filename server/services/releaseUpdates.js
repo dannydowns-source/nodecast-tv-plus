@@ -245,6 +245,18 @@ class ReleaseUpdateService {
 }
 
 const releaseUpdateService = new ReleaseUpdateService();
+const previewDiscovery=require('./enhancedPreviewUpdates').createDiscovery();
+const stableGet=releaseUpdateService.getStatus.bind(releaseUpdateService);
+const stableCheck=releaseUpdateService.checkNow.bind(releaseUpdateService);
+releaseUpdateService.getStatus=async options=>{
+ const enabled=await releaseUpdateService.automaticChecksEnabled();
+ const stable=await stableGet(options);
+ return {...stable,enhanced:await previewDiscovery.check({enabled})};
+};
+releaseUpdateService.checkNow=async options=>{
+ const [stable,enhanced]=await Promise.all([stableCheck(options),previewDiscovery.check({enabled:await releaseUpdateService.automaticChecksEnabled(),force:options?.force!==false})]);
+ return {...stable,enhanced};
+};
 
 module.exports = releaseUpdateService;
 module.exports.ReleaseUpdateService = ReleaseUpdateService;
