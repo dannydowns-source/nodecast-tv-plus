@@ -252,7 +252,9 @@ function idTokenClaims(idToken) {
  */
 async function configureOidcStrategy(resolveSignIn) {
     if (!process.env.OIDC_ISSUER_URL || !process.env.OIDC_CLIENT_ID || !process.env.OIDC_CLIENT_SECRET) {
-        console.warn('OIDC configuration missing - SSO disabled');
+        const partial = ['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET'].some(name => process.env[name]);
+        if (partial) console.warn('OIDC configuration incomplete - SSO disabled');
+        else console.log('SSO disabled (optional; not configured).');
         return false;
     }
 

@@ -1,6 +1,7 @@
 const express = require('express');
 const compression = require('compression');
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
+require('./config/windowsSecrets').provisionWindowsSecrets();
 const path = require('path');
 const passport = require('passport');
 const syncService = require('./services/syncService');
