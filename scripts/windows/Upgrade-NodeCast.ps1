@@ -16,7 +16,15 @@ function Wait-NodeCastStopped {
  do {
   $running=(Get-ScheduledTask -TaskName $task).State -eq 'Running'
   $listener=Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue
-  if(!$running -and !$listener){return}
+  $owned=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
+   $_.CommandLine -and $_.CommandLine.IndexOf((Join-Path $app 'server\index.js'),[StringComparison]::OrdinalIgnoreCase) -ge 0
+  })
+  if(!$running -and $owned.Count -gt 0){
+   foreach($process in $owned){
+    Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+   }
+  }
+  if(!$running -and !$listener -and $owned.Count -eq 0){return}
   Start-Sleep -Milliseconds 500
  } while([DateTime]::UtcNow -lt $deadline)
  throw "NodeCast port $($config.port) is still in use. Close any manually started NodeCast server and retry."
@@ -55,6 +63,9 @@ try {
 }finally{Pop-Location}
 $expectedBuild=(Get-Content -Raw (Join-Path $stage 'public/enhanced-build.json') | ConvertFrom-Json).build
 if(!$expectedBuild){throw 'Build identifier missing from staged application.'}
+# Repair legacy task actions that omitted a process-scoped execution policy.
+$action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $app 'scripts/windows/Start-NodeCast.ps1')+'"') -WorkingDirectory $app
+Set-ScheduledTask -TaskName $task -Action $action | Out-Null
 Stop-ScheduledTask -TaskName $task
 try{Wait-NodeCastStopped}catch{Start-ScheduledTask -TaskName $task;throw}
 Set-Location $root
