@@ -792,6 +792,10 @@ class SettingsPage {
         const automaticToggle = document.getElementById('setting-automatic-update-checks');
         if (!currentVersion || !latestVersion || !lastChecked || !badge || !message || !releaseLink) return;
 
+        if(status.enhanced){
+            const e=status.enhanced;
+            status={...status,...e,currentVersion:e.currentBuild||status.currentVersion,latestVersion:e.build||null,releaseUrl:e.releaseUrl||null};
+        }
         currentVersion.textContent = status.currentVersion || currentVersion.textContent || 'Unknown';
         latestVersion.textContent = status.latestVersion || 'Not checked';
         lastChecked.textContent = status.lastCheckedAt
@@ -806,13 +810,14 @@ class SettingsPage {
             'update-available': {
                 badge: 'Update available',
                 message: status.latestVersion
-                    ? `NodeCast TV Plus ${status.latestVersion} is available.`
+                    ? `NodeCast Enhanced build ${status.latestVersion} is available.`
                     : 'A newer stable release is available.'
             },
             'up-to-date': {
                 badge: 'Up to date',
-                message: 'This installation is running the latest stable release.'
+                message: 'This installation is running the latest known release.'
             },
+            'unknown-build': {badge:'Build not comparable',message:'The installed build was not found in the recent release list. No automatic upgrade is recommended.'},
             disabled: {
                 badge: 'Automatic checks off',
                 message: 'Use Check for updates whenever you want to check manually.'
@@ -837,7 +842,7 @@ class SettingsPage {
             message.textContent += ' The latest attempt failed, so the last successful result is shown.';
         }
 
-        if (typeof status.releaseUrl === 'string' && status.releaseUrl.startsWith('https://github.com/MikaelKW/nodecast-tv-plus/releases/tag/')) {
+        if (typeof status.releaseUrl === 'string' && (/^https:\/\/github\.com\/dannydowns-source\/nodecast-tv-plus\/releases\/tag\/enhanced-preview-[a-f0-9]{12}$/.test(status.releaseUrl) || status.releaseUrl.startsWith('https://github.com/MikaelKW/nodecast-tv-plus/releases/tag/'))) {
             releaseLink.href = status.releaseUrl;
             releaseLink.textContent = status.updateAvailable ? 'View release' : 'View current release';
             releaseLink.classList.remove('hidden');
