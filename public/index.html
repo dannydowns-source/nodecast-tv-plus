@@ -12,7 +12,7 @@
   <meta name="description" content="Stream live TV, movies, and series with EPG support">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <script src="js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=40">
+  <link rel="stylesheet" href="css/main.css?v=41">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1076,10 +1076,10 @@
 
           <!-- Manage Content Tab -->
           <div id="tab-content" class="tab-content">
-            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><input id="os-user" autocomplete="username" placeholder="Username"><input id="os-password" type="password" autocomplete="current-password" placeholder="Password"><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><label><input type="checkbox" onchange="localStorage.setItem('nodecast-os-auto',String(this.checked))" id="os-auto"> Automatically download matching subtitles (uses quota)</label><button id="os-login" class="btn">Connect</button><button id="os-save" class="btn">Save languages</button><button id="os-disconnect" class="btn">Disconnect</button><p role="status"></p></section>
+            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><p class="hint">Optional subtitle service. Server API configuration is required before connecting your account.</p><input id="os-user" aria-label="OpenSubtitles username" autocomplete="username" placeholder="Username"><input id="os-password" aria-label="OpenSubtitles password" type="password" autocomplete="current-password" placeholder="Password"><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><label><input type="checkbox" onchange="localStorage.setItem('nodecast-os-auto',String(this.checked))" id="os-auto"> Automatically download matching subtitles (uses quota)</label><button id="os-login" class="btn">Connect</button><button id="os-save" class="btn">Save languages</button><button id="os-disconnect" class="btn">Disconnect</button><p role="status"></p></section>
             <section id="trakt-settings" class="settings-section">
               <h3>Trakt Account</h3>
-              <p class="hint">Connect your personal Trakt account. Synchronization is optional and disabled by default.</p>
+              <p class="hint">Connect your personal Trakt account. Synchronization is optional and disabled by default. Server Trakt API credentials must be configured first.</p>
               <a href="https://trakt.tv/activate" target="_blank" rel="noopener noreferrer">Open Trakt activation</a>
               <label><input type="checkbox" id="trakt-sync" disabled> Enable Trakt synchronization</label>
               <button class="btn btn-primary" id="trakt-connect" disabled>Connect Trakt</button>
