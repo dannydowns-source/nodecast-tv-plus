@@ -184,3 +184,8 @@ variants.remember(manualRows[1].sourceChannel,manualStorage);
 assert.equal(variants.group(manualRows,variants.preferences(manualStorage),variants.rules(manualStorage))[0].sourceChannel.id,'manual-b');
 assert.match(fs.readFileSync(path.join(__dirname,'../public/js/components/ChannelList.js'),'utf8'), /channel\.variants\?\.length > 1 \? `<button class="variant-btn/);
 console.log('Acceptance repair checks passed.');
+
+assert.equal(variants.group([makeRow('4K - CTV'),makeRow('CTV HEVC HD')],{},{}).length,1);
+assert.equal(variants.group([makeRow('4K - CTV +1'),makeRow('CTV HD')],{},{}).length,2);
+assert.equal(variants.group([makeRow('4K - CTV'),makeRow('CTV HD',1,'sports','different')],{},{}).length,2);
+console.log('Leading quality tag safeguards passed.');
