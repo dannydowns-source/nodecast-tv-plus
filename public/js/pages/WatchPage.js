@@ -283,7 +283,10 @@ class WatchPage {
             this.recordBrowserPlaybackStarted(this._diagnosticPlayId);
         });
         this.video?.addEventListener('seeked', () => this.scheduleSelectedSubtitleRestore());
-        this.video?.addEventListener('pause', () => this.onPause());
+        this.video?.addEventListener('pause', () => {
+            if (!this.startupRecovery?.switching && !this.video.error) this.cancelStartupRecovery();
+            this.onPause();
+        });
         this.video?.addEventListener('ended', () => this.onEnded());
         this.video?.addEventListener('error', (e) => {
             this.onError(e);
@@ -1195,6 +1198,7 @@ class WatchPage {
             if (!active()) return;
             this.hls?.destroy();
             this.hls = null;
+            state.switching = true;
             this.video.pause();
             this.video.removeAttribute('src');
             this.video.load();
@@ -1491,7 +1495,7 @@ class WatchPage {
     // === Playback Controls ===
 
     togglePlay() {
-        this.cancelStartupRecovery();
+        if (!this.video.paused) this.cancelStartupRecovery();
         if (this.audioRecovery?.togglePendingPlayback()) return;
         if (this.video.paused) {
             this.video.play().catch(console.error);
