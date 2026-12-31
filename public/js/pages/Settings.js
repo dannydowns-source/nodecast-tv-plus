@@ -790,7 +790,7 @@ class SettingsPage {
         const refresh=async()=>{
             try{
                 const s=await API.request('/settings/about/staging');
-                label.textContent=s.state==='verified'?'Checksum verified; publisher authenticity unverified. Installation disabled.':s.state+' · '+Math.round((s.bytes||0)/1048576*10)/10+' MB';
+                label.textContent=s.state==='verified'?(s.authenticity==='verified'?'Checksum and trusted publisher signature verified. Installation disabled.':'Checksum verified; publisher authenticity unverified. Installation disabled.'):s.state+' · '+Math.round((s.bytes||0)/1048576*10)/10+' MB';
                 const busy=['checking','downloading','cancelling','verified'].includes(s.state);
                 start.disabled=busy||release?.state!=='update-available';
                 cancel.disabled=!['checking','downloading','verified'].includes(s.state);
