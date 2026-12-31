@@ -1,0 +1,13 @@
+'use strict';
+const router=require('express').Router();
+const {rateLimit}=require('express-rate-limit');
+const {requireAuth}=require('../auth');
+const accounts=require('../services/traktAccounts').createAccounts();
+router.use(requireAuth);
+router.use(rateLimit({limit:30,windowMs:60000,keyGenerator:req=>String(req.user.id)}));
+const handle=fn=>async(req,res)=>{try{res.json(await fn(req.user.id));}catch(e){res.status([409,429,503].includes(e.status)?e.status:502).json({error:'Trakt request unavailable'});}};
+router.get('/',handle(accounts.status));
+router.post('/connect',handle(accounts.begin));
+router.post('/poll',handle(accounts.poll));
+router.delete('/',handle(accounts.disconnect));
+module.exports=router;
