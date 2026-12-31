@@ -42,7 +42,7 @@ class GuidePage {
         const matches = current && current.type !== 'archive' && String(current.sourceId) === String(channel.sourceId) && String(current.id) === String(channel.id);
         if (this.preview && this.previewActivation === key && matches) {
             this.previewActivation = null;
-            this.app.navigateTo('live');
+            this.openFullscreen();
             return;
         }
         this.previewActivation = null;
@@ -52,6 +52,13 @@ class GuidePage {
         if (this.pendingActivation !== activation) return;
         this.pendingActivation = null;
         if (ok && this.app.currentPage === 'guide') this.previewActivation = key;
+    }
+
+    openFullscreen() {
+        // navigateTo restores the same video node synchronously via hide().
+        // Use the existing player fullscreen API within this user gesture.
+        this.app.navigateTo('live');
+        if (this.app.currentPage === 'live') this.app.player?.toggleFullscreen?.();
     }
 
     async playPreview(channel) {
@@ -93,11 +100,11 @@ class GuidePage {
         const expand = document.createElement('button');
         expand.type = 'button';
         expand.className = 'epg-preview-expand';
-        expand.setAttribute('aria-label', 'Open Live TV');
+        expand.setAttribute('aria-label', 'Open full screen');
         const hint = document.createElement('span');
-        hint.textContent = 'Open Live TV';
+        hint.textContent = 'Open full screen';
         expand.append(hint);
-        expand.onclick = () => this.app.navigateTo('live');
+        expand.onclick = () => this.openFullscreen();
         slot.append(expand);
         video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block';
     }

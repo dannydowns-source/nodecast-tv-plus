@@ -1,0 +1,31 @@
+name: Premium guide staging validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: premium-guide-staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  guide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run test:guide-preview
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: premium-guide-test-report
+          path: playwright-report/
+          if-no-files-found: ignore

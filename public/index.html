@@ -359,6 +359,7 @@
       <div id="page-guide" class="page">
         <div class="guide-header">
           <h2>TV Guide</h2>
+          <button type="button" id="guide-categories-toggle" class="btn btn-ghost" aria-expanded="false" aria-controls="guide-category-sidebar">Categories</button>
           <div class="guide-controls" aria-label="Guide filters">
             <label><input type="checkbox" id="epg-group-variants"> Group channel versions</label>
             <select id="epg-source-select" class="source-select" aria-label="IPTV source">
@@ -366,6 +367,12 @@
             </select>
             <select aria-label="Channel group" id="epg-group-select" class="source-select">
               <option value="">All Groups</option>
+            </select>
+            <select id="guide-theme" aria-label="TV Guide theme" class="source-select">
+              <option value="system">App theme</option>
+              <option value="midnight">Midnight</option>
+              <option value="slate">Slate</option>
+              <option value="contrast">High contrast</option>
             </select>
             <div class="search-wrapper">
               <input type="text" id="epg-search" placeholder="Search channels..." class="search-input">
@@ -381,10 +388,18 @@
             <button id="guide-next-day" class="btn btn-ghost" aria-label="Next day">+1 day</button>
           </div>
         </div>
-        <div id="epg-grid" class="epg-grid">
-          <div class="empty-state">
-            <p>No EPG data available</p>
-            <p class="hint">Add an EPG source in Settings</p>
+        <div class="epg-guide-body">
+          <aside id="guide-category-sidebar" class="epg-category-sidebar" aria-label="Channel categories" hidden>
+            <label for="guide-category-list">Categories</label>
+            <select id="guide-category-list" size="12" aria-label="Channel category">
+              <option value="">All Groups</option>
+            </select>
+          </aside>
+          <div id="epg-grid" class="epg-grid">
+            <div class="empty-state">
+              <p>No EPG data available</p>
+              <p class="hint">Add an EPG source in Settings</p>
+            </div>
           </div>
         </div>
       </div>

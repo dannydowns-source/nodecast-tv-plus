@@ -11,6 +11,64 @@ class EpgGuide {
         return Math.max(6.67, (Number(viewportWidth) - Number(channelWidth) - 20) / EpgGuide.WINDOW_MINUTES || 0);
     }
 
+    static guideTheme(value) {
+        return ['system', 'midnight', 'slate', 'contrast'].includes(value) ? value : 'system';
+    }
+
+    static isSportsGroup(value) {
+        // The current guide response does not carry reliable programme genres.
+        // Only label a provider's explicitly sports-named group, not an individual event.
+        return /\bsports?\b/i.test(String(value || ''));
+    }
+
+    readGuidePreference(key) {
+        try { return localStorage.getItem(key); } catch { return null; }
+    }
+
+    saveGuidePreference(key, value) {
+        try { localStorage.setItem(key, value); } catch { /* storage may be disabled */ }
+    }
+
+    setGuideTheme(value) {
+        const theme = EpgGuide.guideTheme(value);
+        if (this.guidePage) this.guidePage.dataset.guideTheme = theme;
+        if (this.themeSelect) this.themeSelect.value = theme;
+        this.saveGuidePreference('nodecast.guideTheme', theme);
+    }
+
+    setCategorySidebar(expanded, rerender = true) {
+        this.categoryExpanded = Boolean(expanded);
+        if (!this.categorySidebar || !this.categoryToggle) return;
+        if (!expanded && this.categorySidebar.contains(document.activeElement)) this.categoryToggle.focus();
+        this.categorySidebar.hidden = !expanded;
+        this.categoryToggle.setAttribute('aria-expanded', String(Boolean(expanded)));
+        if (this.groupSelect) this.groupSelect.hidden = Boolean(expanded);
+        this.saveGuidePreference('nodecast.guideCategoriesExpanded', String(Boolean(expanded)));
+        if (rerender && this.fullEpgLoaded) this.render();
+    }
+
+    setGuideCategory(value) {
+        if (value === this.selectedGroup) return;
+        this.selectedGroup = value;
+        // Choosing a group must not retain the old group's virtual scroll offset.
+        if (this.scrollContainer) this.scrollContainer.scrollTop = 0;
+        this.selection = null;
+        this.render();
+    }
+
+    syncCategorySidebar(groups, hasFavorites) {
+        const key = JSON.stringify([groups, hasFavorites]);
+        if (this.categoryList && this.categoryListKey !== key) {
+            const options = (hasFavorites ? [new Option('Favorites', 'Favorites')] : []);
+            options.push(new Option('All Groups', ''));
+            for (const group of groups) options.push(new Option(group, group));
+            this.categoryList.replaceChildren();
+            for (const option of options) this.categoryList.add(option);
+            this.categoryListKey = key;
+        }
+        if (this.categoryList) this.categoryList.value = this.selectedGroup;
+    }
+
     constructor() {
         this.container = document.getElementById('epg-grid');
         this.dateDisplay = document.getElementById('guide-date');
@@ -18,6 +76,11 @@ class EpgGuide {
         this.nextBtn = document.getElementById('guide-next');
         this.groupSelect = document.getElementById('epg-group-select');
         this.sourceSelect = document.getElementById('epg-source-select');
+        this.guidePage = document.getElementById('page-guide');
+        this.categoryToggle = document.getElementById('guide-categories-toggle');
+        this.categorySidebar = document.getElementById('guide-category-sidebar');
+        this.categoryList = document.getElementById('guide-category-list');
+        this.themeSelect = document.getElementById('guide-theme');
         this.selectedSource = '';
         this.groupVariants = localStorage.getItem('nodecast.guideGrouping') === 'true';
         const groupingToggle = document.getElementById('epg-group-variants');
@@ -85,10 +148,27 @@ class EpgGuide {
         });
 
         // Group filter change
-        this.groupSelect?.addEventListener('change', () => {
-            this.selectedGroup = this.groupSelect.value;
-            this.render();
+        this.groupSelect?.addEventListener('change', () => this.setGuideCategory(this.groupSelect.value));
+        this.categoryList?.addEventListener('change', () => this.setGuideCategory(this.categoryList.value));
+        this.categoryToggle?.addEventListener('click', () => {
+            const open = !this.categoryExpanded;
+            this.setCategorySidebar(open);
+            if (open) this.categoryList?.focus();
         });
+        this.categoryList?.addEventListener('keydown', e => {
+            if (e.key === 'Escape' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                this.setCategorySidebar(false);
+                this.categoryToggle?.focus();
+            } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                e.preventDefault();
+                if (this.filteredChannels.length && this.startTime) this.focusGuideRow(0, this.startTime.getTime());
+            }
+        });
+        const savedCategories = this.readGuidePreference('nodecast.guideCategoriesExpanded');
+        this.setCategorySidebar(savedCategories === null ? Boolean(window.matchMedia?.('(min-width: 1100px)').matches) : savedCategories === 'true', false);
+        this.themeSelect?.addEventListener('change', () => this.setGuideTheme(this.themeSelect.value));
+        this.setGuideTheme(this.readGuidePreference('nodecast.guideTheme'));
 
         // Search input
         if (this.searchInput) {
@@ -494,7 +574,7 @@ class EpgGuide {
         const hasFavorites = scopedChannels.some(m => this.favorites.has(`${m.sourceChannel.sourceId}:${m.sourceChannel.id}`));
 
         // Only rebuild dropdown if groups have changed (performance optimization)
-        const groupsKey = groups.join('|') + (hasFavorites ? '|FAV' : '');
+        const groupsKey = JSON.stringify([groups, hasFavorites]);
         if (this.groupSelect && this._lastGroupsKey !== groupsKey) {
             this._lastGroupsKey = groupsKey;
             const currentValue = this.selectedGroup;
@@ -518,6 +598,8 @@ class EpgGuide {
             this.selectedGroup = ''; // Fallback to 'All Groups'
             if (this.groupSelect) this.groupSelect.value = '';
         }
+
+        this.syncCategorySidebar(groups, hasFavorites);
 
         // Store all channels (matched with EPG data) for filtering
         this.allMatchedChannels = allChannels;
@@ -622,6 +704,7 @@ class EpgGuide {
             this.selection = null;
             this.programmePanel.querySelector('#epg-selected-title').textContent = 'No matching channels';
             this.programmePanel.querySelector('#epg-selected-time').textContent = '';
+            if (this.programmePanel.querySelector('#epg-selected-sports')) this.programmePanel.querySelector('#epg-selected-sports').hidden = true;
             this.programmePanel.querySelector('#epg-selected-status').textContent = '';
             this.programmePanel.querySelector('#epg-selected-description').textContent = '';
             this.programmePanel.querySelector('#epg-selected-progress').hidden = true;
@@ -1200,9 +1283,9 @@ class EpgGuide {
     initProgrammePanel() {
         const panel = document.createElement('section');
         panel.className = 'epg-programme-panel';
-        panel.innerHTML = '<div class="epg-programme-copy"><h2 id="epg-selected-title">TV Guide</h2><div class="epg-programme-meta"><p id="epg-selected-time"></p><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden></progress><p role="status" id="epg-selected-status"></p></div><p id="epg-selected-description">Select a programme for details</p><div id="epg-version-actions"></div></div>';
+        panel.innerHTML = '<div class="epg-programme-copy"><h2 id="epg-selected-title">TV Guide</h2><div class="epg-programme-meta"><p id="epg-selected-time"></p><span id="epg-selected-sports" hidden>Sports channel</span><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden></progress><p role="status" id="epg-selected-status"></p></div><p id="epg-selected-description">Select a programme for details</p><div id="epg-version-actions"></div></div>';
         panel.hidden = true;
-        this.container.before(panel);
+        (this.container.closest('.epg-guide-body') || this.container).before(panel);
         this.programmePanel = panel;
     }
     selectEmptyChannel(row) {
@@ -1214,6 +1297,7 @@ class EpgGuide {
         panel.hidden=false;
         panel.querySelector('#epg-selected-title').textContent=channel.name || 'Channel';
         panel.querySelector('#epg-selected-time').textContent='';
+        if (panel.querySelector('#epg-selected-sports')) panel.querySelector('#epg-selected-sports').hidden = !EpgGuide.isSportsGroup(channel.groupTitle);
         panel.querySelector('#epg-selected-status').textContent='No programme information in this window';
         panel.querySelector('#epg-selected-description').textContent='';
         panel.querySelector('#epg-selected-progress').hidden=true;
@@ -1240,6 +1324,7 @@ class EpgGuide {
         panel.querySelector('#epg-selected-title').textContent = data.title || 'Unknown';
         panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' – '+new Date(stop).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
         panel.querySelector('#epg-selected-description').textContent = data.description || 'No description available';
+        if (panel.querySelector('#epg-selected-sports')) panel.querySelector('#epg-selected-sports').hidden = !EpgGuide.isSportsGroup(channel.groupTitle);
         const status = panel.querySelector('#epg-selected-status');
         const replay=this.canReplay(channel,start,stop,now);
         status.textContent = stop <= now ? (replay ? (this.archiveCapability(channel).kind==='advertised'?'Catch-up available':'Catch-up may be available — provider verification required') : 'Past programme — archive unavailable or expired') : start > now ? 'Upcoming programme' : 'On now';

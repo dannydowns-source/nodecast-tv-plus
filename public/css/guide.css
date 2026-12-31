@@ -86,3 +86,30 @@
 #page-guide #epg-more-actions button { display: block; text-align: left; }
 #page-guide .epg-channel-info:focus-within .favorite-btn { opacity: 1; }
 #page-guide .epg-channel-info[tabindex]:focus { box-shadow: inset 0 0 0 2px var(--guide-blue); }
+
+/* Premium guide: keep the preview and programme details above the guide body. */
+#page-guide .epg-guide-body { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; align-items: stretch; }
+#page-guide .epg-category-sidebar { display: flex; flex: 0 0 clamp(148px, 15vw, 232px); flex-direction: column; gap: 7px; padding: 8px 6px 8px 10px; border-right: 1px solid var(--color-border); min-width: 0; background: var(--guide-surface); }
+#page-guide .epg-category-sidebar[hidden], #page-guide #epg-group-select[hidden], #page-guide #epg-selected-sports[hidden] { display: none; }
+#page-guide .epg-category-sidebar label { font-size: .78rem; font-weight: 600; padding: 4px 6px; }
+#page-guide #guide-category-list { flex: 1 1 0; width: 100%; min-height: 0; min-width: 0; border: 0; font: inherit; color: var(--guide-text, var(--color-text-primary)); background: var(--guide-surface); scrollbar-width: thin; }
+#page-guide #guide-category-list option { padding: 9px 7px; font-size: .83rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page-guide #guide-category-list option:checked { font-weight: 700; background: var(--guide-focus); color: var(--guide-focus-ink); }
+#page-guide #guide-categories-toggle[aria-expanded=true] { color: var(--guide-blue); }
+#page-guide .epg-grid { min-width: 0; }
+#page-guide #epg-selected-sports { color: var(--guide-blue); border: 1px solid currentColor; border-radius: 4px; padding: 2px 5px; font-size: .72rem; white-space: nowrap; }
+#page-guide[data-guide-theme=midnight] { --guide-surface: #151c2a; --guide-cell: #222e40; --guide-blue: #88c5fa; --guide-focus: #c8e3ff; --guide-focus-ink: #122234; --guide-text: #e8f1fc; --guide-muted: #b5c6db; --guide-current: #2e4562; --guide-bg: #101622; color-scheme: dark; }
+#page-guide[data-guide-theme=slate] { --guide-surface: #29323a; --guide-cell: #3d4955; --guide-blue: #8ce2d3; --guide-focus: #c8f3eb; --guide-focus-ink: #132b28; --guide-text: #f0f5f9; --guide-muted: #d1dde3; --guide-current: #405d63; --guide-bg: #222a32; color-scheme: dark; }
+#page-guide[data-guide-theme=contrast] { --guide-surface: #060606; --guide-cell: #171717; --guide-blue: #f9df4e; --guide-focus: #fff2a1; --guide-focus-ink: #000; --guide-text: #fff; --guide-muted: #ddd; --guide-current: #474015; --guide-bg: #000; color-scheme: dark; }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) { background: var(--guide-bg); color: var(--guide-text); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.guide-header, .epg-programme-panel, .epg-time-header, .epg-header-corner, .epg-channel-info) { background: var(--guide-surface); color: var(--guide-text); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.epg-program-title, .epg-channel-name) { color: var(--guide-text); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.epg-program-time, .epg-programme-meta, #epg-selected-description) { color: var(--guide-muted); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) .epg-program.current { background: var(--guide-current); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.epg-program[aria-selected=true], .epg-program:focus-visible) { background: var(--guide-focus); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.epg-program[aria-selected=true], .epg-program:focus-visible) :is(.epg-program-title, .epg-program-time) { color: var(--guide-focus-ink); }
+#page-guide[data-guide-theme]:not([data-guide-theme=system]) :is(.guide-header button, .guide-header select, .guide-header input, #epg-version-actions button, #epg-version-actions select) { color: var(--guide-text); background: var(--guide-cell); }
+@media (max-width: 720px) {
+  #page-guide .epg-category-sidebar { flex-basis: 112px; padding: 4px; }
+  #page-guide #guide-category-list option { font-size: .72rem; padding: 7px 4px; }
+}
