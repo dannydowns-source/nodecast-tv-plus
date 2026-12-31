@@ -100,7 +100,12 @@ async function authorizeMediaUrl(value, {
     const url = validateHttpUrl(value, fieldName);
     const sourceUrls = await configuredSourceUrls();
     const signed = verifyMediaSignature(url, token, expiresAt);
-    if (!signed && !await isConfiguredMediaUrl(url, sourceUrls)) throw accessError();
+    const target = new URL(url);
+    const tmdbArtwork = fieldName === 'Image URL' &&
+        target.origin === 'https://image.tmdb.org' &&
+        !target.username && !target.password && !target.search && !target.hash &&
+        /^\/t\/p\/(?:w185|w500|w780)\/[\w.-]+$/.test(target.pathname);
+    if (!signed && !tmdbArtwork && !await isConfiguredMediaUrl(url, sourceUrls)) throw accessError();
     return assertSafeOutboundUrl(url, { fieldName, allowPrivateHosts: sourceUrls });
 }
 
