@@ -284,7 +284,7 @@ class WatchPage {
         });
         this.video?.addEventListener('seeked', () => this.scheduleSelectedSubtitleRestore());
         this.video?.addEventListener('pause', () => {
-            if (!this.startupRecovery?.switching && !this.video.error) this.cancelStartupRecovery();
+            if (!this.startupRecovery?.switching && !this.video.error && this.video.currentTime > 0.5) this.cancelStartupRecovery();
             this.onPause();
         });
         this.video?.addEventListener('ended', () => this.onEnded());
@@ -1152,7 +1152,9 @@ class WatchPage {
             this.updateTranscodeStatus('direct', 'Direct Play');
             this.reportBrowserPlaybackPath(looksLikeHls ? 'native_hls' : 'direct_media', diagnosticPlayId);
             this.video.src = finalUrl;
+            this.armStartupRecovery(url, diagnosticPlayId, 0);
             this.video.play().catch(e => {
+                if (e.name === 'NotAllowedError') this.cancelStartupRecovery(diagnosticPlayId);
                 this.reportBrowserPlaybackFailure(e, diagnosticPlayId);
                 if (e.name !== 'AbortError') console.error('[WatchPage] Autoplay error:', e);
             });
