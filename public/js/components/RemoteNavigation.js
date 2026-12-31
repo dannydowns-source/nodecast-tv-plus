@@ -19,7 +19,7 @@ function cardKey(el){
  return card?JSON.stringify([card.dataset.sourceId,card.dataset.movieId??null,card.dataset.seriesId??null]):null;
 }
 function openMenu(doc){
- for(const [id,trigger] of [['watch-quality-menu','watch-quality-btn'],['watch-captions-menu','watch-captions-btn'],['watch-overflow-menu','watch-overflow'],['player-quality-menu','player-quality-btn'],['player-captions-menu','player-captions-btn']]){
+ for(const [id,trigger] of [['watch-quality-menu','watch-quality-btn'],['watch-captions-menu','watch-captions-btn'],['watch-overflow-menu','watch-overflow'],['player-quality-menu','player-quality-btn'],['player-captions-menu','player-captions-btn'],['player-overflow-menu','btn-overflow']]){
   const menu=doc.getElementById?.(id);
   if(menu&&!menu.classList.contains('hidden')&&menu.getClientRects().length)return {menu,trigger:doc.getElementById(trigger)};
  }
@@ -35,7 +35,7 @@ function handle(e,doc=document){
  }
  if(!e.defaultPrevented&&!e.repeat&&['BrowserBack','GoBack','Escape'].includes(e.key)&&!focused?.closest?.('input,textarea,select,[contenteditable]')){
   const opened=openMenu(doc);
-  if(opened){e.preventDefault();opened.trigger?.click();opened.trigger?.focus();return;}
+  if(opened?.trigger){e.preventDefault();opened.trigger.click();opened.trigger.focus();return;}
   const app=typeof window!=='undefined'?window.app:null;
   if(app?.currentPage==='watch'){const back=doc.getElementById('watch-back-btn');if(back){e.preventDefault();back.click();return;}}
   if(app?.currentPage==='series'){const back=doc.querySelector('.series-back-btn');if(back?.getClientRects().length){e.preventDefault();back.click();return;}}
