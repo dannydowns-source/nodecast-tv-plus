@@ -2,7 +2,13 @@ name: Enhanced prerelease
 on:
   push:
     branches: [nodecast-enhanced/timeshift-foundation]
-    paths: ['.github/workflows/enhanced-prerelease.yml']
+    paths:
+      - '.github/workflows/enhanced-prerelease.yml'
+      - 'android-tv/**'
+      - 'server/**'
+      - 'scripts/**'
+      - 'public/**'
+      - 'package*.json'
   workflow_dispatch:
 permissions:
   contents: read
