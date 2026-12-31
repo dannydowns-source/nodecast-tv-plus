@@ -18,6 +18,9 @@ function cardKey(el){
  const card=el?.closest?.('[data-remote-card]');
  return card?JSON.stringify([card.dataset.sourceId,card.dataset.movieId??null,card.dataset.seriesId??null]):null;
 }
+function canRestore(el){
+ return !!(el?.isConnected&&!el.disabled&&el.tabIndex>=0&&el.getAttribute('aria-disabled')!=='true'&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+}
 function openMenu(doc){
  for(const [id,trigger] of [['watch-quality-menu','watch-quality-btn'],['watch-captions-menu','watch-captions-btn'],['watch-overflow-menu','watch-overflow'],['player-quality-menu','player-quality-btn'],['player-captions-menu','player-captions-btn'],['player-overflow-menu','btn-overflow']]){
   const menu=doc.getElementById?.(id);
@@ -57,16 +60,16 @@ function handle(e,doc=document){
  if(next){next.el.focus({preventScroll:true});next.el.scrollIntoView({block:'nearest',inline:'nearest'});}
  e.preventDefault();
 }
-if(typeof module!=='undefined')module.exports={choose,handle,cardKey,openMenu};
+if(typeof module!=='undefined')module.exports={choose,handle,cardKey,openMenu,canRestore};
 if(typeof document!=='undefined'){
  document.addEventListener('keydown',e=>handle(e),true);
  let lastCard=null,lastControl=null;
  document.addEventListener('focusin',e=>{lastCard=cardKey(e.target);lastControl=e.target.id||null;});
  new MutationObserver(()=>{
   if((!lastCard&&!lastControl)||document.activeElement!==document.body||document.querySelector('dialog[open]'))return;
-  const card=[...document.querySelectorAll('.page.active [data-remote-card]')].find(el=>cardKey(el)===lastCard&&el.getClientRects().length);
+  const card=[...document.querySelectorAll('.page.active [data-remote-card]')].find(el=>cardKey(el)===lastCard&&canRestore(el));
   const control=lastControl&&document.getElementById(lastControl);
-  const target=control?.getClientRects().length&&!control.disabled?control:card;
+  const target=canRestore(control)?control:card;
   target?.focus({preventScroll:true});
  }).observe(document.body,{childList:true,subtree:true});
  if(typeof HTMLDialogElement==='undefined')return;
@@ -74,7 +77,7 @@ if(typeof document!=='undefined'){
  HTMLDialogElement.prototype.showModal=function(){
   const previous=document.activeElement;
   open.call(this);
-  this.addEventListener('close',()=>{if(previous?.isConnected)previous.focus();},{once:true});
+  this.addEventListener('close',()=>{if(canRestore(previous))previous.focus();},{once:true});
  };
 }
 })();
