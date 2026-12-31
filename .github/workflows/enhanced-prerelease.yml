@@ -1,0 +1,68 @@
+name: Enhanced prerelease
+on:
+  push:
+    branches: [nodecast-enhanced/timeshift-foundation]
+    paths: ['.github/workflows/enhanced-prerelease.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p android-tv assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: android-tv/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: choco install innosetup --yes --no-progress
+      - shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
+  publish:
+    needs: [regression, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+      - name: Publish tested build as prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="enhanced-preview-${GITHUB_SHA:0:12}"
+          mv assets/android/app-debug.apk assets/android/NodeCastEnhanced-AndroidTV-debug.apk
+          sha256sum assets/android/*.apk assets/windows/*.exe > assets/SHA256SUMS.txt
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required." assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt
