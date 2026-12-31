@@ -15,9 +15,14 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci --omit=dev
-      - name: Windows media binary inventory and approval
-        run: node scripts/media-release-gate.js windows-media-audit.json
+      - run: npm ci --omit=dev --omit=optional
+      - name: Fetch exact pinned media candidate
+        shell: powershell
+        run: ./scripts/windows/Get-ManagedMedia.ps1
+      - name: Candidate inventory (not an approval)
+        run: node scripts/media-release-gate.js --candidate windows-media-audit.json
+      - name: Mandatory exact binary and licensing approval
+        run: node scripts/media-release-gate.js --installed
       - uses: actions/upload-artifact@v4
         if: always()
         with:

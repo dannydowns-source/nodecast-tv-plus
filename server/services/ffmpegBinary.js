@@ -37,9 +37,27 @@ function resolveManagedMediaPair(directory, approvals) {
     return pair;
 }
 
+function configuredPair(options = {}) {
+    const directory = options.managedDirectory ?? process.env.NODECAST_MANAGED_MEDIA_DIR;
+    if (!directory) return null;
+    const approvals = options.approvals ?? require('../../scripts/media-release-approvals.json').approvals;
+    const pair = resolveManagedMediaPair(directory, approvals);
+    if (!options.approvals) {
+        const pin = require('../../scripts/media-distribution.json');
+        if (pair.ffmpeg.pairId !== pin.pairId) throw new Error('Managed distribution does not match the pinned pair');
+        // Enforce the same compliance evidence at runtime as at installation.
+        const records = ['ffmpeg','ffprobe'].map(kind => approvals.find(a =>
+            a.kind === kind && a.source === 'managed' && a.platform === process.platform + '-' + process.arch &&
+            a.pairId === pin.pairId && a.sha256 === crypto.createHash('sha256').update(fs.readFileSync(pair[kind].path)).digest('hex')));
+        require('../../scripts/media-release-gate').verify(records, approvals);
+    }
+    return pair;
+}
+
 function resolveFFmpegPath(options = {}) {
-    if (options.managedDirectory) {
-        const { path: filename, source } = resolveManagedMediaPair(options.managedDirectory, options.approvals).ffmpeg;
+    const pair = configuredPair(options);
+    if (pair) {
+        const { path: filename, source } = pair.ffmpeg;
         return { path: filename, source };
     }
     const commandAvailable = options.commandAvailable || systemCommandAvailable;
@@ -59,7 +77,21 @@ function resolveFFmpegPath(options = {}) {
     return { path: null, source: 'unavailable' };
 }
 
+function resolveFFprobePath(options = {}) {
+    const pair = configuredPair(options);
+    if (pair) return { path: pair.ffprobe.path, source: pair.ffprobe.source };
+    const commandAvailable = options.commandAvailable || systemCommandAvailable;
+    const loadBundled = options.loadBundled || (() => require('@ffprobe-installer/ffprobe').path);
+    if (commandAvailable('ffprobe')) return { path:'ffprobe', source:'system' };
+    try {
+        const bundledPath = normalizeBundledPath(loadBundled());
+        if (bundledPath) return { path:bundledPath, source:'bundled' };
+    } catch {}
+    return { path:null, source:'unavailable' };
+}
+
 module.exports = {
+    resolveFFprobePath,
     resolveManagedMediaPair,
     normalizeBundledPath,
     resolveFFmpegPath,

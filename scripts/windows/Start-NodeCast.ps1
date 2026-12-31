@@ -4,6 +4,7 @@ $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
 $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
 $env:NODECAST_DATA_DIR=$config.data
 $env:NODECAST_WINDOWS_STARTUP='1'
+$env:NODECAST_MANAGED_MEDIA_DIR=Join-Path $config.app 'media'
 . (Join-Path $PSScriptRoot 'Protect-NodeCastSecrets.ps1')
 $env:NODECAST_WINDOWS_SECRET_DIR=Initialize-NodeCastSecretDirectory $config.data
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)

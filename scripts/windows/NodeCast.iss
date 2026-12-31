@@ -10,6 +10,7 @@ Compression=lzma2
 SolidCompression=yes
 Uninstallable=no
 [Files]
+Source: "..\..\media\*"; DestDir: "{app}\media"; Flags: recursesubdirs createallsubdirs
 Source: "..\..\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs createallsubdirs
 Source: "..\..\public\*"; DestDir: "{app}\public"; Flags: recursesubdirs createallsubdirs
 Source: "..\..\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs

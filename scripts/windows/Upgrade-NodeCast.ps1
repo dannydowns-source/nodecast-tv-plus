@@ -49,7 +49,8 @@ function Wait-NodeCastHealthy([string]$ExpectedBuild) {
  throw "Upgraded server did not become healthy. Check $root\server-startup.log."
 }
 New-Item -ItemType Directory $stage | Out-Null
-foreach($name in @('server','public','scripts','package.json','package-lock.json')){
+try {
+foreach($name in @('server','public','scripts','media','package.json','package-lock.json')){
  Copy-Item -LiteralPath (Join-Path $source $name) -Destination $stage -Recurse
 }
 if(Test-Path -LiteralPath (Join-Path $app '.env') -PathType Leaf){
@@ -57,15 +58,14 @@ if(Test-Path -LiteralPath (Join-Path $app '.env') -PathType Leaf){
 }
 Push-Location $stage
 try {
- & (Get-Command npm.cmd).Source ci --omit=dev
+ & (Get-Command npm.cmd).Source ci --omit=dev --omit=optional
  if($LASTEXITCODE -ne 0){throw 'Dependency installation failed.'}
  & $config.node -e "require('better-sqlite3')(':memory:').close()"
  if($LASTEXITCODE -ne 0){throw 'SQLite check failed.'}
  & $config.node scripts/media-release-gate.js --installed
  if($LASTEXITCODE -ne 0){throw 'Media binary approval failed; installation or upgrade stopped before starting the new application.'}
- & $config.node -e "const p=require('ffmpeg-static');if(!p)process.exit(1);process.exit(require('child_process').spawnSync(p,['-version']).status===0?0:1)"
- if($LASTEXITCODE -ne 0){throw 'FFmpeg check failed.'}
 }finally{Pop-Location}
+} catch {Remove-Item -LiteralPath $stage -Recurse -Force;throw}
 $expectedBuild=(Get-Content -Raw (Join-Path $stage 'public/enhanced-build.json') | ConvertFrom-Json).build
 if(!$expectedBuild){throw 'Build identifier missing from staged application.'}
 # Repair legacy task actions that omitted a process-scoped execution policy.

@@ -26,14 +26,20 @@ function inspect(kind, source, filename, platform = process.platform + '-' + pro
 }
 
 function verify(records, approvals, evidenceRoot = root) {
-    if (!Array.isArray(records) || !records.some(r => r.kind === 'ffmpeg' && r.source === 'npm') || !records.some(r => r.kind === 'ffprobe' && r.source === 'npm')) throw new Error('Both npm binary candidates are required');
+    const managed = Array.isArray(records) && records.some(r => r?.source === 'managed');
+    if (managed) {
+        if (records.length !== 2 || !['ffmpeg','ffprobe'].every(kind => records.some(r =>
+            r?.kind === kind && r.source === 'managed' && r.platform === 'win32-x64')) ||
+            !useful(records[0]?.pairId) || records[0].pairId !== records[1]?.pairId) throw new Error('Both matching managed media binaries are required');
+    } else if (!Array.isArray(records) || !records.some(r => r?.kind === 'ffmpeg' && r.source === 'npm') || !records.some(r => r?.kind === 'ffprobe' && r.source === 'npm')) throw new Error('Both npm binary candidates are required');
     if (!Array.isArray(approvals)) throw new Error('Invalid approval manifest');
     for (const record of records) {
         if (!hex.test(record.sha256) || !useful(record.version) || !useful(record.configuration)) throw new Error('Invalid binary inventory');
         if (/(?:^|\s)--enable-nonfree(?:\s|$)/.test(record.configuration)) throw new Error(`Nonfree build rejected: ${record.kind}`);
-        const matches = approvals.filter(entry => ['kind','source','platform','sha256','version','configuration'].every(key => entry[key] === record[key]));
+        const matches = approvals.filter(entry => ['kind','source','platform','sha256','version','configuration',...(managed ? ['pairId'] : [])].every(key => entry[key] === record[key]));
         if (matches.length !== 1) throw new Error(`Unapproved exact binary: ${record.kind} (${record.source}, ${record.platform}, ${record.sha256})`);
         const approval = matches[0];
+        if (managed && (!/(?:^|\s)--enable-gpl(?:\s|$)/.test(record.configuration) || !approval.license?.startsWith('GPL-'))) throw new Error('Managed GPL configuration required');
         if (!['GPL-2.0-or-later','GPL-3.0-or-later','LGPL-2.1-or-later','LGPL-3.0-or-later'].includes(approval.license) || !useful(approval.origin) || !useful(approval.correspondingSource) || !useful(approval.buildInstructions) || !useful(approval.reviewedBy)) throw new Error(`Incomplete compliance approval: ${record.kind}`);
         if (!Array.isArray(approval.evidence) || !approval.evidence.length) throw new Error(`Missing compliance evidence: ${record.kind}`);
         for (const evidence of approval.evidence) {
@@ -47,20 +53,22 @@ function verify(records, approvals, evidenceRoot = root) {
 }
 
 function windowsInventory(approvals = null) {
-    if (process.platform !== 'win32') throw new Error('Windows audit must run on Windows');
-    const platform = process.platform + '-' + process.arch;
-    const records = [inspect('ffmpeg','npm',require('ffmpeg-static'),platform,approvals), inspect('ffprobe','npm',require('@ffprobe-installer/ffprobe').path,platform,approvals)];
-    // Check the first system executable too, because the application currently
-    // prefers system binaries over npm binaries when they are available.
-    for (const kind of ['ffmpeg', 'ffprobe']) {
-        const found = spawnSync('where.exe', [kind + '.exe'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-        if (found.status === 1) continue;
-        if (found.status !== 0) throw new Error(`Unable to resolve system ${kind}`);
-        const file = found.stdout.split(/\r?\n/).find(Boolean);
-        if (!file) throw new Error(`Missing resolved system ${kind}`);
-        records.push(inspect(kind,'system',file,platform,approvals));
+    if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Managed Windows audit requires Windows x64');
+    const pin = require('./media-distribution.json');
+    const directory = path.join(root,'media');
+    if (approvals) {
+        // Confirm the pinned pair and its evidence before running either binary.
+        const pair = require('../server/services/ffmpegBinary').resolveManagedMediaPair(directory, approvals);
+        if (pair.ffmpeg.pairId !== pin.pairId) throw new Error('Managed pair differs from distribution pin');
+        const approvedRecords = ['ffmpeg','ffprobe'].map(kind => approvals.find(a =>
+            a.kind === kind && a.source === 'managed' && a.platform === pin.platform &&
+            a.pairId === pin.pairId && a.sha256 === sha256(pair[kind].path)));
+        verify(approvedRecords, approvals);
     }
-    return records;
+    return ['ffmpeg','ffprobe'].map(kind => ({
+        ...inspect(kind,'managed',path.join(directory,kind+'.exe'),pin.platform,approvals),
+        pairId:pin.pairId
+    }));
 }
 
 if (require.main === module) {
@@ -68,11 +76,17 @@ if (require.main === module) {
         const manifest = JSON.parse(fs.readFileSync(path.join(__dirname,'media-release-approvals.json'),'utf8'));
         if (manifest.schema !== 1 || !Array.isArray(manifest.approvals)) throw new Error('Unsupported approval schema');
         const installed = process.argv[2] === '--installed';
+        const candidate = process.argv[2] === '--candidate';
         const records = windowsInventory(installed ? manifest.approvals : null);
-        const report = installed ? null : process.argv[2];
+        const report = installed ? null : candidate ? process.argv[3] : process.argv[2];
         if (report) fs.writeFileSync(report, JSON.stringify({ schema: 1, records }, null, 2) + '\n');
-        verify(records, manifest.approvals);
-        console.log('Exact Windows media binary approval gate passed.');
+        if (candidate) {
+            if (!report) throw new Error('Candidate inventory requires an output path');
+            console.log('Candidate inventory only; not approved for release.');
+        } else {
+            verify(records, manifest.approvals);
+            console.log('Exact Windows media binary approval gate passed.');
+        }
     } catch (error) {
         console.error('Media release gate blocked: ' + error.message);
         process.exitCode = 1;

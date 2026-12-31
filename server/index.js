@@ -92,54 +92,14 @@ app.use(passport.session());
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-// FFMPEG Configuration (optional - for transcoding support)
-// Priority: 1. System FFmpeg (better Docker DNS support), 2. ffmpeg-static npm package
-const { execSync } = require('child_process');
-const { resolveFFmpegPath } = require('./services/ffmpegBinary');
-
-function findFFmpeg() {
-    const resolved = resolveFFmpegPath();
-    if (resolved.source === 'system') {
-        console.log('FFmpeg binary configured at: ffmpeg (system)');
-        return resolved.path;
-    }
-    if (resolved.source === 'bundled') {
-        console.log('FFmpeg binary configured at:', resolved.path);
-        return resolved.path;
-    }
-
-    console.warn('FFmpeg not available - transcoding/remuxing will be disabled.');
-    console.warn('Install FFmpeg via your package manager or npm install ffmpeg-static');
-    return null;
+// Managed Windows installs resolve the exact approved pair; development and
+// non-Windows deployments retain the existing system/npm compatibility paths.
+const { resolveFFmpegPath, resolveFFprobePath } = require('./services/ffmpegBinary');
+for (const [kind, resolved] of [['ffmpeg', resolveFFmpegPath()], ['ffprobe', resolveFFprobePath()]]) {
+    app.locals[kind + 'Path'] = resolved.path;
+    if (resolved.path) console.log(kind + ' binary configured (' + resolved.source + ')');
+    else console.warn(kind + ' unavailable; media functions may be limited');
 }
-
-function findFFprobe() {
-    // Try system ffprobe first
-    try {
-        execSync('ffprobe -version', { stdio: 'ignore' });
-        console.log('FFprobe binary configured at: ffprobe (system)');
-        return 'ffprobe';
-    } catch (e) {
-        // Not found in system
-    }
-
-    // Try @ffprobe-installer/ffprobe package
-    try {
-        const ffprobePath = require('@ffprobe-installer/ffprobe').path;
-        if (ffprobePath) {
-            console.log('FFprobe binary configured at:', ffprobePath);
-            return ffprobePath;
-        }
-    } catch (err) {
-        // Package not available
-    }
-
-    console.warn('FFprobe not available - auto transcode will fallback to always transcode');
-    return null;
-}
-
-app.locals.ffmpegPath = findFFmpeg();
-app.locals.ffprobePath = findFFprobe();
 
 // Dynamic services loader - collects exports from files in ./services
 const fs = require('fs');

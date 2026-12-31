@@ -70,7 +70,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci --omit=dev
+      - run: npm ci --omit=dev --omit=optional
       - run: node scripts/health-check-test.js
       - name: Test private Windows authentication secret ACL
         shell: powershell
@@ -83,6 +83,39 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+      - name: Fetch exact pinned media candidate
+        shell: powershell
+        run: ./scripts/windows/Get-ManagedMedia.ps1
+      - name: Inventory pinned candidate (not an approval)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force media-audit | Out-Null
+          Copy-Item scripts/media-release-approvals.json media-audit/media-release-approvals.json
+          Copy-Item scripts/media-distribution.json media-audit/media-distribution.json
+          node scripts/media-release-gate.js --candidate media-audit/windows-media-audit.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem media -File | Where-Object Extension -ne '.exe' | Copy-Item -Destination media-audit
+      - name: Exercise pinned media pair (HEVC 4K/Main10 and HLS)
+        shell: pwsh
+        run: |
+          $media=(Resolve-Path media).Path
+          $env:PATH=$media+';'+$env:PATH
+          foreach($name in @('ffmpeg','ffprobe')){
+            $resolved=(Get-Command ($name+'.exe') -ErrorAction Stop).Source
+            if($resolved -ne (Join-Path $media ($name+'.exe'))){throw "Unexpected media tool: $resolved"}
+          }
+          node scripts/timeshift-native-ffmpeg-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/timeshift-ffmpeg-integration-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Mandatory exact binary and licensing approval
+        run: node scripts/media-release-gate.js --installed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-media-audit
+          path: media-audit/
+          if-no-files-found: error
       - run: choco install innosetup --yes --no-progress
       - shell: pwsh
         run: |
@@ -91,19 +124,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Windows media binary inventory and approval
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force media-audit | Out-Null
-          Copy-Item scripts/media-release-approvals.json media-audit/media-release-approvals.json
-          node scripts/media-release-gate.js media-audit/windows-media-audit.json
-          exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-media-audit
-          path: media-audit/
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: windows

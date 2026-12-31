@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "distribution": "BtbN FFmpeg-Builds GPL static Windows x64",
+  "platform": "win32-x64",
+  "pairId": "btbn-2026-12-31-12-43-n8.1.4-54-gc9f829d653-win64-gpl",
+  "archive": "ffmpeg-n8.1.4-54-gc9f829d653-win64-gpl-8.1.zip",
+  "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-31-12-43/ffmpeg-n8.1.4-54-gc9f829d653-win64-gpl-8.1.zip",
+  "sha256": "57b3db55624050c9979c266d78de30f70be28c71df26b1fe5b0155c0d1618b0f",
+  "ffmpegCommit": "c9f829d6537c35a5754b54464cc884e3ad4b69ac",
+  "buildRecipeCommit": "f9657781b2b015692f7de1cbb54cb5a8301eb323"
+}

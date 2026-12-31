@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const {
     resolveManagedMediaPair,
     normalizeBundledPath,
-    resolveFFmpegPath
+    resolveFFmpegPath,
+    resolveFFprobePath
 } = require('../server/services/ffmpegBinary');
 
 let bundledLoads = 0;
@@ -57,12 +58,15 @@ try {
     });
     const pair = resolveManagedMediaPair(dir, approvals);
     assert.equal(pair.ffmpeg.pairId, pair.ffprobe.pairId);
+    assert.equal(resolveFFprobePath({managedDirectory:dir,approvals,commandAvailable:()=>{throw new Error('unexpected fallback');}}).path, pair.ffprobe.path);
+    assert.equal(resolveFFprobePath({commandAvailable:command=>command==='ffprobe'}).path,'ffprobe');
     assert.equal(resolveFFmpegPath({managedDirectory: dir, approvals, commandAvailable: () => { throw new Error('unexpected fallback'); }}).source, 'managed');
     assert.throws(() => resolveManagedMediaPair(dir, []), /Unapproved/);
     assert.throws(() => resolveManagedMediaPair(dir, [approvals[0], {...approvals[1], pairId: 'other'}]), /mismatch/);
     assert.throws(() => resolveManagedMediaPair('relative', approvals), /Invalid/);
     fs.appendFileSync(path.join(dir, 'ffprobe.exe'), 'tampered');
     assert.throws(() => resolveFFmpegPath({managedDirectory: dir, approvals}), /Unapproved/);
+    assert.throws(() => resolveFFprobePath({managedDirectory: dir, approvals}), /Unapproved/);
     fs.unlinkSync(path.join(dir, 'ffprobe.exe'));
     assert.throws(() => resolveManagedMediaPair(dir, approvals));
 } finally {

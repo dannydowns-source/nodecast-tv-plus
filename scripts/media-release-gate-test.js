@@ -35,3 +35,14 @@ test('missing, changed or incomplete compliance evidence blocks',()=>fixture((a,
 test('unknown installed binary is rejected before execution',()=>fixture((a,d,f)=>{
     assert.throws(()=>inspect('ffmpeg','npm',f,'win32-x64',a),/before execution/);
 }));
+
+
+test('managed matched pair requires both approved GPL binaries',()=>fixture((a,d)=>{
+    const r=records.map(v=>({...v,source:'managed',pairId:'fixture'}));
+    const approved=a.map(v=>({...v,source:'managed',pairId:'fixture'}));
+    assert.equal(verify(r,approved,d),true);
+    assert.throws(()=>verify([r[0],{...r[1],pairId:'different'}],approved,d),/matching managed/);
+    assert.throws(()=>verify([...r,records[0]],approved,d),/matching managed/);
+    assert.throws(()=>verify(r,[],d),/Unapproved/);
+    assert.throws(()=>verify(r,[{...approved[0],license:'LGPL-2.1-or-later'},approved[1]],d),/Managed GPL/);
+}));
