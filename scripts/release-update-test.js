@@ -245,3 +245,17 @@ run().catch(error => {
  await assert.rejects(stale.start({build,confirm:true}),/eligible/);
  console.log('Update staging concurrency and confirmation tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+{
+ const assert=require('node:assert/strict'),crypto=require('node:crypto');
+ const {verifyAuthenticity}=require('../server/services/enhancedUpdateAuthenticity');
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+ const build='aaaaaaaaaaaa',sha256='b'.repeat(64);
+ const signature=crypto.sign(null,Buffer.from('NodeCastEnhanced-Setup.exe\n'+build+'\n'+sha256+'\n'),privateKey).toString('base64');
+ const args={build,sha256,signature,publicKey:publicKey.export({type:'spki',format:'pem'})};
+ assert.equal(verifyAuthenticity(args),true);
+ assert.equal(verifyAuthenticity({...args,build:'cccccccccccc'}),false);
+ assert.equal(verifyAuthenticity({...args,sha256:'d'.repeat(64)}),false);
+ assert.equal(verifyAuthenticity({...args,publicKey:null}),false);
+ console.log('Installer authenticity signature tests passed');
+}
