@@ -24,8 +24,8 @@ class ChannelVariants {
         const rules = this.rules(storage); delete rules[this.recordId(channel)];
         try { storage.setItem('nodecast.variantRules', JSON.stringify(rules)); } catch {}
     }
-    static key(c) {
-        const rule = this.rules()[this.recordId(c)];
+    static key(c, rules = this.rules()) {
+        const rule = rules[this.recordId(c)];
         return rule?.separate ? this.recordId(c) : rule?.merge || this.baseKey(c);
     }
     static baseKey(c) {
@@ -39,6 +39,19 @@ class ChannelVariants {
         const prefs = this.preferences(storage);
         prefs[this.key(channel)] = String(channel.id);
         try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); } catch {}
+    }
+    static manage(channel, catalogue, onSave) {
+        const dialog = document.createElement('dialog');
+        const heading = document.createElement('h3'); heading.textContent = 'Manage channel grouping: ' + channel.name;
+        const select = document.createElement('select');
+        select.add(new Option('Choose channel to merge with', ''));
+        const candidates = catalogue.filter(c => String(c.sourceId) === String(channel.sourceId) && String(c.id) !== String(channel.id) && (!c.tvgId || !channel.tvgId || c.tvgId === channel.tvgId));
+        candidates.forEach((c,i)=>select.add(new Option(c.name, String(i))));
+        const button = (label, action) => { const b=document.createElement('button'); b.textContent=label; b.onclick=action; return b; };
+        const finish = () => { dialog.close(); onSave(); };
+        dialog.append(heading, select, button('Merge',()=>{if(select.value!=='' && this.setRule(channel,candidates[Number(select.value)])) finish();}), button('Keep separate',()=>{if(this.setRule(channel,null)) finish();}), button('Restore automatic grouping',()=>{this.clearRule(channel);finish();}), button('Cancel',()=>dialog.close()));
+        dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        document.body.append(dialog); dialog.showModal();
     }
     static alternatives(channel, catalogue, attempted = new Set()) {
         const group = this.group(catalogue.map(sourceChannel => ({sourceChannel})), {})
@@ -54,25 +67,25 @@ class ChannelVariants {
         }
         return own;
     }
-    static group(rows, preferences = this.preferences()) {
+    static group(rows, preferences = this.preferences(), rules = this.rules()) {
         const buckets = new Map();
         for (const row of rows) {
             const c = row.sourceChannel;
             const identity = this.identity(c.name);
-            const key = this.key(c);
+            const key = this.key(c, rules);
             if (!buckets.has(key)) buckets.set(key, []);
             buckets.get(key).push({ row, identity });
         }
         const representatives = new Map();
         const omitted = new Set();
         for (const items of buckets.values()) {
-            const manual = items.some(x=>this.rules()[this.recordId(x.row.sourceChannel)]?.merge);
+            const manual = items.some(x=>rules[this.recordId(x.row.sourceChannel)]?.merge);
             if (items.length < 2 || !items[0].identity.base || (!manual && !items.some(x=>x.identity.tags.length))) continue;
             const signatures = new Set(items.map(x=>x.identity.tags.join('|')));
             if (!manual && signatures.size !== items.length) continue;
             const epgIds = new Set(items.flatMap(x=>[x.row.sourceChannel.tvgId, x.row.epgChannel?.id]).filter(Boolean).map(String));
             if (epgIds.size > 1) continue;
-            const preferred = preferences[this.key(items[0].row.sourceChannel)];
+            const preferred = preferences[this.key(items[0].row.sourceChannel, rules)];
             const primary = items.find(x=>String(x.row.sourceChannel.id) === preferred) || items.find(x=>!x.identity.tags.length) || items[0];
             representatives.set(primary.row, {...primary.row, variants: items.map(x=>x.row.sourceChannel)});
             for (const x of items) if (x !== primary) omitted.add(x.row);
