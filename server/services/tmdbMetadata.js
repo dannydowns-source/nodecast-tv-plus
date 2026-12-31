@@ -5,7 +5,7 @@ const base = 'https://api.themoviedb.org/3';
 const image = (path, size='w500') => typeof path === 'string' && /^\/[A-Za-z0-9_-][\w.-]*\.(?:jpe?g|png|webp)$/i.test(path) ? 'https://image.tmdb.org/t/p/'+size+path : '';
 const normalize = value => String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 function titleParts(value) {
-    const title=String(value||'').replace(/^(?:P\+|PARAMOUNT\+?|AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();
+    const title=String(value||'').replace(/^(?:EN|ENG|ENGLISH|P\+|PARAMOUNT\+?|AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();
     const match=title.match(/\s*\(((?:19|20)\d{2})\)\s*$/);
     return {title:match?title.slice(0,match.index).trim():title,year:match?.[1]||''};
 }
