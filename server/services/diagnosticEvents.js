@@ -10,6 +10,7 @@ const MAX_AGE_MS = 60 * 60 * 1000;
 const TRACE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const EVENT_DOMAIN = Object.freeze({
+    ffmpeg_input: 'playback',
     session_start: 'playback',
     path_selected: 'playback',
     browser_path_selected: 'playback',
@@ -30,6 +31,7 @@ const EVENT_DOMAIN = Object.freeze({
 });
 
 const EVENT_REASONS = Object.freeze({
+    ffmpeg_input: new Set(['http_rejected','input_timeout','container_invalid','range_failed','connection_failed','seek_retry']),
     session_start: new Set(['requested', 'retrying']),
     path_selected: new Set(['video_audio_copy', 'video_copy_audio_encode', 'video_encode_audio_copy', 'video_audio_encode']),
     browser_path_selected: new Set(['direct_hls', 'native_hls', 'direct_media', 'auto_remux', 'forced_remux', 'proxied_hls']),
@@ -50,6 +52,12 @@ const EVENT_REASONS = Object.freeze({
 });
 
 const REASONS = Object.freeze({
+    http_rejected: 'Upstream HTTP request rejected.',
+    input_timeout: 'Upstream input timed out.',
+    container_invalid: 'Input container could not be parsed.',
+    range_failed: 'Input seek or range request failed.',
+    connection_failed: 'Upstream connection failed.',
+    seek_retry: 'Retrying VOD with non-seekable input.',
     requested: 'Playback was requested.',
     playlist_ready: 'A playable playlist is ready.',
     retrying: 'The first connection failed; retrying once.',
