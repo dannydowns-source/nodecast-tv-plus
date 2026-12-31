@@ -1,6 +1,6 @@
 class MovieMetadata {
     static displayTitle(value) {
-        return String(value || '').replace(/^(?:(?:EN|ENG|ENGLISH|P\+|PARAMOUNT\+?|AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*)/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();
+        return String(value || '').replace(/^(?:(?:4K|UHD|FHD|HD|SD|HEVC|RAW|2160P|1080P|720P|EN|ENG|ENGLISH|P\+|PARAMOUNT\+?|AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*)+/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();
     }
     static normalize(movie, response = {}) {
         const info = response?.info || {};
