@@ -173,7 +173,8 @@ class DiagnosticsPanel {
             DiagnosticsPanel.addLine(source, 'Source height: ' + (codec.height ? codec.height + 'p' : 'Unknown'));
             DiagnosticsPanel.addLine(source, 'Configured resolution cap: ' + codec.cap);
             DiagnosticsPanel.addLine(source, 'Server probe recommends transcoding: ' + (codec.serverTranscodeRecommended ? 'Yes' : 'No'));
-            DiagnosticsPanel.addLine(source, 'Source properties are not proof of rendered resolution or hardware decoding.');
+            if (codec.hevcCapability) DiagnosticsPanel.addLine(source, 'Browser HEVC capability: ' + codec.hevcCapability.replaceAll('_', ' '));
+            DiagnosticsPanel.addLine(source, 'Source properties and browser capability hints are not proof of rendered resolution or hardware decoding.');
         }
         const fallback = DiagnosticsPanel.addCard(root, 'Live stream fallback (this device)');
         const fallbackEvents = window.app?.player?.getVariantFallbackEvents?.() || [];

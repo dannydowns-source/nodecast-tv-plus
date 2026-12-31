@@ -255,7 +255,25 @@ class VideoPlayer {
         const cap = this.settings?.maxResolution || '1080p';
         return {video, height: Number.isInteger(height) && height > 0 && height <= 16384 ? height : null,
             cap: ['auto','original','720p','1080p','2160p','4k','480p','360p'].includes(cap) ? cap : 'Other',
-            serverTranscodeRecommended: info.needsTranscode === true};
+            serverTranscodeRecommended: info.needsTranscode === true,
+            hevcCapability: video === 'HEVC' ? this.getHevcCapability(info) : null};
+    }
+
+    getHevcCapability(info) {
+        const profile = info.videoProfile;
+        const level = info.videoLevel;
+        // Only test the known 4:2:0 Main/Main10 profiles; do not guess
+        // a codec string for unknown profiles, tier or constraint flags.
+        const main = profile === 'Main' && info.videoPixelFormat === 'yuv420p';
+        const main10 = profile === 'Main 10' && ['yuv420p10le','yuv420p10be'].includes(info.videoPixelFormat);
+        if ((!main && !main10) || ![30,60,63,90,93,120,123,150,153,156,180,183,186].includes(level)) return 'unknown';
+        const codec = main ? 'hvc1.1.6.L' + level + '.B0' : 'hvc1.2.4.L' + level + '.B0';
+        try {
+            const mime = 'video/mp4; codecs="' + codec + '"';
+            const mse = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported?.(mime);
+            const native = this.video?.canPlayType?.(mime);
+            return mse || native === 'probably' ? 'reported_supported' : 'not_confirmed';
+        } catch (_) { return 'unknown'; }
     }
 
     getLiveBufferSeconds() {

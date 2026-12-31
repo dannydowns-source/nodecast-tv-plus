@@ -175,6 +175,9 @@ function analyzeProbeResult(probeResult, url) {
 
     return {
         video: videoCodec,
+        videoProfile: ['Main', 'Main 10'].includes(videoStream?.profile) ? videoStream.profile : null,
+        videoPixelFormat: ['yuv420p', 'yuv420p10le', 'yuv420p10be'].includes(videoStream?.pix_fmt) ? videoStream.pix_fmt : null,
+        videoLevel: Number.isInteger(videoStream?.level) && videoStream.level > 0 && videoStream.level <= 255 ? videoStream.level : null,
         audio: audioCodec,
         width: videoStream?.width || 0,
         height: videoStream?.height || 0,
