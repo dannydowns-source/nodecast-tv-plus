@@ -59,11 +59,15 @@ public final class MainActivity extends Activity {
         server.setText(getPreferences(0).getString("server",""));root.addView(server);
         EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Pairing code or full fingerprint");
         fingerprint.setText(getPreferences(0).getString("fingerprint",""));root.addView(fingerprint);
-        TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose LAN connection addresses and Android pairing fingerprint. Both devices must be on the same network.");help.setTextColor(0xffc6c7d9);root.addView(help);
+        TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose Android connection details. Both devices must be on the same network.");help.setTextColor(0xffc6c7d9);root.addView(help);
         button(root,"Paste connection details",()->{
             android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             if(clipboard==null||!clipboard.hasPrimaryClip()){status.setText("Copy Android connection details from Windows first.");return;}
-            String details=clipboard.getPrimaryClip().getItemAt(0).coerceToText(this).toString();
+            android.content.ClipData clip=clipboard.getPrimaryClip();
+            if(clip==null||clip.getItemCount()==0){status.setText("Clipboard is empty.");return;}
+            CharSequence value=clip.getItemAt(0).coerceToText(this);
+            if(value==null||value.length()>16384){status.setText("Invalid connection details.");return;}
+            String details=value.toString();
             java.util.regex.Matcher address=java.util.regex.Pattern.compile("(?m)^https://[^\\s]+$").matcher(details);
             java.util.regex.Matcher hash=java.util.regex.Pattern.compile("(?m)^[0-9a-fA-F]{64}$").matcher(details);
             if(!address.find()||!hash.find()){status.setText("Clipboard does not contain Windows connection details.");return;}
@@ -72,7 +76,8 @@ public final class MainActivity extends Activity {
         EditText user=new EditText(this);user.setSingleLine(true);user.setHint("Username");root.addView(user);
         EditText password=new EditText(this);password.setSingleLine(true);password.setHint("Password");password.setInputType(129);root.addView(password);
         button(root,"Sign in",()->{
-            String url=server.getText().toString(),name=user.getText().toString(),secret=password.getText().toString();
+            if(busy)return;
+            String url=server.getText().toString().trim(),name=user.getText().toString(),secret=password.getText().toString();
             String pin=fingerprint.getText().toString().trim();
             String normalized=pin.replace(":","").replace(" ","").replace("-","");
             if(!url.trim().toLowerCase(Locale.ROOT).startsWith("https://")){status.setText("Enter the HTTPS address shown in the Windows tray.");server.requestFocus();return;}
