@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const channel = { id: 1, sourceId: 2 };
 let selections = 0, plays = 0;
-const context = { window: { app: { pages: { guide: { playPreview(c) { assert.equal(c, channel); plays++; } } } } }, console };
+const context = { window: { app: { pages: { guide: { activateChannel(c) { assert.equal(c, channel); plays++; } } } } }, console };
 vm.createContext(context);
 for (const file of ['components/EpgGuide.js', 'pages/Guide.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8'), context);
@@ -189,3 +189,37 @@ assert.equal(variants.group([makeRow('4K - CTV'),makeRow('CTV HEVC HD')],{},{}).
 assert.equal(variants.group([makeRow('4K - CTV +1'),makeRow('CTV HD')],{},{}).length,2);
 assert.equal(variants.group([makeRow('4K - CTV'),makeRow('CTV HD',1,'sports','different')],{},{}).length,2);
 console.log('Leading quality tag safeguards passed.');
+
+(async () => {
+    const calls=[];
+    const app={currentPage:'guide',player:{currentChannel:null},navigateTo(page){calls.push(page);this.currentPage=page;}};
+    const page=new context.window.GuidePage(app);
+    page.preview={};
+    let release;
+    page.playPreview=async c=>{calls.push('preview');await new Promise(resolve=>release=resolve);app.player.currentChannel=c;return true;};
+    const pending=page.activateChannel(channel);
+    await page.activateChannel(channel);
+    assert.deepEqual(calls,['preview']);
+    release();await pending;
+    await page.activateChannel(channel);
+    assert.deepEqual(calls,['preview','live']);
+    app.currentPage='guide';page.preview={};page.playPreview=async()=>false;
+    await page.activateChannel(channel);
+    assert.equal(page.previewActivation,null);
+    assert.equal(app.currentPage,'guide');
+    const sameIdDifferentSource={...channel,sourceId:3};
+    page.playPreview=async c=>{app.player.currentChannel=c;return true;};
+    await page.activateChannel(channel);
+    await page.activateChannel(sameIdDifferentSource);
+    assert.equal(app.currentPage,'guide');
+    await page.activateChannel(sameIdDifferentSource);
+    assert.equal(app.currentPage,'live');
+    console.log('Two-stage guide activation, pending input, failed playback and source identity passed.');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+const windowGuide=Object.create(context.window.EpgGuide.prototype);
+const windowStart=new Date('2026-12-31T18:00:00Z');
+const windowEnd=new Date(windowStart.getTime()+context.window.EpgGuide.WINDOW_MINUTES*60000);
+assert.equal(windowGuide.generateTimeSlots(windowStart,windowEnd).length,4);
+assert.ok(windowGuide.calculateGuideScale(1920,250)>windowGuide.calculateGuideScale(800,250));
+assert.ok(windowGuide.calculateGuideScale(320,250)>=6.67);
+console.log('Two-hour timeline and minimum readable scale passed.');

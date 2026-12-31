@@ -4,6 +4,13 @@
  */
 
 class EpgGuide {
+    static get WINDOW_MINUTES() { return 120; }
+
+    calculateGuideScale(viewportWidth, channelWidth = 250) {
+        // Keep programme text usable on small displays; allow horizontal scrolling there.
+        return Math.max(6.67, (Number(viewportWidth) - Number(channelWidth) - 20) / EpgGuide.WINDOW_MINUTES || 0);
+    }
+
     constructor() {
         this.container = document.getElementById('epg-grid');
         this.dateDisplay = document.getElementById('guide-date');
@@ -65,8 +72,8 @@ class EpgGuide {
     }
 
     init() {
-        this.prevBtn.addEventListener('click', () => this.navigate(-2));
-        this.nextBtn.addEventListener('click', () => this.navigate(2));
+        this.prevBtn.addEventListener('click', () => this.navigate(-EpgGuide.WINDOW_MINUTES / 60));
+        this.nextBtn.addEventListener('click', () => this.navigate(EpgGuide.WINDOW_MINUTES / 60));
         document.getElementById('guide-prev-day')?.addEventListener('click',()=>this.navigate(-24));
         document.getElementById('guide-next-day')?.addEventListener('click',()=>this.navigate(24));
         document.getElementById('guide-today')?.addEventListener('click',()=>this.navigate(-this.timeOffset));
@@ -525,7 +532,8 @@ class EpgGuide {
 
         // Calculate time range and store for batch rendering
         this.startTime = new Date(this.guideStart());
-        this.endTime = new Date(this.startTime.getTime()+86400000);
+        this.endTime = new Date(this.startTime.getTime() + EpgGuide.WINDOW_MINUTES * 60000);
+        this.pixelsPerMinute = this.calculateGuideScale(this.container.clientWidth, this.container.querySelector('.epg-channel-info')?.offsetWidth || 250);
         this.renderedOffset=this.timeOffset;
         this._windowProgrammeCache = new Map();
 
@@ -646,7 +654,7 @@ class EpgGuide {
         if (sidebar && headerCorner) {
             const actualWidth = sidebar.offsetWidth;
             headerCorner.style.width = `${actualWidth}px`;
-            this.epgSpacer.style.width = `${actualWidth + 1440 * this.pixelsPerMinute}px`;
+            this.epgSpacer.style.width = `${actualWidth + EpgGuide.WINDOW_MINUTES * this.pixelsPerMinute}px`;
         }
     }
 
@@ -775,13 +783,13 @@ class EpgGuide {
                 const now = Date.now();
                 if (Date.parse(prog.dataset.start) <= now && now < Date.parse(prog.dataset.stop)) {
                     const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
-                    if (channel) window.app?.pages?.guide?.playPreview(channel);
+                    if (channel) window.app?.pages?.guide?.activateChannel(channel);
                 }
             };
             prog.addEventListener('click', activate);
             prog.addEventListener('keydown', e => {
                 if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault(); activate();
+                    e.preventDefault(); if (e.repeat) return; activate();
                     if (Date.parse(prog.dataset.stop) <= Date.now()) this.programmePanel?.querySelector('#epg-replay')?.focus();
                     return;
                 }
@@ -819,7 +827,7 @@ class EpgGuide {
                     if (next < 0) this.focusProgrammeActions();
                     else if (next < this.filteredChannels.length) this.focusGuideRow(next, this.selection?.time || this.startTime.getTime());
                 }
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.playChannel(row.dataset.channelId,row.dataset.sourceId); }
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) this.activateRowChannel(row); }
             });
             info.addEventListener?.('focus', () => {
                 if (!row.querySelector('.epg-program[data-start]')) this.selectEmptyChannel(row);
@@ -827,11 +835,11 @@ class EpgGuide {
             // Name/Logo click plays channel
             info.querySelector('.epg-channel-name')?.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.playChannel(row.dataset.channelId, row.dataset.sourceId);
+                this.activateRowChannel(row);
             });
             info.querySelector('.epg-channel-logo')?.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.playChannel(row.dataset.channelId, row.dataset.sourceId);
+                this.activateRowChannel(row);
             });
 
             // Favorite click
@@ -845,6 +853,11 @@ class EpgGuide {
                 });
             }
         }
+    }
+
+    activateRowChannel(row) {
+        const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
+        if (channel) return window.app?.pages?.guide?.activateChannel(channel);
     }
 
     isPlayingChannel(channel) {

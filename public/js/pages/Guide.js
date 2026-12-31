@@ -34,19 +34,43 @@ class GuidePage {
         }
     }
 
+    async activateChannel(channel) {
+        if (this.app.currentPage !== 'guide' || !channel) return;
+        const key = JSON.stringify([String(channel.sourceId), String(channel.id)]);
+        if (this.pendingActivation?.key === key) return;
+        const current = this.app.player?.currentChannel;
+        const matches = current && current.type !== 'archive' && String(current.sourceId) === String(channel.sourceId) && String(current.id) === String(channel.id);
+        if (this.preview && this.previewActivation === key && matches) {
+            this.previewActivation = null;
+            this.app.navigateTo('live');
+            return;
+        }
+        this.previewActivation = null;
+        const activation = {key};
+        this.pendingActivation = activation;
+        const ok = await this.playPreview(channel);
+        if (this.pendingActivation !== activation) return;
+        this.pendingActivation = null;
+        if (ok && this.app.currentPage === 'guide') this.previewActivation = key;
+    }
+
     async playPreview(channel) {
         if (this.app.currentPage !== 'guide') return;
         this.mountPreview(true);
         try {
             await this.app.channelList.playChannelRecord(channel);
             this.app.epgGuide?.refreshPlayingRows?.();
+            return true;
         } catch (error) {
             console.error('[TV Guide] Preview playback failed:', error);
+            return false;
         }
     }
 
     async playArchive(channel,archiveRequest,title) {
         if(this.app.currentPage!=='guide')return;
+        this.previewActivation = null;
+        this.pendingActivation = null;
         this.mountPreview(true);
         await this.app.player.play({...channel,type:'archive',name:title||channel.name,archiveRequest},null,{throwOnError:true});
         this.app.epgGuide?.refreshPlayingRows?.();
@@ -79,6 +103,8 @@ class GuidePage {
     }
 
     hide() {
+        this.previewActivation = null;
+        this.pendingActivation = null;
         const preview = this.preview;
         if (!preview) return;
         const {video, marker, slot, style} = preview;
