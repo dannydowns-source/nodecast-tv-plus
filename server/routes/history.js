@@ -43,15 +43,16 @@ router.get('/', limitHistoryReads, (req, res) => {
             name: 'limit',
             defaultValue: 20,
             min: 1,
-            max: 500
+            max: 100
         });
 
+        const offset = parseBoundedInteger(req.query.offset, {name:'offset',defaultValue:0,min:0,max:400});
         const rows = db.prepare(`
             SELECT * FROM watch_history 
             WHERE user_id = ? 
-            ORDER BY updated_at DESC 
-            LIMIT ?
-        `).all(userId, limit);
+            ORDER BY updated_at DESC, id DESC
+            LIMIT ? OFFSET ?
+        `).all(userId, limit, offset);
 
         const history = rows.map(row => ({
             ...row,
