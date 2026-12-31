@@ -320,32 +320,18 @@ class EpgGuide {
         const nowTime = Date.now();
         const nowChannel = this._findEpgChannel(tvgId, channelName, this.nowChannelMap);
         const currentNow = nowChannel ? this.nowByChannel.get(nowChannel.id) : null;
-        if (currentNow
+        const cached = currentNow
             && nowTime >= new Date(currentNow.start).getTime()
-            && nowTime < new Date(currentNow.stop).getTime()) {
-            return {
-                title: currentNow.title,
-                start: currentNow.start,
-                stop: currentNow.stop,
-                description: currentNow.description
-            };
-        }
+            && nowTime < new Date(currentNow.stop).getTime() ? currentNow : null;
+        if (cached && String(cached.description || '').trim()) return cached;
 
         const epgChannel = this._findEpgChannel(tvgId, channelName, this.channelMap);
-        if (!epgChannel) return null;
-
-        const current = (this.programmesByChannel.get(epgChannel.id) || []).find(programme => {
+        const current = epgChannel && (this.programmesByChannel.get(epgChannel.id) || []).find(programme => {
             const start = new Date(programme.start).getTime();
             const stop = new Date(programme.stop).getTime();
             return nowTime >= start && nowTime < stop;
         });
-
-        return current ? {
-            title: current.title,
-            start: current.start,
-            stop: current.stop,
-            description: current.description
-        } : null;
+        return current || cached || null;
     }
 
     _findEpgChannel(tvgId, channelName, channelMap) {
