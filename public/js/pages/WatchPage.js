@@ -1135,6 +1135,16 @@ class WatchPage {
             return;
         }
 
+        // Use browser capabilities only for ordinary automatic VOD playback.
+        if (!forceDirectFallback && settings.autoTranscode && !looksLikeHls && ['movie','series'].includes(this.contentType) && this.vodCompatibilityMode(url,this.currentStreamInfo)) {
+            this.armStartupRecovery(url,diagnosticPlayId,0);
+            const state=this.startupRecovery;
+            if (this.vodCompatibilityMode(url,this.currentStreamInfo)==='encode') state.stage=1;
+            await this.recoverStartup(state);
+            this.setVolumeFromStorage();
+            return;
+        }
+
         // Determine if proxy is needed
         const proxyRequiredDomains = ['pluto.tv'];
         const needsProxy = settings.forceProxy || proxyRequiredDomains.some(domain => url.includes(domain));
@@ -1179,6 +1189,22 @@ class WatchPage {
         const state = {url, playId, stage, start: Number(this.video.currentTime)||0};
         this.startupRecovery = state;
         state.timer = setTimeout(() => void this.recoverStartup(state), stage === 0 ? 10000 : 45000);
+    }
+
+    vodCompatibilityMode(url, info) {
+        const check = this.video?.canPlayType?.bind(this.video);
+        if (!check || !info || info.error) return null;
+        const video = String(info.video || '').toLowerCase();
+        const audio = String(info.audio || '').toLowerCase();
+        const codecs = {h264:'avc1.640028',hevc:'hvc1.1.6.L120.B0',h265:'hvc1.1.6.L120.B0',av1:'av01.0.08M.08',vp9:'vp09.00.10.08'};
+        if (codecs[video] && !check('video/mp4; codecs="'+codecs[video]+'"')) return 'encode';
+        const ext = String(url).split(/[?#]/)[0].match(/\.(mp4|mkv|avi|webm|mov)$/i)?.[1]?.toLowerCase();
+        const mime = {mp4:'video/mp4',mkv:'video/x-matroska',avi:'video/x-msvideo',webm:'video/webm',mov:'video/quicktime'}[ext];
+        if (mime && !check(mime)) return video === 'h264' ? 'copy' : 'encode';
+        if (audio === 'ac3' || audio === 'eac3' || audio === 'dts') {
+            if (!check('audio/mp4; codecs="'+({ac3:'ac-3',eac3:'ec-3',dts:'dtsc'}[audio])+'"')) return video === 'h264' ? 'copy' : 'encode';
+        }
+        return null;
     }
 
     recoverDirectMediaError() {
