@@ -255,6 +255,14 @@ async function resumeAndStallRegressions() {
     assert.equal(silent.loadPositions.length, 4, 'A deliberate pause cancels the live watchdog.');
     assert.equal(silent.video.playCalls, 0);
 
+    for (const event of ['pause', 'seeking']) {
+        const queued = fixture({ monitorLiveProgress: true });
+        assert.equal(queued.mediaError(true), true);
+        queued.video.dispatchEvent(new Event(event));
+        queued.advance(20000);
+        assert.equal(queued.positions.length, 0, 'Queued decoder recovery must respect ' + event);
+    }
+
     const replaced = fixture({ monitorLiveProgress: true });
     replaced.video.dispatchEvent(new Event('playing'));
     replaced.replace();

@@ -109,7 +109,13 @@ class HlsAudioRecovery {
                 }
             } else if (this.stallTimer !== undefined && Math.abs(this.video.currentTime - this.stallPosition) > 0.25) this.cancelStall();
         };
-        this.onPauseOrSeek = () => this.cancelStall();
+        this.onPauseOrSeek = () => {
+            this.cancelStall();
+            // Respect pause/seek before a queued live decoder refresh begins.
+            if (this.monitorLiveProgress && !this.onAttached && this.timer !== undefined) {
+                this.cancelRecovery();
+            }
+        };
         this.onSeeked = () => {
             if (!this.monitorLiveProgress || !this.active()) return;
             this.progressPosition = this.video.currentTime;
