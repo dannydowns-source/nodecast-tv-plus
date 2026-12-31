@@ -2005,7 +2005,7 @@ class ChannelList {
               <div class="channel-name">${this.isFlatMode() && channel.channelNumber !== null && channel.channelNumber !== undefined ? `<span class="channel-number">${this.escapeHtml(String(channel.channelNumber))}</span>` : ''}${this.escapeHtml(channel.name)}</div>
               <div class="channel-program">${this.escapeHtml(this.getProgramInfo(channel) || '')}</div>
             </div>
-            ${channel.variants?.length > 1 ? `<button class="variant-btn btn btn-secondary" aria-label="Other Versions" title="Other Versions">Versions (${channel.variants.length})</button>` : ''}
+            ${channel.variants?.length > 1 ? `<button class="variant-btn btn btn-secondary" aria-label="Other Versions" title="Other Versions">Other Versions (${channel.variants.length})</button>` : ''}
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
@@ -2028,7 +2028,7 @@ class ChannelList {
                 for (const variant of channel.variants) {
                     const button = document.createElement('button');
                     button.className = 'btn btn-secondary';
-                    button.textContent = variant.name;
+                    button.textContent = variant.name + (String(ChannelVariants.preferences()[ChannelVariants.key(variant)]) === String(variant.id) ? ' — Preferred' : '');
                     button.onclick = async () => {
                         ChannelVariants.remember(variant);
                         dialog.close();
