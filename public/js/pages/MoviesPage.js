@@ -25,10 +25,18 @@ class MoviesPage {
         this.favoriteIds = new Set(); // Track favorite movie IDs
         this.showFavoritesOnly = false;
 
+        this.categoryPreferences = new CategoryPreferences('movies');
         this.init();
     }
 
     init() {
+        document.getElementById('movies-manage-categories')?.addEventListener('click', async () => {
+            await this.loadCategories();
+            this.categoryPreferences.open(this.manageableCategories || [], this.sources, async () => {
+                await this.loadCategories();
+                await this.loadMovies();
+            });
+        });
         // Source change handler
         this.sourceSelect?.addEventListener('change', async () => {
             await this.loadCategories();
@@ -153,8 +161,9 @@ class MoviesPage {
 
             if (loadId !== this.categoriesLoadId) return;
 
-            this.categories = categories;
+            this.manageableCategories = categories;
             this.hiddenCategoryIds = hiddenCategoryIds;
+            this.categories = this.categoryPreferences.apply(categories, hiddenCategoryIds);
             this.categorySelect.innerHTML = '<option value="">All Categories</option>';
             this.categories.forEach(c => {
                 const option = document.createElement('option');
