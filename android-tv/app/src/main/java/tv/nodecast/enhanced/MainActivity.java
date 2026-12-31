@@ -2,86 +2,126 @@ package tv.nodecast.enhanced;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.net.Uri;
-import android.view.KeyEvent;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.*;
+import android.view.View;
+import android.net.Uri;
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.ui.PlayerView;
+import org.json.*;
+import java.util.*;
+import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private NodeCastClient client;
     private ExoPlayer player;
     private PlayerView video;
-    private EditText address;
+    private LinearLayout list,root;
     private TextView status;
-    private Uri selected;
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(32,24,32,24);
-        address = new EditText(this);
-        address.setSingleLine(true);
-        address.setHint("HTTPS HLS or media URL");
-        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        layout.addView(address);
-        Button play = new Button(this);
-        play.setText("Play stream");
-        layout.addView(play);
-        status = new TextView(this);
-        status.setText("Enter an authorized HTTPS stream to test playback.");
-        layout.addView(status);
-        video = new PlayerView(this);
-        video.setUseController(true);
-        layout.addView(video,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(layout);
-        address.setId(android.view.View.generateViewId());
-        play.setId(android.view.View.generateViewId());
-        video.setId(android.view.View.generateViewId());
-        address.setNextFocusDownId(play.getId());
-        play.setNextFocusUpId(address.getId());
-        play.setNextFocusDownId(video.getId());
-        video.setNextFocusUpId(play.getId());
-        play.setOnClickListener(v -> {
-            Uri uri=Uri.parse(address.getText().toString().trim());
-            if(!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null){
-                status.setText("A valid HTTPS URL without embedded credentials is required."); return;
-            }
-            selected=uri;
-            startPlayback();
-            video.requestFocus();
-        });
-        address.requestFocus();
+    private JSONObject lease;
+    private String source,cursor;
+    private boolean busy,closed;
+    interface Job {void run() throws Exception;}
+    private void work(Job job){
+        if(busy||closed)return;
+        busy=true;
+        worker.execute(()->{try{job.run();}catch(Exception e){ui(()->status.setText("Request failed: "+e.getMessage()));}finally{ui(()->busy=false);}});
     }
-    private void startPlayback(){
-        if(selected==null)return;
-        if(player==null){
-            player=new ExoPlayer.Builder(this).build();
-            video.setPlayer(player);
-            player.addListener(new androidx.media3.common.Player.Listener(){
-                @Override public void onPlayerError(androidx.media3.common.PlaybackException error){
-                    status.setText("Playback failed ("+error.errorCode+")");
-                }
-                @Override public void onPlaybackStateChanged(int state){
-                    if(state==androidx.media3.common.Player.STATE_READY)status.setText("Ready");
-                    else if(state==androidx.media3.common.Player.STATE_BUFFERING)status.setText("Buffering");
-                    else if(state==androidx.media3.common.Player.STATE_ENDED)status.setText("Ended");
-                }
+    private void ui(Runnable r){runOnUiThread(()->{if(!closed)r.run();});}
+    private Button button(LinearLayout parent,String label,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setFocusable(true);parent.addView(b);b.setOnClickListener(v->action.run());return b;
+    }
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,16,24,16);
+        status=new TextView(this);root.addView(status);setContentView(root);
+        EditText server=new EditText(this);server.setSingleLine(true);server.setHint("HTTPS NodeCast server");
+        server.setText(getPreferences(0).getString("server",""));root.addView(server);
+        EditText user=new EditText(this);user.setSingleLine(true);user.setHint("Username");root.addView(user);
+        EditText password=new EditText(this);password.setSingleLine(true);password.setHint("Password");password.setInputType(129);root.addView(password);
+        button(root,"Sign in",()->{
+            String url=server.getText().toString(),name=user.getText().toString(),secret=password.getText().toString();
+            password.setText("");
+            work(()->{
+                NodeCastClient next=new NodeCastClient(url);next.login(name,secret);
+                JSONArray sources=next.sources();client=next;
+                ui(()->{getPreferences(0).edit().putString("server",url).apply();showBrowser(sources);});
             });
+        });server.requestFocus();
+    }
+    private void showBrowser(JSONArray sources){
+        root.removeAllViews();root.addView(status);status.setText("Select a source or favourite");
+        LinearLayout controls=new LinearLayout(this);root.addView(controls);
+        button(controls,"Favourites",()->work(()->{JSONArray rows=client.favorites();ui(()->showRows(rows,null,true,false));}));
+        ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,2));
+        for(int i=0;i<sources.length();i++){
+            JSONObject s=sources.optJSONObject(i);if(s==null||!s.optBoolean("enabled",true))continue;
+            String id=s.optString("id");button(controls,s.optString("name"),()->load(id,null));
         }
-        player.setMediaItem(MediaItem.fromUri(selected));
-        player.prepare();
-        player.play();
+        controls.getChildAt(0).requestFocus();
+    }
+    private void load(String id,String next){
+        work(()->{JSONObject page=client.channels(id,next);ui(()->{
+            source=id;cursor=page.isNull("nextCursor")?null:page.optString("nextCursor",null);
+            showRows(page.optJSONArray("items"),id,false,next!=null);
+            if(cursor!=null)button(list,"More channels",()->load(source,cursor));
+        });});
+    }
+    private void showRows(JSONArray rows,String id,boolean favorites,boolean append){
+        if(!append)list.removeAllViews();
+        else if(list.getChildCount()>0)list.removeViewAt(list.getChildCount()-1);
+        if(rows==null)return;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+            String sid=favorites?row.optString("sourceId"):id;
+            String item=row.optString(favorites?"streamId":"stream_id");
+            Button b=button(list,row.optString("name"),()->tune(sid,item));
+            b.setOnLongClickListener(v->{work(()->{client.favorite(sid,item,!favorites);ui(()->status.setText(favorites?"Favourite removed":"Favourite added"));});return true;});
+        }
+        if(list.getChildCount()>0)list.getChildAt(0).requestFocus();
+    }
+    private void tune(String sid,String item){
+        work(()->{
+            detach();
+            JSONObject attached=client.attach(sid,item);lease=attached;
+            String path=attached.getString("playlistUrl");
+            java.net.URI uri=client.resolve(path);
+            String cookie=client.cookieHeader(uri);
+            if(cookie.isEmpty())throw new IllegalStateException("Session cookie unavailable");
+            boolean ready=false;
+            for(int i=0;i<30;i++){
+                JSONObject state=(JSONObject)client.request("GET",attached.getString("statusUrl"),null);
+                if(state.optInt("segmentCount")>0){ready=true;break;}
+                Thread.sleep(1000);
+            }
+            // Media3 retries are still needed if the first manifest is warming up.
+            ui(()->{
+                if(player!=null)player.release();
+                DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(Collections.singletonMap("Cookie",cookie));
+                player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+                video.setPlayer(player);
+                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType("application/x-mpegURL").build());
+                player.prepare();player.play();video.requestFocus();status.setText("Playing "+item);
+            });
+        });
+    }
+    private void detach() throws Exception{
+        JSONObject old=lease;lease=null;
+        if(old!=null)client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));
     }
     @Override protected void onStop(){
         if(player!=null){video.setPlayer(null);player.release();player=null;}
+        worker.execute(()->{try{detach();}catch(Exception ignored){}});
         super.onStop();
     }
-    @Override public boolean dispatchKeyEvent(KeyEvent event){
-        if(player!=null && event.getAction()==KeyEvent.ACTION_DOWN && event.getKeyCode()==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){
-            if(player.isPlaying())player.pause();else player.play();
-            return true;
-        }
-        return super.dispatchKeyEvent(event);
-    }
+    @Override protected void onDestroy(){closed=true;handler.removeCallbacksAndMessages(null);worker.shutdown();super.onDestroy();}
 }
