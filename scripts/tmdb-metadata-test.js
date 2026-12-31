@@ -136,3 +136,15 @@ async function testStartupRecovery(){
  p.armStartupRecovery('stream',1,0);const stale=p.startupRecovery;p.cancelStartupRecovery();await p.recoverStartup(stale);assert.equal(modes.length,2);
  p.contentType='channel';p.armStartupRecovery('stream',1,0);assert.equal(p.startupRecovery,null);
 }
+
+{
+ const WatchProgress=require('../public/js/components/WatchProgress');
+ assert.equal(WatchProgress.percent({progress:45,duration:100}),45);
+ assert.equal(WatchProgress.watched({progress:90,duration:100}),true);
+ assert.equal(WatchProgress.watched({progress:89,duration:100}),false);
+ assert.equal(WatchProgress.resume({progress:45,duration:100}),45);
+ assert.equal(WatchProgress.resume({progress:95,duration:100}),0);
+ assert.equal(WatchProgress.watched({data:{manualWatched:true}}),true);
+ assert.notEqual(WatchProgress.key(1,'movie',42),WatchProgress.key(2,'movie',42));
+ assert.notEqual(WatchProgress.key(1,'movie',42),WatchProgress.key(1,'episode',42));
+}
