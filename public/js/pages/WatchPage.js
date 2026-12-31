@@ -1177,7 +1177,7 @@ class WatchPage {
         if (!['movie','series'].includes(this.contentType) || this._diagnosticPlayId !== playId) return;
         const state = {url, playId, stage, start: Number(this.video.currentTime)||0};
         this.startupRecovery = state;
-        state.timer = setTimeout(() => void this.recoverStartup(state), 10000);
+        state.timer = setTimeout(() => void this.recoverStartup(state), stage === 0 ? 10000 : 45000);
     }
 
     async recoverStartup(state) {
