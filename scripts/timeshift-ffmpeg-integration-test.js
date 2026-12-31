@@ -67,6 +67,9 @@ async function main() {
         await mediaToolNetwork.start();
 
         let spawnCount = 0;
+        const diagnostics = [];
+        const version = spawnSync(ffmpegPath, ['-version'], { encoding: 'utf8' });
+        console.log(version.stdout?.split('\n')[0]);
         service = createTimeshiftService({
             getSource: async () => ({ id: 1, type: 'm3u', enabled: true, connectionRevision: 1 }),
             getChannel: async (_sourceId, itemId) => ({ item_id: itemId, stream_url: sourceUrl }),
@@ -81,7 +84,10 @@ async function main() {
             deleteCaptureRecord: () => {},
             spawnTool: (...args) => {
                 spawnCount++;
-                return mediaToolNetwork.spawnMediaTool(...args);
+                const child = mediaToolNetwork.spawnMediaTool(...args);
+                child.stderr?.on('data', chunk => { if (diagnostics.length < 20) diagnostics.push(String(chunk).slice(0, 2000)); });
+                child.once('close', (code, signal) => diagnostics.push(`exit=${code} signal=${signal}`));
+                return child;
             }
         });
         const [a, b] = await Promise.all([
@@ -100,7 +106,7 @@ async function main() {
             if (segments.length >= 3) break;
             await sleep(100);
         } while (Date.now() < deadline);
-        assert.ok(segments.length >= 3, 'The recorder did not publish three real HLS segments.');
+        assert.ok(segments.length >= 3, `The recorder did not publish three real HLS segments. Provider requests: ${JSON.stringify(requests.slice(0,30))}; process: ${diagnostics.join(' ').replace(/https?:\/\/[^\s]+/g, '[test URL]')}`);
         const duration = segments.reduce((sum, segment) => sum + segment.durationMs, 0);
         assert.ok(duration <= 12000, 'The advertised window must fit the configured duration.');
         assert.ok(requests.some(url => url === '/index.m3u8'));
