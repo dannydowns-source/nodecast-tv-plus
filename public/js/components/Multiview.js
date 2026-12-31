@@ -22,15 +22,24 @@
     }
 
     function createTileWatchdog(fail, schedule = setTimeout, cancel = clearTimeout) {
-        let timer = null;
+        let timer = null, generation = 0;
         return {
             arm() {
                 if (timer !== null) return;
-                timer = schedule(() => { timer = null; fail(); }, 25000);
+                const current = ++generation;
+                timer = schedule(() => {
+                    if (current !== generation) return;
+                    timer = null; generation++; fail();
+                }, 25000);
             },
             clear() {
+                generation++;
                 if (timer !== null) cancel(timer);
                 timer = null;
+            },
+            progress() {
+                this.clear();
+                this.arm();
             }
         };
     }
@@ -297,7 +306,7 @@
             const play = () => {
                 if (!disposed) Promise.resolve(video.play()).catch(fail);
             };
-            video.addEventListener('playing', () => { watchdog.clear(); status.textContent = ''; });
+            video.addEventListener('playing', () => { if (!disposed) { watchdog.arm(); status.textContent = ''; } });
             video.addEventListener('waiting', () => {
                 if (disposed) return;
                 status.textContent = 'Buffering…';
@@ -307,7 +316,7 @@
             video.addEventListener('timeupdate', () => {
                 if (!disposed && Math.abs(video.currentTime - lastPosition) > .25) {
                     lastPosition = video.currentTime;
-                    watchdog.clear(); status.textContent = '';
+                    watchdog.progress(); status.textContent = '';
                 }
             });
             video.addEventListener('error', fail);

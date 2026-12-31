@@ -14,6 +14,13 @@ async function run() {
     watchdog.clear();watchdog.clear();assert.equal(cancelled,1);
     watchdog.arm();fire();assert.equal(failed,1);
     watchdog.arm();assert.equal(scheduled,3);watchdog.clear();
+    const queued=[];let silentFailures=0;
+    const silent=createTileWatchdog(()=>silentFailures++,fn=>{queued.push(fn);return queued.length-1;},()=>{});
+    silent.arm();silent.progress();queued[0]();assert.equal(silentFailures,0);
+    silent.arm();assert.equal(queued.length,2);
+    queued[1]();queued[1]();assert.equal(silentFailures,1);
+    silent.arm();silent.clear();queued[2]();assert.equal(silentFailures,1);
+
 
     assert.match(admission(null, 1, 0), /unknown/);
     assert.equal(admission(null, 1, 2), null);
