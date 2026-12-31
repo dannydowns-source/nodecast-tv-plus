@@ -95,8 +95,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          UPDATE_SIGNING_KEY: ${{ secrets.NODECAST_UPDATE_SIGNING_KEY }}
         run: |
           tag="enhanced-preview-${GITHUB_SHA:0:12}"
           mv assets/android/app-debug.apk assets/android/NodeCastEnhanced-AndroidTV-debug.apk
           sha256sum assets/android/*.apk assets/windows/*.exe > assets/SHA256SUMS.txt
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required." assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt
+          set -o pipefail
+          extra=()
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            trap 'rm -f "$key"' EXIT
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+            digest=$(sha256sum assets/windows/NodeCastEnhanced-Setup.exe | cut -d' ' -f1)
+            printf 'NodeCastEnhanced-Setup.exe\n%s\n%s\n' "${GITHUB_SHA:0:12}" "$digest" > assets/installer-signing-message.txt
+            openssl pkeyutl -sign -rawin -inkey "$key" -in assets/installer-signing-message.txt | base64 -w0 > assets/installer-signature.txt
+            test "$(wc -c < assets/installer-signature.txt)" -eq 88
+            extra+=(assets/installer-signature.txt)
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required." assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt "${extra[@]}"
