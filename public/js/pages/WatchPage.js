@@ -2859,7 +2859,7 @@ class WatchPage {
         if (!watchPage?.classList.contains('active')) return;
 
         // Don't handle if typing in input
-        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.defaultPrevented || e.target?.closest?.('input, textarea, select, button, a, [contenteditable], [role="button"], dialog') || document.querySelector('dialog[open]')) return;
 
         switch (e.key) {
             case ' ':
