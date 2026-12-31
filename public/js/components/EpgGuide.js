@@ -9,7 +9,6 @@ class EpgGuide {
         this.dateDisplay = document.getElementById('guide-date');
         this.prevBtn = document.getElementById('guide-prev');
         this.nextBtn = document.getElementById('guide-next');
-        this.nextBtn = document.getElementById('guide-next');
         this.groupSelect = document.getElementById('epg-group-select');
         this.sourceSelect = document.getElementById('epg-source-select');
         this.selectedSource = '';
@@ -37,7 +36,7 @@ class EpgGuide {
 
         // Virtual scrolling properties
         this.filteredChannels = [];
-        this.rowHeight = 60; // Height of each channel row in pixels
+        this.rowHeight = 44; // Height of each channel row in pixels
         this.bufferRows = 5; // Extra rows to render above/below viewport
         this.startTime = null;
         this.endTime = null;
@@ -102,8 +101,31 @@ class EpgGuide {
             }
         });
 
+        document.querySelector('.guide-header')?.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowDown' || !e.target.matches('button')) return;
+            if (!this.filteredChannels.length) return;
+            e.preventDefault();
+            const index = Math.max(0, this.filteredChannels.findIndex(({sourceChannel:c}) =>
+                String(c.id)===this.selection?.id && String(c.sourceId)===this.selection?.sourceId));
+            this.focusGuideRow(index,this.selection?.time || this.startTime.getTime());
+        });
         this.initResizer();
         this.initProgrammePanel();
+        this.programmePanel.addEventListener('keydown', e => {
+            const controls = [...this.programmePanel.querySelectorAll('summary,button:not([disabled]),select:not([disabled])')]
+                .filter(el => !el.closest('details:not([open])') || el.tagName === 'SUMMARY');
+            const index = controls.indexOf(e.target);
+            if (index < 0 || e.target.tagName === 'SELECT') return;
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault(); controls[index+(e.key==='ArrowLeft'?-1:1)]?.focus();
+            }
+            if (e.key === 'ArrowUp') { e.preventDefault(); document.getElementById('guide-today')?.focus(); }
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                const row = this.filteredChannels.findIndex(({sourceChannel:c}) => String(c.id)===this.selection?.id && String(c.sourceId)===this.selection?.sourceId);
+                this.focusGuideRow(Math.max(0,row),this.selection?.time || this.startTime.getTime());
+            }
+        });
     }
 
     /**
@@ -132,6 +154,7 @@ class EpgGuide {
             const newWidth = Math.max(150, Math.min(500, startWidth + diff)); // Min 150px, Max 500px
 
             document.documentElement.style.setProperty('--epg-sidebar-width', `${newWidth}px`);
+            this.syncHeaderCornerWidth();
             this.updateNowIndicator(); // Update line position
         });
 
@@ -423,6 +446,8 @@ class EpgGuide {
 
 
         if (playableChannels.length === 0) {
+            this._guideResizeObserver?.disconnect();
+            this.programmePanel.hidden = !window.app?.pages?.guide?.preview;
             this.container.innerHTML = `
                 <div class="empty-state">
                     <p>No visible channels available</p>
@@ -489,6 +514,12 @@ class EpgGuide {
         this.allMatchedChannels = allChannels;
         this.updateFilteredChannels();
 
+        const oldFocus = this.container.contains(document.activeElement);
+        const oldSelection = this.selection;
+        const oldScrollTop = this.scrollContainer?.scrollTop || 0;
+        const oldScrollLeft = this.scrollContainer?.scrollLeft || 0;
+        const sameWindow = this.renderedOffset === this.timeOffset;
+
         // Calculate time range and store for batch rendering
         this.startTime = new Date(this.guideStart());
         this.endTime = new Date(this.startTime.getTime()+86400000);
@@ -503,10 +534,11 @@ class EpgGuide {
         // Calculate total height for virtual scrolling
         const totalHeight = this.filteredChannels.length * this.rowHeight;
 
+        this._guideResizeObserver?.disconnect();
         // Build HTML structure - header is INSIDE scroll container for natural sync
         this.container.innerHTML = `
       <div class="epg-container" style="position: relative;">
-        <div class="epg-scroll-container" style="overflow: auto; max-height: calc(100vh - 200px);">
+        <div class="epg-scroll-container" >
           <div class="epg-time-header">
             <div class="epg-header-corner"></div>
             <div class="epg-time-slots">
@@ -548,10 +580,16 @@ class EpgGuide {
         // Set up scroll handler for virtual scrolling (debounced for performance)
         this._scrollHandler = this.debounce(() => this.updateVisibleRows(), 16); // ~60fps
         this.scrollContainer.addEventListener('scroll', this._scrollHandler);
+        if (typeof ResizeObserver !== 'undefined') {
+            this._guideResizeObserver = new ResizeObserver(() => this.updateVisibleRows());
+            this._guideResizeObserver.observe(this.scrollContainer);
+        }
 
         // No need for horizontal scroll sync anymore - header is inside scroll container
 
         // Initial render of visible rows
+        this.scrollContainer.scrollTop = oldScrollTop;
+        this.scrollContainer.scrollLeft = sameWindow ? oldScrollLeft : 0;
         this.updateVisibleRows();
 
         // Sync header corner width with actual sidebar width (handles CSS overrides)
@@ -559,6 +597,23 @@ class EpgGuide {
 
         // Add now indicator and set up periodic refresh
         this.updateNowIndicator();
+        const selectedIndex = oldSelection ? this.filteredChannels.findIndex(({sourceChannel:c}) =>
+            String(c.id) === oldSelection.id && String(c.sourceId) === oldSelection.sourceId) : -1;
+        const firstIndex = Math.max(0, Math.floor(this.scrollContainer.scrollTop / this.rowHeight));
+        const index = selectedIndex >= 0 && (oldFocus || this.visibleRows.has(selectedIndex)) ? selectedIndex : Math.min(firstIndex, this.filteredChannels.length - 1);
+        if (index >= 0) {
+            const row = this.visibleRows.get(index);
+            if (row || oldFocus) this.focusGuideRow(index, sameWindow && oldSelection ? oldSelection.time : this.timeOffset === 0 ? Date.now() : this.startTime.getTime(), oldFocus);
+        }
+        if (index < 0) {
+            this.selection = null;
+            this.programmePanel.querySelector('#epg-selected-title').textContent = 'No matching channels';
+            this.programmePanel.querySelector('#epg-selected-time').textContent = '';
+            this.programmePanel.querySelector('#epg-selected-status').textContent = '';
+            this.programmePanel.querySelector('#epg-selected-description').textContent = '';
+            this.programmePanel.querySelector('#epg-selected-progress').hidden = true;
+            this.programmePanel.querySelector('#epg-version-actions').replaceChildren();
+        }
         // Clear any existing interval
         if (this._nowIndicatorInterval) {
             clearInterval(this._nowIndicatorInterval);
@@ -577,6 +632,7 @@ class EpgGuide {
         if (sidebar && headerCorner) {
             const actualWidth = sidebar.offsetWidth;
             headerCorner.style.width = `${actualWidth}px`;
+            this.epgSpacer.style.width = `${actualWidth + 1440 * this.pixelsPerMinute}px`;
         }
     }
 
@@ -655,6 +711,7 @@ class EpgGuide {
         row.dataset.channelId = sourceChannel.id;
         row.dataset.sourceId = sourceChannel.sourceId;
         row.dataset.index = index;
+        row.classList.toggle('playing', this.isPlayingChannel(sourceChannel));
         // Position absolutely for virtual scrolling
         row.style.position = 'absolute';
         row.style.top = `${index * this.rowHeight}px`;
@@ -663,13 +720,15 @@ class EpgGuide {
         row.style.height = `${this.rowHeight}px`;
 
         row.innerHTML = `
-          <div class="epg-channel-info">
+          <div class="epg-channel-info" tabindex="0" role="group" aria-label="${escapeHtml(name || 'Channel')}">
+            <span class="epg-channel-number">${escapeHtml(String(sourceChannel.channelNumber ?? index + 1))}</span>
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}">
               ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
             </button>
             <img class="epg-channel-logo" src="${escapeHtml(logo)}" 
                  alt="" onerror="this.onerror=null;this.src='img/placeholder.png'">
             <span class="epg-channel-name">${escapeHtml(name)}${this.archiveDays(sourceChannel) ? ' <span title="Catch-up may be available" aria-label="Catch-up capability">↶</span>' : ''}</span>
+            <span class="epg-playing-indicator" aria-label="Playing">▶</span>
             <div class="resize-handle"></div>
           </div>
           <div class="epg-programs">
@@ -689,6 +748,7 @@ class EpgGuide {
         row.querySelectorAll('.epg-program').forEach(prog => {
             if (!prog.dataset.start) return;
             prog.tabIndex = 0;
+            prog.setAttribute?.('role','button');
             const select = () => this.selectProgramme(prog, row);
             prog.addEventListener('focus', select);
             const activate = () => {
@@ -701,30 +761,50 @@ class EpgGuide {
             };
             prog.addEventListener('click', activate);
             prog.addEventListener('keydown', e => {
-                if (e.key === 'Enter') { e.preventDefault(); activate(); }
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault(); activate();
+                    if (Date.parse(prog.dataset.stop) <= Date.now()) this.programmePanel?.querySelector('#epg-replay')?.focus();
+                    return;
+                }
+                if (e.key === 'ContextMenu' || e.key === 'Info') {
+                    e.preventDefault(); this.focusProgrammeActions(); return;
+                }
                 if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                     e.preventDefault();
                     const cells = [...row.querySelectorAll('.epg-program[data-start]')];
-                    cells[cells.indexOf(prog)+(e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+                    const target = cells[cells.indexOf(prog)+(e.key === 'ArrowLeft' ? -1 : 1)];
+                    if (target) this.focusCell(target);
+                    else if (e.key === 'ArrowLeft') row.querySelector('.epg-channel-info')?.focus();
+                    else document.getElementById('guide-next')?.focus();
                 }
                 if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                     e.preventDefault();
                     const index = Number(row.dataset.index)+(e.key === 'ArrowUp' ? -1 : 1);
-                    if (index < 0 || index >= this.filteredChannels.length) return;
-                    if (!this.visibleRows.has(index)) {
-                        this.scrollContainer.scrollTop = index*this.rowHeight;
-                        this.updateVisibleRows();
-                    }
-                    const cells = [...(this.visibleRows.get(index)?.querySelectorAll('.epg-program[data-start]') || [])];
-                    const time = Date.parse(prog.dataset.start);
-                    cells.sort((a,b)=>Math.abs(Date.parse(a.dataset.start)-time)-Math.abs(Date.parse(b.dataset.start)-time));
-                    cells[0]?.focus();
+                    if (index < 0) { this.focusProgrammeActions(); return; }
+                    if (index >= this.filteredChannels.length) return;
+                    this.focusGuideRow(index, this.focusTime(prog));
                 }
             });
         });
 
         const info = row.querySelector('.epg-channel-info');
         if (info) {
+            info.addEventListener?.('keydown', e => {
+                if (e.target !== info) return;
+                const index = Number(row.dataset.index);
+                if (e.key === 'ArrowRight') { e.preventDefault(); this.focusGuideRow(index, this.selection?.time || this.startTime.getTime()); }
+                if (e.key === 'ArrowLeft' || e.key === 'ContextMenu') { e.preventDefault(); this.focusProgrammeActions(); }
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    const next = index + (e.key === 'ArrowUp' ? -1 : 1);
+                    if (next < 0) this.focusProgrammeActions();
+                    else if (next < this.filteredChannels.length) this.focusGuideRow(next, this.selection?.time || this.startTime.getTime());
+                }
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.playChannel(row.dataset.channelId,row.dataset.sourceId); }
+            });
+            info.addEventListener?.('focus', () => {
+                if (!row.querySelector('.epg-program[data-start]')) this.selectEmptyChannel(row);
+            });
             // Name/Logo click plays channel
             info.querySelector('.epg-channel-name')?.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -745,6 +825,73 @@ class EpgGuide {
                     await this.toggleFavorite(sourceId, channelId);
                 });
             }
+        }
+    }
+
+    isPlayingChannel(channel) {
+        const current = window.app?.player?.currentChannel;
+        return !!current && current.type !== 'archive' && String(current.id) === String(channel.id)
+            && String(current.sourceId) === String(channel.sourceId);
+    }
+
+    refreshPlayingRows() {
+        for (const [index,row] of this.visibleRows) {
+            const channel = this.filteredChannels[index]?.sourceChannel;
+            row.classList.toggle('playing', !!channel && this.isPlayingChannel(channel));
+        }
+    }
+
+    focusTime(prog) {
+        const start = Date.parse(prog.dataset.start), end = Date.parse(prog.dataset.stop);
+        const anchor = this.selection?.time;
+        return Number.isFinite(anchor) && anchor >= start && anchor < end ? anchor : Math.max(start, this.startTime?.getTime() || start);
+    }
+
+    programmeAtTime(cells,time) {
+        return cells.find(cell => Date.parse(cell.dataset.start) <= time && time < Date.parse(cell.dataset.stop))
+            || [...cells].sort((a,b) => Math.abs(Date.parse(a.dataset.start)-time)-Math.abs(Date.parse(b.dataset.start)-time))[0];
+    }
+
+    focusProgrammeActions() {
+        const target = this.programmePanel?.querySelector('#epg-replay') || this.programmePanel?.querySelector('#epg-more-actions summary') || this.programmePanel?.querySelector('#epg-catchup-settings') || this.programmePanel?.querySelector('.epg-preview-expand');
+        (target || document.getElementById('guide-today'))?.focus();
+    }
+
+    focusCell(cell) {
+        cell.focus({preventScroll:true});
+        const viewport = this.scrollContainer;
+        const sidebar = cell.closest('.epg-channel-row')?.querySelector('.epg-channel-info');
+        const bounds = viewport.getBoundingClientRect(), rect = cell.getBoundingClientRect();
+        const left = bounds.left + (sidebar?.offsetWidth || 0);
+        // Do not scroll a long programme's start offscreen just to expose its end.
+        if (rect.right <= left || rect.left >= bounds.right || (rect.left < left && rect.width < bounds.right-left))
+            viewport.scrollLeft += rect.left - left;
+        else if (rect.right > bounds.right && rect.width < bounds.right-left)
+            viewport.scrollLeft += rect.right - bounds.right;
+    }
+
+
+    focusGuideRow(index,time,moveFocus=true) {
+        if (index < 0 || index >= this.filteredChannels.length) return;
+        const viewport = this.scrollContainer;
+        if (moveFocus) {
+            const top = index * this.rowHeight;
+            const header = this.container.querySelector('.epg-time-header')?.offsetHeight || 0;
+            if (top < viewport.scrollTop) viewport.scrollTop = top;
+            else if (top + this.rowHeight > viewport.scrollTop + viewport.clientHeight - header)
+                viewport.scrollTop = top + this.rowHeight - viewport.clientHeight + header;
+            this.updateVisibleRows();
+        }
+        const row = this.visibleRows.get(index);
+        if (!row) return;
+        const cells = [...row.querySelectorAll('.epg-program[data-start]')];
+        const cell = this.programmeAtTime(cells,time);
+        if (cell) {
+            if (moveFocus) this.focusCell(cell);
+            else this.selectProgramme(cell,row);
+        } else {
+            this.selectEmptyChannel(row);
+            if (moveFocus) row.querySelector('.epg-channel-info')?.focus({preventScroll:true});
         }
     }
 
@@ -938,9 +1085,9 @@ class EpgGuide {
         tomorrow.setDate(tomorrow.getDate() + 1);
 
         if (date.toDateString() === today.toDateString()) {
-            this.dateDisplay.textContent = 'Today';
+            this.dateDisplay.textContent = 'Today · ' + date.toLocaleDateString([], {month:'short',day:'numeric'});
         } else if (date.toDateString() === tomorrow.toDateString()) {
-            this.dateDisplay.textContent = 'Tomorrow';
+            this.dateDisplay.textContent = 'Tomorrow · ' + date.toLocaleDateString([], {month:'short',day:'numeric'});
         } else {
             this.dateDisplay.textContent = date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
         }
@@ -1020,27 +1167,46 @@ class EpgGuide {
     }
     initProgrammePanel() {
         const panel = document.createElement('section');
-        panel.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:16px;background:var(--bg-secondary,#182230);border-radius:8px;margin-bottom:12px';
-        panel.innerHTML = '<div><h2 id="epg-selected-title"></h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden style="width:100%;accent-color:#a49aff"></progress></div><div><div id="epg-version-actions"></div><p role="status" id="epg-selected-status"></p></div>';
+        panel.className = 'epg-programme-panel';
+        panel.innerHTML = '<div class="epg-programme-copy"><h2 id="epg-selected-title">TV Guide</h2><div class="epg-programme-meta"><p id="epg-selected-time"></p><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden></progress><p role="status" id="epg-selected-status"></p></div><p id="epg-selected-description">Select a programme for details</p><div id="epg-version-actions"></div></div>';
         panel.hidden = true;
-        panel.style.display = 'none';
         this.container.before(panel);
         this.programmePanel = panel;
     }
+    selectEmptyChannel(row) {
+        const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
+        const panel = this.programmePanel;
+        if (!panel || !channel) return;
+        this.selection = {id:String(channel.id),sourceId:String(channel.sourceId),time:this.startTime.getTime()};
+        this.container.querySelectorAll('[aria-selected="true"]').forEach(el=>el.removeAttribute('aria-selected'));
+        panel.hidden=false;
+        panel.querySelector('#epg-selected-title').textContent=channel.name || 'Channel';
+        panel.querySelector('#epg-selected-time').textContent='';
+        panel.querySelector('#epg-selected-status').textContent='No programme information in this window';
+        panel.querySelector('#epg-selected-description').textContent='';
+        panel.querySelector('#epg-selected-progress').hidden=true;
+        panel.querySelector('#epg-version-actions').replaceChildren();
+        const settings=document.createElement('button');
+        settings.id='epg-catchup-settings';settings.className='btn btn-ghost';settings.textContent='Catch-up settings';
+        settings.onclick=()=>this.configureArchive(channel);
+        panel.querySelector('#epg-version-actions').append(settings);
+    }
+
     selectProgramme(prog, row) {
         const panel = this.programmePanel;
         if (!panel) return;
         const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
         if (!channel) return;
         panel.hidden = false;
-        panel.style.display = 'grid';
         const data = prog.dataset;
         const start = Date.parse(data.start), stop = Date.parse(data.stop);
         const now = Date.now();
+        const anchor = this.focusTime(prog);
+        this.selection = {id:String(channel.id),sourceId:String(channel.sourceId),time:anchor};
         this.container.querySelectorAll('[aria-selected="true"]').forEach(el=>el.removeAttribute('aria-selected'));
         prog.setAttribute('aria-selected','true');
         panel.querySelector('#epg-selected-title').textContent = data.title || 'Unknown';
-        panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleString()+' – '+new Date(stop).toLocaleTimeString();
+        panel.querySelector('#epg-selected-time').textContent = channel.name+' · '+new Date(start).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' – '+new Date(stop).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
         panel.querySelector('#epg-selected-description').textContent = data.description || 'No description available';
         const status = panel.querySelector('#epg-selected-status');
         const replay=this.canReplay(channel,start,stop,now);
@@ -1075,12 +1241,16 @@ class EpgGuide {
         panel.querySelector('#epg-replay')?.remove();
         panel.querySelector('#epg-catchup-settings')?.remove();
         if(replay){const watch=document.createElement('button');watch.id='epg-replay';watch.className='btn btn-primary';watch.textContent='Watch catch-up';watch.onclick=()=>{this.playArchive(channel,start,stop,data.title)?.catch(()=>{status.textContent='Replay unavailable from provider';});};panel.querySelector('#epg-version-actions').append(watch);}
-        const settings=document.createElement('button');settings.id='epg-catchup-settings';settings.textContent='Catch-up settings';settings.onclick=()=>this.configureArchive(channel);panel.querySelector('#epg-version-actions').append(settings);
+        panel.querySelector('#epg-more-actions')?.remove();
+        const more = document.createElement('details'); more.id='epg-more-actions';
+        const summary = document.createElement('summary'); summary.textContent='Channel options'; more.append(summary);
+        const settings=document.createElement('button');settings.id='epg-catchup-settings';settings.textContent='Catch-up settings';settings.className='btn btn-ghost';settings.onclick=()=>{more.open=false;this.configureArchive(channel);};more.append(settings);
         panel.querySelector('#epg-manage-variants')?.remove();
         const manage = document.createElement('button');
         manage.id = 'epg-manage-variants'; manage.textContent = 'Manage grouping';
-        manage.onclick = () => ChannelVariants.manage(channel, this.allMatchedChannels.map(row=>row.sourceChannel), ()=>this.render());
-        panel.querySelector('#epg-version-actions').append(manage);
+        manage.className='btn btn-ghost';
+        manage.onclick = () => {more.open=false;ChannelVariants.manage(channel, this.allMatchedChannels.map(row=>row.sourceChannel), ()=>this.render());};
+        more.append(manage); panel.querySelector('#epg-version-actions').append(more);
 
     }
 

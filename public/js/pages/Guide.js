@@ -39,6 +39,7 @@ class GuidePage {
         this.mountPreview(true);
         try {
             await this.app.channelList.playChannelRecord(channel);
+            this.app.epgGuide?.refreshPlayingRows?.();
         } catch (error) {
             console.error('[TV Guide] Preview playback failed:', error);
         }
@@ -48,6 +49,7 @@ class GuidePage {
         if(this.app.currentPage!=='guide')return;
         this.mountPreview(true);
         await this.app.player.play({...channel,type:'archive',name:title||channel.name,archiveRequest},null,{throwOnError:true});
+        this.app.epgGuide?.refreshPlayingRows?.();
     }
 
     mountPreview(force = false) {
@@ -56,23 +58,21 @@ class GuidePage {
         if (!panel || !video || (!force && !this.app.player.currentChannel) || !video.parentNode || this.preview) return;
         if (document.fullscreenElement || video.webkitDisplayingFullscreen) return;
         const slot = document.createElement('div');
-        slot.style.cssText = 'width:clamp(140px,28vw,420px);aspect-ratio:16/9;background:#000;position:relative';
+        slot.className = 'epg-preview-slot';
         const marker = document.createComment('live video original position');
         const style = video.getAttribute('style');
         video.before(marker);
         panel.hidden = false;
-        panel.style.display = 'grid';
         panel.append(slot);
-        panel.style.gridTemplateColumns = 'minmax(0,1fr) auto';
-        slot.style.gridColumn = '2';
-        slot.style.gridRow = '1 / span 2';
         this.preview = { video, marker, slot, style };
         slot.append(video);
         const expand = document.createElement('button');
         expand.type = 'button';
-        expand.className = 'btn btn-secondary';
-        expand.textContent = 'Open Live TV';
-        expand.style.cssText = 'position:absolute;right:8px;bottom:8px';
+        expand.className = 'epg-preview-expand';
+        expand.setAttribute('aria-label', 'Open Live TV');
+        const hint = document.createElement('span');
+        hint.textContent = 'Open Live TV';
+        expand.append(hint);
         expand.onclick = () => this.app.navigateTo('live');
         slot.append(expand);
         video.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block';

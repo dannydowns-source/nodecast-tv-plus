@@ -13,6 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <script src="js/theme.js?v=1"></script>
   <link rel="stylesheet" href="css/main.css?v=42">
+  <link rel="stylesheet" href="css/guide.css?v=1">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -347,7 +348,7 @@
       <div id="page-guide" class="page">
         <div class="guide-header">
           <h2>TV Guide</h2>
-          <div class="guide-controls">
+          <div class="guide-controls" aria-label="Guide filters">
             <label><input type="checkbox" id="epg-group-variants"> Group channel versions</label>
             <select id="epg-source-select" class="source-select" aria-label="IPTV source">
               <option value="">All Sources</option>
@@ -359,12 +360,14 @@
               <input type="text" id="epg-search" placeholder="Search channels..." class="search-input">
               <button type="button" class="search-clear" title="Clear search">&times;</button>
             </div>
-            <button id="guide-prev-day" class="btn btn-ghost">−1 day</button>
+          </div>
+          <div class="guide-date-controls" aria-label="Guide date navigation">
+            <button id="guide-prev-day" class="btn btn-ghost" aria-label="Previous day">−1 day</button>
             <button id="guide-today" class="btn btn-ghost">Today</button>
             <button id="guide-prev" class="btn btn-ghost">&larr; Earlier</button>
             <span id="guide-date" class="guide-date">Today</span>
             <button id="guide-next" class="btn btn-ghost">Later &rarr;</button>
-            <button id="guide-next-day" class="btn btn-ghost">+1 day</button>
+            <button id="guide-next-day" class="btn btn-ghost" aria-label="Next day">+1 day</button>
           </div>
         </div>
         <div id="epg-grid" class="epg-grid">

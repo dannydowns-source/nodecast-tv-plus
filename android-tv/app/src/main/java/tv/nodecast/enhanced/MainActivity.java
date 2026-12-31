@@ -30,6 +30,7 @@ public final class MainActivity extends Activity {
     private String tunedSource,tunedItem;
     private LinearLayout guide;
     private TextView programmeDetails;
+    private Button guideButton;
     private String source,cursor;
     private boolean busy,closed;
     private String profile,activeVod,activeTitle;
@@ -103,12 +104,13 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout playback=new LinearLayout(this);root.addView(playback);
-        button(playback,"Guide",()->{if(tunedSource!=null)loadGuide(tunedSource,tunedItem);});
+        guideButton=button(playback,"Guide",()->{if(tunedSource!=null)loadGuide(tunedSource,tunedItem);});
+        guideButton.setId(View.generateViewId());
         button(playback,"Pause / Play",()->{if(player!=null){if(player.isPlaying())player.pause();else player.play();}});
         button(playback,"-30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable())player.seekTo(Math.max(0,player.getCurrentPosition()-30000));});
         button(playback,"+30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable()){long end=player.getDuration();if(end>0)player.seekTo(Math.min(end,player.getCurrentPosition()+30000));}});
         button(playback,"Go Live",()->{if(player!=null){player.seekToDefaultPosition();player.play();}});
-        programmeDetails=new TextView(this);root.addView(programmeDetails);
+        programmeDetails=new TextView(this);programmeDetails.setTextColor(0xffe2e9f5);programmeDetails.setMaxLines(3);programmeDetails.setEllipsize(android.text.TextUtils.TruncateAt.END);root.addView(programmeDetails);
         ScrollView guideScroll=new ScrollView(this);guide=new LinearLayout(this);guide.setOrientation(1);guideScroll.addView(guide);
         root.addView(guideScroll,new LinearLayout.LayoutParams(-1,0,1));
         video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,2));
@@ -256,6 +258,8 @@ public final class MainActivity extends Activity {
                 guide.removeAllViews();programmeDetails.setText("Programme guide");
                 if(rows==null||rows.length()==0){programmeDetails.setText("No guide data available");return;}
                 java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
+                Button previous=null, initial=null;
+                long now=System.currentTimeMillis();
                 for(int i=0;i<rows.length();i++){
                     JSONObject row=rows.optJSONObject(i);if(row==null)continue;
                     long start=row.optLong("start"),end=row.optLong("stop");
@@ -267,9 +271,28 @@ public final class MainActivity extends Activity {
                         if(replayAvailable)replay(sid,item,start,end);
                         else if(start<=System.currentTimeMillis()&&end>System.currentTimeMillis())tune(sid,item);
                     });
-                    b.setOnFocusChangeListener((v,focused)->{if(focused)programmeDetails.setText(detail);});
+                    b.setId(View.generateViewId());
+                    b.setAllCaps(false);
+                    b.setTextSize(14);
+                    b.setMinHeight((int)(42*getResources().getDisplayMetrics().density));
+                    b.setMinimumHeight((int)(42*getResources().getDisplayMetrics().density));
+                    b.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
+                    b.setTextColor(0xffe2e9f5);
+                    b.setBackgroundColor(0xff252d3c);
+                    b.setOnFocusChangeListener((v,focused)->{
+                        b.setBackgroundColor(focused?0xffe2e9f5:0xff252d3c);
+                        b.setTextColor(focused?0xff18212e:0xffe2e9f5);
+                        if(focused)programmeDetails.setText(detail);
+                    });
+                    b.setNextFocusUpId(previous==null?guideButton.getId():previous.getId());
+                    if(previous!=null)previous.setNextFocusDownId(b.getId());
+                    else guideButton.setNextFocusDownId(b.getId());
+                    if(start<=now&&now<end)initial=b;
+                    previous=b;
                 }
-                if(guide.getChildCount()>0)guide.getChildAt(0).requestFocus();
+                if(previous!=null)previous.setNextFocusDownId(previous.getId());
+                if(initial!=null)initial.requestFocus();
+                else if(guide.getChildCount()>0)guide.getChildAt(0).requestFocus();
             });
         });
     }
