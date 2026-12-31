@@ -7,7 +7,7 @@ function checksum(text){
  if(matches.length!==1)throw Error('Missing or ambiguous installer checksum');
  return matches[0][1].toLowerCase();
 }
-async function download(build,directory,{fetchImpl=globalThis.fetch}={}){
+async function download(build,directory,{fetchImpl=globalThis.fetch,onProgress=()=>{}}={}){
  if(!/^[a-f0-9]{12}$/.test(build))throw Error('Invalid build');
  const base='https://github.com/'+REPO+'/releases/download/enhanced-preview-'+build+'/';
  async function read(name,max,consume){
@@ -29,7 +29,7 @@ async function download(build,directory,{fetchImpl=globalThis.fetch}={}){
  await fs.mkdir(directory,{recursive:true});const stage=await fs.mkdtemp(path.join(directory,'update-'));const target=path.join(stage,NAME);let handle;
  try{
   handle=await fs.open(target,'wx',0o600);const hash=crypto.createHash('sha256');let size=0;
-  await read(NAME,150*1024*1024,async b=>{hash.update(b);size+=b.length;await handle.writeFile(b);});
+  await read(NAME,150*1024*1024,async b=>{hash.update(b);size+=b.length;await handle.writeFile(b);onProgress(size);});
   await handle.close();handle=null;
   if(hash.digest('hex')!==expected||size<2)throw Error('Installer integrity check failed');
   return {path:target,sha256:expected,build,size};
