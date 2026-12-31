@@ -11,6 +11,8 @@ class EpgGuide {
         this.nextBtn = document.getElementById('guide-next');
         this.nextBtn = document.getElementById('guide-next');
         this.groupSelect = document.getElementById('epg-group-select');
+        this.sourceSelect = document.getElementById('epg-source-select');
+        this.selectedSource = '';
         this.searchInput = document.getElementById('epg-search');
 
         this.channels = [];
@@ -62,6 +64,12 @@ class EpgGuide {
     init() {
         this.prevBtn.addEventListener('click', () => this.navigate(-2));
         this.nextBtn.addEventListener('click', () => this.navigate(2));
+
+        this.sourceSelect?.addEventListener('change', () => {
+            this.selectedSource = this.sourceSelect.value;
+            this.selectedGroup = '';
+            this.render();
+        });
 
         // Group filter change
         this.groupSelect?.addEventListener('change', () => {
@@ -360,30 +368,14 @@ class EpgGuide {
     updateFilteredChannels() {
         const searchTerm = this.searchInput ? this.searchInput.value.toLowerCase().trim() : '';
 
-        // SEARCH MODE: Filter all channels by name
-        if (searchTerm) {
-            this.filteredChannels = this.allMatchedChannels.filter(ch => {
-                const name = (ch.sourceChannel?.name || '').toLowerCase();
-                return name.includes(searchTerm);
-            });
-            return;
-        }
-
-        // GROUP MODE (Default)
-        if (this.selectedGroup === 'Favorites') {
-            this.filteredChannels = this.allMatchedChannels.filter(m =>
-                this.favorites.has(`${m.sourceChannel.sourceId}:${m.sourceChannel.id}`)
-            );
-            return;
-        }
-
-        if (!this.selectedGroup || this.selectedGroup === 'All') {
-            this.filteredChannels = [...this.allMatchedChannels];
-        } else {
-            this.filteredChannels = this.allMatchedChannels.filter(m =>
-                (m.sourceChannel.groupTitle || 'Uncategorized') === this.selectedGroup
-            );
-        }
+        this.filteredChannels = this.allMatchedChannels.filter(m => {
+            const ch = m.sourceChannel;
+            if (this.selectedSource && String(ch.sourceId) !== this.selectedSource) return false;
+            if (this.selectedGroup === 'Favorites' && !this.favorites.has(`${ch.sourceId}:${ch.id}`)) return false;
+            if (this.selectedGroup && !['Favorites', 'All'].includes(this.selectedGroup)
+                && (ch.groupTitle || 'Uncategorized') !== this.selectedGroup) return false;
+            return !searchTerm || (ch.name || '').toLowerCase().includes(searchTerm);
+        });
     }
 
     /**
@@ -436,11 +428,22 @@ class EpgGuide {
             return { epgChannel, sourceChannel };
         });
 
-        // Collect unique groups from ALL playable channels
-        const groups = [...new Set(allChannels.map(m => m.sourceChannel.groupTitle || 'Uncategorized'))].sort();
+        const sourceIds = [...new Set(allChannels.map(m => String(m.sourceChannel.sourceId)))];
+        if (this.selectedSource && !sourceIds.includes(this.selectedSource)) this.selectedSource = '';
+        if (this.sourceSelect) {
+            this.sourceSelect.replaceChildren(new Option('All Sources', ''));
+            for (const id of sourceIds) {
+                const source = channelList.sources?.find(s => String(s.id) === id);
+                this.sourceSelect.add(new Option(source?.name || 'Source ' + id, id));
+            }
+            this.sourceSelect.value = this.selectedSource;
+        }
+        const scopedChannels = allChannels.filter(m => !this.selectedSource || String(m.sourceChannel.sourceId) === this.selectedSource);
+        const groups = [...new Set(scopedChannels.map(m => m.sourceChannel.groupTitle || 'Uncategorized'))].sort();
+        if (this.selectedGroup && !['Favorites', 'All'].includes(this.selectedGroup) && !groups.includes(this.selectedGroup)) this.selectedGroup = '';
 
         // Add Favorites at the top if there are any
-        const hasFavorites = this.favorites.size > 0;
+        const hasFavorites = scopedChannels.some(m => this.favorites.has(`${m.sourceChannel.sourceId}:${m.sourceChannel.id}`));
 
         // Only rebuild dropdown if groups have changed (performance optimization)
         const groupsKey = groups.join('|') + (hasFavorites ? '|FAV' : '');
