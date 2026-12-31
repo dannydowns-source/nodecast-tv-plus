@@ -1,0 +1,16 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync(require('node:path').join(__dirname,'../public/js/components/VideoPlayer.js'),'utf8');
+const methods = source.slice(source.indexOf('    recordVariantFallback(status)'),source.indexOf('    canTryAlternativeStream(channel, playId)'));
+const Player = new Function('return class {'+methods+'}')();
+const p = new Player();
+for(let i=0;i<40;i++) p.recordVariantFallback('requested');
+p.recordVariantFallback('https://secret');
+assert.equal(p.getVariantFallbackEvents().length,32);
+assert.ok(p.getVariantFallbackEvents().every(e=>e.status==='requested'));
+assert.deepEqual(Object.keys(p.getVariantFallbackEvents()[0]).sort(),['at','status']);
+p.variantFallbackEvents[0].at=Date.now()-3600001;
+assert.equal(p.getVariantFallbackEvents().length,31);
+p.getVariantFallbackEvents()[0].status='changed';
+assert.equal(p.getVariantFallbackEvents()[0].status,'requested');
+console.log('Fallback diagnostics bounds and privacy checks passed.');

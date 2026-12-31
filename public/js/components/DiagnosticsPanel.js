@@ -166,6 +166,14 @@ class DiagnosticsPanel {
             DiagnosticsPanel.addLine(playback, `${session.status || 'Unavailable'} · ${session.ageSeconds ?? 'Unknown'} seconds · Trace ${session.traceId || 'Unavailable'}`);
         }
 
+        const fallback = DiagnosticsPanel.addCard(root, 'Live stream fallback (this device)');
+        const fallbackEvents = window.app?.player?.getVariantFallbackEvents?.() || [];
+        if (!fallbackEvents.length) DiagnosticsPanel.addLine(fallback, 'No recent fallback events.');
+        for (const event of fallbackEvents.slice().reverse()) {
+            DiagnosticsPanel.addLine(fallback, new Date(event.at).toLocaleTimeString() + ' · ' + event.status.replaceAll('_', ' '));
+        }
+        DiagnosticsPanel.addLine(fallback, 'Dispatch does not confirm playback recovery. Up to 32 events from the last hour; no stream URLs or credentials.');
+
         const sync = DiagnosticsPanel.addCard(root, 'Source synchronization');
         if (!data.synchronization?.available) {
             DiagnosticsPanel.addLine(sync, 'Synchronization status is unavailable.');

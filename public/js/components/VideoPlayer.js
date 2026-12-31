@@ -1131,6 +1131,18 @@ class VideoPlayer {
     /**
      * Play a channel
      */
+    recordVariantFallback(status) {
+        const allowed = ['blocked', 'busy', 'exhausted', 'no_alternative', 'requested', 'failed', 'cancelled', 'dispatched'];
+        if (!allowed.includes(status)) return;
+        const events = this.variantFallbackEvents || (this.variantFallbackEvents = []);
+        events.push({status, at: Date.now()});
+        if (events.length > 32) events.splice(0, events.length - 32);
+    }
+
+    getVariantFallbackEvents() {
+        return (this.variantFallbackEvents || []).filter(e=>Date.now()-e.at <= 3600000).map(e=>({...e}));
+    }
+
     canTryAlternativeStream(channel, playId) {
         const multi = window.app?.multiview?.session;
         return this._playId === playId && this.currentChannel === channel &&
@@ -1142,7 +1154,8 @@ class VideoPlayer {
 
     async tryAlternativeStream(channel, playId) {
         const eligible = () => this.canTryAlternativeStream(channel, playId);
-        if (!eligible() || this.variantFallbackPending) return;
+        if (!eligible()) { this.recordVariantFallback('blocked'); return; }
+        if (this.variantFallbackPending) { this.recordVariantFallback('busy'); return; }
         const list = window.app?.channelList;
         if (!list || !window.ChannelVariants) return;
         const catalogue = (list.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
@@ -1150,15 +1163,18 @@ class VideoPlayer {
         if (this.variantFallbackKey !== key) { this.variantFallbackKey = key; this.variantAttempted = new Set(); }
         this.variantAttempted.add(String(channel.id));
         // At most two alternate streams per playback chain.
-        if (this.variantAttempted.size >= 3) return;
+        if (this.variantAttempted.size >= 3) { this.recordVariantFallback('exhausted'); return; }
         const next = ChannelVariants.alternatives(channel, catalogue, this.variantAttempted)[0];
-        if (!next) return;
+        if (!next) { this.recordVariantFallback('no_alternative'); return; }
         this.variantAttempted.add(String(next.id));
         this.variantFallbackPending = true;
+        this.recordVariantFallback('requested');
         try {
             await list.playChannelRecord(next, { variantFallback: true, throwOnError: true, fallbackGuard: eligible });
+            this.recordVariantFallback(this.currentChannel === next ? 'dispatched' : 'cancelled');
         } catch (error) {
-            console.warn('[Player] Alternative stream failed:', error.message);
+            this.recordVariantFallback('failed');
+            console.warn('[Player] Alternative stream failed');
         } finally {
             this.variantFallbackPending = false;
         }
