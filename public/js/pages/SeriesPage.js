@@ -403,7 +403,7 @@ class SeriesPage {
 
         try {
             // Fetch series info (seasons/episodes)
-            const info = await API.proxy.xtream.seriesInfo(series.sourceId, series.series_id);
+            const [info,watchProgress] = await Promise.all([API.proxy.xtream.seriesInfo(series.sourceId, series.series_id),WatchProgress.load()]);
 
             if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
             this.renderSeriesMetadata(series,info);
@@ -414,6 +414,7 @@ class SeriesPage {
 
             // Store series info for WatchPage
             this.currentSeriesInfo = info;
+            this.watchProgress = watchProgress;
 
             // Render seasons and episodes
             let html = '';
@@ -425,7 +426,7 @@ class SeriesPage {
                 <div class="season-group" data-season="${escapeHtml(seasonNum)}">
                     <div class="season-header">
                         <span class="season-expander">${Icons.chevronDown}</span>
-                        <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes)</span>
+                        <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes) <span class="season-watched-count"></span></span>
                     </div>
                     <div class="episode-list">
                         ${episodes.map((ep,index) => { const meta = SeriesMetadata.episode(ep,series.name); return `
@@ -443,6 +444,7 @@ class SeriesPage {
                                     </span>
                                 </span>
                                 <span class="episode-play" aria-hidden="true">${Icons.play}</span>
+                                <span class="watch-progress">${WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.id)))}</span>
                             </button>
                         `; }).join('')}
                     </div>
@@ -463,7 +465,10 @@ class SeriesPage {
                 const original = info.episodes[season][Number(ep.dataset.episodeIndex)];
                 this.updateEpisodeCard(ep,SeriesMetadata.episode(original,series.name));
                 ep.addEventListener('click', () => this.playEpisode(ep));
+                const toggle=document.createElement('button'); toggle.type='button';toggle.className='btn btn-secondary watch-toggle';toggle.textContent='Toggle watched';ep.after(toggle);
+                toggle.onclick=async()=>{try{await WatchProgress.toggle(watchProgress,{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},{title:series.name});ep.querySelector('.watch-progress').innerHTML=WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.dataset.episodeId)));this.updateSeasonWatchedCounts();}catch{alert('Unable to update watched status');}};
             });
+            this.updateSeasonWatchedCounts();
             this.enrichSeriesDetails(series,info,request).catch(err => console.warn('[Series] Metadata enrichment unavailable',err?.name));
 
         } catch (err) {
@@ -518,6 +523,9 @@ class SeriesPage {
         this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
     }
 
+    updateSeasonWatchedCounts(){
+        this.seasonsContainer.querySelectorAll('.season-group').forEach(group=>{const rows=[...group.querySelectorAll('.episode-item')];const count=rows.filter(row=>WatchProgress.watched(this.watchProgress?.get(WatchProgress.key(row.dataset.sourceId,'episode',row.dataset.episodeId)))).length;group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';});
+    }
     async playEpisode(episodeEl) {
         const episodeId = episodeEl.dataset.episodeId;
         const sourceId = parseInt(episodeEl.dataset.sourceId);
@@ -543,6 +551,7 @@ class SeriesPage {
 
                     this.app.pages.watch.play({
                         type: 'series',
+                        resumeTime: WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(sourceId,'episode',episodeId))),
                         id: episodeId,
                         title: MovieMetadata.displayTitle(this.currentSeries?.name) || 'Series',
                         subtitle: `S${seasonNum} E${episodeNum} - ${episodeTitle}`,
