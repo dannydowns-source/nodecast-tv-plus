@@ -38,4 +38,18 @@ async function lookup(type, title, year) {
     if(!match||!Number.isSafeInteger(match.id))return null;
     return request('/'+type+'/'+match.id,{append_to_response:'credits'});
 }
-module.exports={titleParts,matchResult,image,lookup,request};
+function details(data) {
+    if(!data)return null;
+    return {title:data.title||data.name, originalTitle:data.original_title||data.original_name, description:data.overview, poster:image(data.poster_path), backdrop:image(data.backdrop_path,'w780'), castMembers:(data.credits?.cast||[]).slice(0,24).map(p=>({name:p.name,role:p.character,photo:image(p.profile_path,'w185')})), countries:(data.production_countries||[]).map(c=>c.name).join(', '), status:data.status, firstAirDate:data.first_air_date,endDate:data.last_air_date};
+}
+async function enrich(type,title,year,season) {
+    const data=await lookup(type,title,year);
+    if(!data)return null;
+    const result=details(data);
+    if(type==='tv' && Number.isInteger(season) && season>=0 && season<=1000){
+        const value=await request('/tv/'+data.id+'/season/'+season);
+        result.episodes=(value?.episodes||[]).map(e=>({number:e.episode_number,title:e.name,description:e.overview,poster:image(e.still_path),releaseDate:e.air_date}));
+    }
+    return result;
+}
+module.exports={titleParts,matchResult,image,lookup,request,details,enrich};
