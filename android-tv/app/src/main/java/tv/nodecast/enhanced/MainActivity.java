@@ -53,12 +53,22 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,16,24,16);
         status=new TextView(this);root.addView(status);setContentView(root);
+        root.setBackgroundColor(0xff14151f);status.setTextColor(0xffeeeeff);status.setTextSize(20);
         status.setText("Connect to your Windows NodeCast server");
         EditText server=new EditText(this);server.setSingleLine(true);server.setHint("HTTPS NodeCast server");
         server.setText(getPreferences(0).getString("server",""));root.addView(server);
         EditText fingerprint=new EditText(this);fingerprint.setSingleLine(true);fingerprint.setHint("Certificate fingerprint (64 characters)");
         fingerprint.setText(getPreferences(0).getString("fingerprint",""));root.addView(fingerprint);
-        TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose LAN connection addresses and Android pairing fingerprint. Both devices must be on the same network.");root.addView(help);
+        TextView help=new TextView(this);help.setText("On Windows, right-click the NodeCast tray icon. Choose LAN connection addresses and Android pairing fingerprint. Both devices must be on the same network.");help.setTextColor(0xffc6c7d9);root.addView(help);
+        button(root,"Paste connection details",()->{
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            if(clipboard==null||!clipboard.hasPrimaryClip()){status.setText("Copy Android connection details from Windows first.");return;}
+            String details=clipboard.getPrimaryClip().getItemAt(0).coerceToText(this).toString();
+            java.util.regex.Matcher address=java.util.regex.Pattern.compile("(?m)^https://[^\\s]+$").matcher(details);
+            java.util.regex.Matcher hash=java.util.regex.Pattern.compile("(?m)^[0-9a-fA-F]{64}$").matcher(details);
+            if(!address.find()||!hash.find()){status.setText("Clipboard does not contain Windows connection details.");return;}
+            server.setText(address.group());fingerprint.setText(hash.group());status.setText("Verify these details against your Windows tray before signing in.");
+        });
         EditText user=new EditText(this);user.setSingleLine(true);user.setHint("Username");root.addView(user);
         EditText password=new EditText(this);password.setSingleLine(true);password.setHint("Password");password.setInputType(129);root.addView(password);
         button(root,"Sign in",()->{
@@ -73,7 +83,9 @@ public final class MainActivity extends Activity {
                 JSONArray sources=next.sources();client=next;
                 ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",pin).apply();profile=Uri.encode(url)+"|"+Uri.encode(pin.replace(":","").replace(" ","").toUpperCase(Locale.ROOT))+"|"+Uri.encode(name);showBrowser(sources);});
             });
-        });server.requestFocus();
+        });
+        for(int i=0;i<root.getChildCount();i++){View v=root.getChildAt(i);if(v instanceof EditText){((EditText)v).setTextColor(0xffeeeeff);((EditText)v).setHintTextColor(0xffaeb0c7);}}
+        server.requestFocus();
     }
     private void showBrowser(JSONArray sources){
         root.removeAllViews();root.addView(status);status.setText("Select a source or favourite");
