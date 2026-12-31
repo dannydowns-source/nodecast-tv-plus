@@ -1255,6 +1255,8 @@ class SettingsPage {
     async loadOpenSubtitles(){
         const p=document.getElementById('os-settings');if(!p)return;
         const get=id=>p.querySelector('#os-'+id),status=p.querySelector('[role=status]');
+        get('auto').checked=localStorage.getItem('nodecast-os-auto')==='true';
+        get('auto').onchange=()=>localStorage.setItem('nodecast-os-auto',String(get('auto').checked));
         const refresh=async()=>{const s=await API.request('GET','/opensubtitles');get('languages').value=s.languages;status.textContent=!s.configured?'Server API key required':s.connected?'Connected — downloads remaining: '+(s.quota?.remaining??'Unknown'):'Not connected';};
         const run=fn=>async()=>{try{await fn();await refresh();}catch{status.textContent='OpenSubtitles request failed';}finally{get('password').value='';}};
         get('login').onclick=run(()=>API.request('POST','/opensubtitles/login',{username:get('user').value,password:get('password').value,languages:get('languages').value}));
