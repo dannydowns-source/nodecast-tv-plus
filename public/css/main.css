@@ -6618,3 +6618,7 @@ body.mfa-onboarding-active .mobile-menu-toggle {
 #home-content .dashboard-section { margin-bottom: 1.75rem; }
 #home-content .recommendation-reason { font-size: .75rem; color: inherit; opacity: .8; padding: .25rem .5rem; }
 #home-content .dashboard-card:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+#home-content .horizontal-scroll { scroll-snap-type: x proximity; }
+#home-content .dashboard-card { scroll-snap-align: start; }
+#home-content .recommendation-reason { min-height: 1.5rem; }
