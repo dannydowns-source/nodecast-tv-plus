@@ -276,6 +276,18 @@ class VideoPlayer {
         } catch (_) { return 'unknown'; }
     }
 
+    canAttemptDirectHevc(info, streamUrl, globalHeight, shouldUpscale) {
+        // Only an explicitly supported HEVC HLS source with compatible audio
+        // and no active resolution reduction or forced processing is eligible.
+        return /^(hevc|h265)$/.test(String(info?.video || '').toLowerCase()) &&
+            /^(aac|mp3)$/.test(String(info?.audio || '').toLowerCase()) &&
+            String(info?.container || '').split(',').includes('hls') &&
+            /\.m3u8(?:[?#]|$)/i.test(String(streamUrl)) &&
+            Number(info.height) > 0 && (!globalHeight || Number(info.height) <= globalHeight) &&
+            !shouldUpscale && !this.settings?.forceTranscode && !this.settings?.forceVideoTranscode &&
+            !this.settings?.forceRemux && this.getHevcCapability(info) === 'reported_supported';
+    }
+
     getLiveBufferSeconds() {
         const value = this.settings?.liveBufferSeconds;
         return [10, 15, 20, 30].includes(value) ? value : 15;
@@ -1222,7 +1234,8 @@ class VideoPlayer {
         xtreamFallbackFormat = null,
         startupPlayback = false,
         timeshift = false,
-        variantFallback = false
+        variantFallback = false,
+        hevcDirectAttempted = false
     } = {}) {
         if (!variantFallback) { this.variantFallbackKey = null; this.variantAttempted = new Set(); }
         this.finishBrowserPlayback('browser_replaced');
@@ -1406,6 +1419,29 @@ class VideoPlayer {
                             playAbortController.signal,
                             playId
                         );
+                        return;
+                    } else if (!hevcDirectAttempted && !timeshift && channel.type !== 'archive' &&
+                        this.canAttemptDirectHevc(info, streamUrl, globalHeight, shouldUpscale)) {
+                        const needsProxy = this.settings.forceProxy || streamUrl.includes('pluto.tv');
+                        this.isUsingProxy = needsProxy;
+                        const directUrl = needsProxy ? this.getProxiedUrl(streamUrl) : streamUrl;
+                        this.currentUrl = directUrl;
+                        this.updateTranscodeStatus('direct', 'Direct HEVC (experimental)');
+                        let retrying = false;
+                        const onFatal = () => {
+                            if (retrying || this._playId !== playId) return;
+                            retrying = true;
+                            void this.play(channel, streamUrl, {
+                                preserveQuality: true, qualitySourceInfo: info,
+                                hevcDirectAttempted: true, variantFallback,
+                                xtreamFormatFallbackAttempted, startupPlayback
+                            }).catch(() => {});
+                        };
+                        this.playHls(directUrl, { playId, onFatal });
+                        this.updateNowPlaying(channel);
+                        this.showNowPlayingOverlay();
+                        this.fetchEpgData(channel);
+                        window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
                         return;
                     } else if (info.needsTranscode || shouldUpscale) {
                         // Incompatible audio (AC3/EAC3/DTS) or Upscaling enabled - use transcode session

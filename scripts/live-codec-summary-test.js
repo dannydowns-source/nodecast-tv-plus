@@ -18,3 +18,14 @@ assert.equal(p.getHevcCapability(main),'not_confirmed');
 assert.equal(p.getHevcCapability({...main10,videoLevel:999}),'unknown');
 assert.equal(p.getHevcCapability({...main10,videoPixelFormat:'yuv444p10le'}),'unknown');
 console.log('Codec diagnostics checks passed.');
+
+p.settings={};p.getHevcCapability=()=> 'reported_supported';
+const info={video:'hevc',audio:'aac',container:'hls',height:2160},url='https://example.test/live.m3u8';
+assert.equal(p.canAttemptDirectHevc(info,url,2160,false),true);
+assert.equal(p.canAttemptDirectHevc(info,url,1080,false),false);
+assert.equal(p.canAttemptDirectHevc({...info,audio:'ac3'},url,2160,false),false);
+assert.equal(p.canAttemptDirectHevc(info,'https://example.test/live.ts',2160,false),false);
+assert.equal(p.canAttemptDirectHevc(info,url,2160,true),false);
+assert.equal(p.canAttemptDirectHevc({...info,height:0},url,2160,false),false);
+p.settings.forceTranscode=true;
+assert.equal(p.canAttemptDirectHevc(info,url,2160,false),false);
