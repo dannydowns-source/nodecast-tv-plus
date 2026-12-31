@@ -1,0 +1,31 @@
+class WatchProgress {
+    static key(source,type,id){return JSON.stringify([String(source??''),type,String(id)]);}
+    static async load(){
+        try {const rows=await API.request('GET','/history?limit=500');
+            return new Map(rows.map(r=>[this.key(r.source_id,r.item_type,r.item_id),r]));
+        } catch {return new Map();}
+    }
+    static percent(row){
+        if(row?.data?.manualWatched===true)return 100;
+        const p=Number(row?.progress),d=Number(row?.duration);
+        return d>0&&p>0?Math.min(100,Math.floor(p/d*100)):0;
+    }
+    static watched(row){return this.percent(row)>=90;}
+    static resume(row){return this.watched(row)?0:Math.max(0,Number(row?.progress)||0);}
+    static render(row){
+        const p=this.percent(row);
+        return '<span class="watch-progress-label">'+(this.watched(row)?'✓ Watched':p?p+'% watched':'Unwatched')+'</span><progress class="watch-progress-bar" max="100" value="'+p+'"></progress>';
+    }
+    static async toggle(map,identity,data){
+        const key=this.key(identity.sourceId,identity.type,identity.id),old=map.get(key);
+        if(this.watched(old)){
+            await API.request('DELETE','/history/'+encodeURIComponent(identity.id)+'?type='+identity.type+'&sourceId='+encodeURIComponent(identity.sourceId));
+            map.delete(key);
+        }else{
+            const row={progress:0,duration:0,data:{...data,manualWatched:true}};
+            await API.request('POST','/history',{...identity,...row});
+            map.set(key,row);
+        }
+    }
+}
+if(typeof module!=='undefined')module.exports=WatchProgress;
