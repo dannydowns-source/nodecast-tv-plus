@@ -12,6 +12,7 @@ $npm=(Get-Command npm.cmd -ErrorAction Stop).Source
 $major=[int](& $node -p 'process.versions.node.split(".")[0]')
 if($major -lt 20){throw 'Install Node.js 22 LTS or newer before continuing.'}
 if($EnableLan){
+ if(!(Get-Command pwsh.exe -ErrorAction SilentlyContinue)){throw 'Install PowerShell 7.2 or newer for secure LAN setup.'}
  $principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
  if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'LAN firewall configuration requires an elevated PowerShell.'}
 }
@@ -31,6 +32,12 @@ try{
  if($LASTEXITCODE -ne 0){throw 'Bundled FFmpeg is unavailable.'}
 }finally{Pop-Location}
 $config=@{node=$node;app=$app;data=$data;port=$Port;host= $(if($EnableLan){'0.0.0.0'}else{'127.0.0.1'})}
+if($EnableLan){
+ $tls=Join-Path $data 'tls'
+ & (Join-Path $app 'scripts/windows/New-NodeCastCertificate.ps1') -Directory $tls
+ $config.tlsCert=Join-Path $tls 'server.pem'
+ $config.tlsKey=Join-Path $tls 'server-key.pem'
+}
 $config | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $root 'config.json')
 $runner=Join-Path $app 'scripts/windows/Start-NodeCast.ps1'
 if($EnableLan){
