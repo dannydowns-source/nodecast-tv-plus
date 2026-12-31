@@ -306,13 +306,15 @@ class HomePage {
     }
 
     async renderRecommendations(history){
-        for(const type of ['movie','series']){
-            const list=document.getElementById(type==='movie'?'recommended-movies-list':'recommended-series-list');if(!list)continue;
+        await Promise.all(['movie','series'].map(async type=>{
+            const list=document.getElementById(type==='movie'?'recommended-movies-list':'recommended-series-list');if(!list)return;
+            list.textContent='Finding recommendations…';
             try{const candidates=await API.request('POST','/history/recommendations',{type});
+                if(!list.isConnected)return;
                 list.innerHTML=candidates.map(r=>this.createRecentCard(r)).join('')||'<div class="hint">No suggestions yet</div>';
-                list.querySelectorAll('.dashboard-card').forEach((card,i)=>{const reason=document.createElement('div');reason.className='recommendation-reason';reason.textContent=candidates[i].recommendationReason||'';card.append(reason);card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]);});
+                list.querySelectorAll('.dashboard-card').forEach((card,i)=>{const reason=document.createElement('div');reason.className='recommendation-reason';reason.textContent=candidates[i].recommendationReason||'';card.append(reason);card.tabIndex=0;card.setAttribute('role','button');card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]);});
             }catch{list.textContent='Recommendations unavailable';}
-        }
+        }));
     }
 
     async renderRecentMovies() {
