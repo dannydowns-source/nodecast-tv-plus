@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     private void showBrowser(JSONArray sources){
         root.removeAllViews();root.addView(status);status.setText("Select a source or favourite");
         LinearLayout controls=new LinearLayout(this);root.addView(controls);
+        button(controls,"Recordings",()->loadRecordings());
         button(controls,"Favourites",()->work(()->{JSONArray rows=client.favorites();ui(()->showRows(rows,null,true,false));}));
         ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -86,6 +87,26 @@ public final class MainActivity extends Activity {
             String id=s.optString("id");button(controls,s.optString("name"),()->load(id,null));
         }
         controls.getChildAt(0).requestFocus();
+    }
+    private void loadRecordings(){
+        work(()->{
+            JSONArray rows=(JSONArray)client.request("GET","api/recordings",null);
+            ui(()->{
+                list.removeAllViews();
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                    String id=row.optString("id"),state=row.optString("state");
+                    Button b=button(list,row.optString("title")+" ("+state+")",()->{
+                        work(()->{
+                            detach();
+                            playSession(new JSONObject().put("playlistUrl","api/recordings/"+Uri.encode(id)+"/media").put("recording",true),null,id,false);
+                        });
+                    });
+                    b.setEnabled("completed".equals(state));
+                }
+                status.setText("Recordings");
+            });
+        });
     }
     private void load(String id,String next){
         work(()->{JSONObject page=client.channels(id,next);ui(()->{
@@ -178,7 +199,7 @@ public final class MainActivity extends Activity {
                 OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(transport);
                 player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
                 video.setPlayer(player);
-                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType("application/x-mpegURL").build());
+                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType(session.optBoolean("recording")?"video/mp2t":"application/x-mpegURL").build());
                 player.prepare();player.play();video.requestFocus();status.setText((archive?"Replay: ":"Playing ")+item);
                 handler.removeCallbacks(heartbeat);handler.postDelayed(heartbeat,30000);
         });
