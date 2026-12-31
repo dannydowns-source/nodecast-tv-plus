@@ -72,6 +72,7 @@ class MoviesPage {
     }
 
     async show() {
+        this.watchProgress = await WatchProgress.load();
         // Load sources if not loaded
         if (this.sources.length === 0) {
             await this.loadSources();
@@ -331,6 +332,8 @@ class MoviesPage {
                 <div class="movie-info">
                     <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
                     <div class="movie-title">${escapeHtml(movie.name)}</div>
+                    <div class="watch-progress">${WatchProgress.render(this.watchProgress?.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)))}</div>
+                    <button type="button" class="watch-toggle btn btn-secondary">Toggle watched</button>
                     <div class="movie-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
@@ -340,7 +343,10 @@ class MoviesPage {
 
             // Card click plays movie, but not if clicking favorite button
             card.addEventListener('click', (e) => {
-                if (e.target.closest('.movie-details-btn')) {
+                if (e.target.closest('.watch-toggle')) {
+                    e.stopPropagation(); const map=this.watchProgress ||= new Map();
+                    WatchProgress.toggle(map,{sourceId:movie.sourceId,type:'movie',id:movie.stream_id},{title:movie.name}).then(()=>{card.querySelector('.watch-progress').innerHTML=WatchProgress.render(map.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)));}).catch(()=>alert('Unable to update watched status'));
+                } else if (e.target.closest('.movie-details-btn')) {
                     e.stopPropagation(); this.showMovieDetails(movie);
                 } else if (e.target.closest('.favorite-btn')) {
                     const btn = e.target.closest('.favorite-btn');
@@ -404,6 +410,7 @@ class MoviesPage {
                 if (this.app.pages.watch) {
                     this.app.pages.watch.play({
                         type: 'movie',
+                        resumeTime: WatchProgress.resume(this.watchProgress?.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id))),
                         id: movie.stream_id,
                         title: movie.name,
                         poster: movie.stream_icon || movie.cover,
