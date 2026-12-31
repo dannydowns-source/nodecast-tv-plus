@@ -254,6 +254,7 @@ class MoviesPage {
             return;
         }
 
+        VodVariants.controls(this.searchInput?.parentElement,'movie',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
         this.filteredMovies = this.movies.filter(m => {
@@ -268,6 +269,7 @@ class MoviesPage {
             return true;
         });
 
+        this.filteredMovies=VodVariants.group(this.filteredMovies,'movie');
         console.log(`[Movies] Displaying ${this.filteredMovies.length} of ${this.movies.length} movies`);
 
         this.currentBatch = 0;
@@ -344,7 +346,9 @@ class MoviesPage {
             `;
 
             // Card click plays movie, but not if clicking favorite button
+            if(VodVariants.read('movie').enabled){const versions=document.createElement('button');versions.type='button';versions.className='btn btn-secondary vod-versions';versions.textContent='Other Versions'+(movie.vodVariants?' ('+movie.vodVariants.length+')':'');card.querySelector('.movie-info').append(versions);}
             card.addEventListener('click', (e) => {
+                if(e.target.closest('.vod-versions')){e.stopPropagation();VodVariants.choose(movie,'movie',this.movies,()=>this.filterAndRender(),x=>this.playMovie(x));return;}
                 if (e.target.closest('.watch-toggle')) {
                     e.stopPropagation(); const map=this.watchProgress ||= new Map();
                     WatchProgress.toggle(map,{sourceId:movie.sourceId,type:'movie',id:movie.stream_id},{title:movie.name,year:movie.year}).then(()=>{card.querySelector('.watch-progress').innerHTML=WatchProgress.render(map.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)));}).catch(()=>alert('Unable to update watched status'));
