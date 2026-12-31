@@ -249,6 +249,16 @@ class VideoPlayer {
         return [10, 15, 20, 30].includes(value) ? value : 15;
     }
 
+    getLiveBufferBudget(level, seconds) {
+        const bitrate = Number(level?.bitrate);
+        const target = Number(seconds);
+        const base = 60 * 1000 * 1000;
+        const ceiling = 120 * 1000 * 1000;
+        if (!Number.isFinite(bitrate) || bitrate <= 0 || !Number.isFinite(target) || target <= 0) return base;
+        // Allow 20% segment/container headroom while capping the configured byte budget.
+        return Math.min(ceiling, Math.max(base, Math.ceil(bitrate * target * 1.2 / 8)));
+    }
+
     getHlsConfig({live = true} = {}) {
         const delay = this.getLiveBufferSeconds();
         return {
@@ -1731,6 +1741,17 @@ class VideoPlayer {
         }
         if (archive) config.startPosition = 0;
         const hls = this.hls = new Hls(config);
+        if (!timeshift && !archive) {
+            // HLS.js uses the byte budget as well as the time target. Increase
+            // the budget for the selected high-bitrate rendition, not every 4K
+            // channel indiscriminately. Cap the budget and leave the user's live latency target unchanged.
+            const adaptBuffer = (event, data) => {
+                if (this.hls !== hls || this._playId !== playId) return;
+                const level = hls.levels?.[data?.level];
+                hls.config.maxBufferSize = this.getLiveBufferBudget(level, config.maxBufferLength);
+            };
+            hls.on(Hls.Events.LEVEL_SWITCHING, adaptBuffer);
+        }
         const captions = this.getCaptionTracks();
         captions.bindHls(hls, Hls.Events);
         this.audioRecovery = new HlsAudioRecovery(hls, this.video, Hls.Events,
@@ -1740,7 +1761,8 @@ class VideoPlayer {
                 // DVR is already encoded as H.264/AAC; its timestamp
                 // discontinuities do not require speculative decoder resets.
                 recoverOnDiscontinuity: !timeshift,
-                enableStallRecovery: !archive
+                enableStallRecovery: !archive,
+                monitorLiveProgress: !timeshift && !archive
             });
         return hls;
     }

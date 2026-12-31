@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const HlsAudioRecovery = require('../public/js/components/HlsAudioRecovery');
 
@@ -7,7 +9,7 @@ const events = {
     MANIFEST_LOADING: 'manifest-loading', MEDIA_ATTACHED: 'media-attached'
 };
 
-function fixture({ chromium = true, paused = false, recoverOnDiscontinuity = true } = {}) {
+function fixture({ chromium = true, paused = false, recoverOnDiscontinuity = true, monitorLiveProgress = false } = {}) {
     let time = 0, current = true, captions = 0, id = 0;
     const timers = new Map();
     const positions = [];
@@ -26,7 +28,7 @@ function fixture({ chromium = true, paused = false, recoverOnDiscontinuity = tru
         }
     });
     const recovery = new HlsAudioRecovery(hls, video, events, () => current, {
-        chromium, recoverOnDiscontinuity, enableStallRecovery: true,
+        chromium, recoverOnDiscontinuity, enableStallRecovery: true, monitorLiveProgress,
         now: () => time,
         setTimer: (action, delay) => { timers.set(++id, { action, at: time + delay }); return id; },
         clearTimer: handle => timers.delete(handle),
@@ -213,6 +215,40 @@ async function resumeAndStallRegressions() {
     progressing.advance(15000);
     assert.equal(progressing.loadPositions.length, 0);
 
+    const silent = fixture({ monitorLiveProgress: true });
+    silent.video.dispatchEvent(new Event('playing'));
+    silent.advance(12000);
+    assert.deepEqual(silent.loadPositions, [23.5], 'A silent live freeze must restart loading without a waiting event.');
+    silent.advance(20000);
+    assert.deepEqual(silent.loadPositions, [23.5, 23.5], 'A single stall must retry if the first restart did not restore playback.');
+    silent.advance(100000);
+    assert.equal(silent.loadPositions.length, 3, 'Retries must be bounded until genuine playback progress.');
+
+    silent.video.currentTime += 1;
+    silent.video.dispatchEvent(new Event('timeupdate'));
+    silent.advance(12000);
+    assert.equal(silent.loadPositions.length, 4, 'Real progress renews the retry budget.');
+    silent.video.pause();
+    silent.video.dispatchEvent(new Event('pause'));
+    silent.advance(60000);
+    assert.equal(silent.loadPositions.length, 4, 'A deliberate pause cancels the live watchdog.');
+    assert.equal(silent.video.playCalls, 0);
+
+    const replaced = fixture({ monitorLiveProgress: true });
+    replaced.video.dispatchEvent(new Event('playing'));
+    replaced.replace();
+    replaced.advance(60000);
+    assert.equal(replaced.loadPositions.length, 0, 'A replaced stream must never restart.');
+
+    const healthy = fixture({ monitorLiveProgress: true });
+    healthy.video.dispatchEvent(new Event('playing'));
+    for (let i = 0; i < 60; i++) {
+        healthy.advance(1000);
+        healthy.video.currentTime += 1;
+        healthy.video.dispatchEvent(new Event('timeupdate'));
+    }
+    assert.equal(healthy.loadPositions.length, 0, 'Continuous playback must not be interrupted.');
+
     const stuckDecoder = fixture();
     stuckDecoder.video.buffered = {length: 1, start: () => 0, end: () => 30};
     stuckDecoder.video.dispatchEvent(new Event('playing'));
@@ -221,6 +257,39 @@ async function resumeAndStallRegressions() {
     assert.deepEqual(stuckDecoder.positions, [23.5], 'A decoder stall with media already buffered refreshes the decoder.');
     stuckDecoder.attach();
     assert.equal(stuckDecoder.video.playCalls, 1);
+    const sandbox = { window: {}, HlsAudioRecovery: class {
+        constructor(hls, video, events, active, options) { this.options = options; }
+        dispose() {}
+    } };
+    sandbox.Hls = class extends EventEmitter {
+        static Events = { LEVEL_SWITCHING: 'level-switching' };
+        constructor(config) { super(); this.config = config; this.levels = [{bitrate: 6000000}, {bitrate: 25000000, height: 2160, videoCodec: 'hvc1'}, {bitrate: 80000000}]; }
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve('../public/js/components/VideoPlayer.js'), 'utf8'), sandbox);
+    const player = Object.create(sandbox.window.VideoPlayer.prototype);
+    Object.assign(player, { _playId: 7, settings: { liveBufferSeconds: 20 }, getCaptionTracks: () => ({ bindHls() {} }) });
+    const live = player.createActiveHls(7);
+    assert.equal(player.audioRecovery.options.monitorLiveProgress, true);
+    live.emit('level-switching', null, { level: 1 });
+    assert.equal(live.config.maxBufferSize, 112500000, 'High-bitrate HEVC rendition gets additional byte budget.');
+    assert.equal(live.config.liveSyncDuration, 20, 'Adaptive budget must not change the selected delay.');
+    live.emit('level-switching', null, { level: 2 });
+    assert.equal(live.config.maxBufferSize, 120000000, 'High-bitrate budget is capped.');
+    live.emit('level-switching', null, { level: 0 });
+    assert.equal(live.config.maxBufferSize, 60000000, 'SD/HD budget returns to baseline.');
+    const dvrHls = player.createActiveHls(7, true);
+    assert.equal(dvrHls.config.liveMaxLatencyDuration, Infinity);
+    assert.equal(player.audioRecovery.options.monitorLiveProgress, false);
+    dvrHls.emit('level-switching', null, { level: 1 });
+    assert.equal(dvrHls.config.maxBufferSize, 60000000);
+    live.emit('level-switching', null, { level: 2 });
+    assert.equal(live.config.maxBufferSize, 60000000, 'Old HLS events are ignored.');
+    const archiveHls = player.createActiveHls(7, false, true);
+    assert.equal(archiveHls.config.startPosition, 0);
+    assert.equal(player.audioRecovery.options.monitorLiveProgress, false);
+    archiveHls.emit('level-switching', null, { level: 1 });
+    assert.equal(archiveHls.config.maxBufferSize, 60000000);
+    console.log('Adaptive HLS budget, HEVC rendition, bounded silent freeze recovery, and DVR/archive isolation passed.');
     console.log('HLS recovery, late attachment, resume retry, pause intent, and sustained stall tests passed.');
 }
 resumeAndStallRegressions().catch(error => { console.error(error); process.exitCode = 1; });

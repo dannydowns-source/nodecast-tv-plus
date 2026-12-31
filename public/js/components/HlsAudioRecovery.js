@@ -13,6 +13,9 @@ class HlsAudioRecovery {
         this.beforeRecovery = options.beforeRecovery;
         this.recoverOnDiscontinuity = options.recoverOnDiscontinuity !== false;
         this.enableStallRecovery = options.enableStallRecovery === true;
+        // Only ordinary live HLS opts in; DVR and archive retain their existing policy.
+        this.monitorLiveProgress = options.monitorLiveProgress === true;
+        this.liveStallAttempts = 0;
         this.hasPlayed = false;
         this.lastStallRecovery = -Infinity;
         this.lastCC = null;
@@ -35,8 +38,10 @@ class HlsAudioRecovery {
         this.onPlaying = () => {
             if (!this.active()) return;
             this.hasPlayed = true;
+            if (this.monitorLiveProgress && this.progressPosition === undefined) this.progressPosition = this.video.currentTime;
             this.cancelStall();
             this.cancelResume();
+            if (this.monitorLiveProgress) this.onWaiting();
             if (!this.pendingBoundary || this.video.paused || this.video.ended) return;
             this.pendingBoundary = false;
             this.requestRecovery('audio discontinuity');
@@ -50,18 +55,27 @@ class HlsAudioRecovery {
             this.cancelResume();
             this.cancelStall();
             this.hasPlayed = false;
+            this.liveStallAttempts = 0;
+            this.progressPosition = undefined;
+            if (this.monitorLiveProgress) this.lastStallRecovery = -Infinity;
         };
         this.onWaiting = () => {
             if (!this.enableStallRecovery || !this.active() || !this.hasPlayed || this.video.paused || this.video.ended
-                || this.video.seeking || this.onAttached || this.pendingResume || this.stallTimer !== undefined) return;
+                || this.video.seeking || this.onAttached || this.pendingResume || this.stallTimer !== undefined
+                || (this.monitorLiveProgress && (this.liveStallAttempts >= 3 || this.video.playbackRate === 0))) return;
             const position = this.video.currentTime;
             this.stallPosition = position;
             this.stallTimer = this.setTimer(() => {
                 this.stallTimer = undefined;
                 if (!this.active() || this.video.paused || this.video.ended || this.video.seeking
                     || this.onAttached || this.pendingResume || !Number.isFinite(position)
-                    || Math.abs(this.video.currentTime - position) > 0.25
-                    || this.now() - this.lastStallRecovery < 20000) return;
+                    || (this.monitorLiveProgress && this.video.playbackRate === 0)) return;
+                if (Math.abs(this.video.currentTime - position) > 0.25) {
+                    if (this.monitorLiveProgress) this.onTimeUpdate();
+                    return;
+                }
+                if (this.now() - this.lastStallRecovery < 20000) return;
+                if (this.monitorLiveProgress) this.liveStallAttempts++;
                 this.lastStallRecovery = this.now();
                 const buffered = this.video.buffered;
                 let ahead = 0;
@@ -79,12 +93,29 @@ class HlsAudioRecovery {
                     try { this.hls.startLoad?.(position); }
                     catch (error) { console.warn('[HLS] Could not restart stalled loading:', error.name); }
                 }
-            }, 12000);
+                // A browser may only emit one waiting event for a sustained freeze.
+                // Schedule at most three attempts, 20 seconds apart, until progress.
+                if (this.monitorLiveProgress) this.onWaiting();
+            }, this.monitorLiveProgress ? Math.max(12000, 20000 - (this.now() - this.lastStallRecovery)) : 12000);
         };
         this.onTimeUpdate = () => {
-            if (this.stallTimer !== undefined && Math.abs(this.video.currentTime - this.stallPosition) > 0.25) this.cancelStall();
+            if (this.monitorLiveProgress) {
+                const position = this.video.currentTime;
+                if (Number.isFinite(position) && (this.progressPosition === undefined || Math.abs(position - this.progressPosition) > 0.25)) {
+                    this.progressPosition = position;
+                    this.liveStallAttempts = 0;
+                    this.cancelStall();
+                    this.onWaiting();
+                }
+            } else if (this.stallTimer !== undefined && Math.abs(this.video.currentTime - this.stallPosition) > 0.25) this.cancelStall();
         };
         this.onPauseOrSeek = () => this.cancelStall();
+        this.onSeeked = () => {
+            if (!this.monitorLiveProgress || !this.active()) return;
+            this.progressPosition = this.video.currentTime;
+            this.liveStallAttempts = 0;
+            this.onWaiting();
+        };
         hls.on(events.FRAG_CHANGED, this.onFragment);
         hls.on(events.DESTROYING, this.onDestroy);
         hls.on(events.MANIFEST_LOADING, this.onManifest);
@@ -94,6 +125,7 @@ class HlsAudioRecovery {
         video.addEventListener?.('timeupdate', this.onTimeUpdate);
         video.addEventListener?.('pause', this.onPauseOrSeek);
         video.addEventListener?.('seeking', this.onPauseOrSeek);
+        if (this.monitorLiveProgress) video.addEventListener?.('seeked', this.onSeeked);
     }
 
     active() {
@@ -197,7 +229,11 @@ class HlsAudioRecovery {
             pending.attempts++;
             try {
                 Promise.resolve(this.video.play()).then(
-                    () => { if (this.pendingResume === pending) this.cancelResume(); },
+                    () => {
+                        if (this.pendingResume !== pending) return;
+                        this.cancelResume();
+                        if (this.monitorLiveProgress) this.onWaiting();
+                    },
                     rejected
                 );
             } catch (error) {
@@ -247,6 +283,7 @@ class HlsAudioRecovery {
         this.video.removeEventListener?.('timeupdate', this.onTimeUpdate);
         this.video.removeEventListener?.('pause', this.onPauseOrSeek);
         this.video.removeEventListener?.('seeking', this.onPauseOrSeek);
+        if (this.monitorLiveProgress) this.video.removeEventListener?.('seeked', this.onSeeked);
     }
 }
 
