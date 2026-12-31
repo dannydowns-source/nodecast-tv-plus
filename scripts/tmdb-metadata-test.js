@@ -162,3 +162,20 @@ async function testStartupRecovery(){
  assert.notEqual(WatchProgress.key(1,'movie',42),WatchProgress.key(2,'movie',42));
  assert.notEqual(WatchProgress.key(1,'movie',42),WatchProgress.key(1,'episode',42));
 }
+
+async function testSeasonWatchCounters(){
+ const WatchProgress=require('../public/js/components/WatchProgress');
+ const ctx=vm.createContext({window:{},WatchProgress});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/js/pages/SeriesPage.js'),'utf8')+'\nthis.TestSeries=SeriesPage;',ctx);
+ const p=Object.create(ctx.TestSeries.prototype);
+ const rows=[1,2,3].map(id=>({dataset:{sourceId:'1',episodeId:String(id)}}));
+ const label={textContent:''};
+ p.seasonsContainer={querySelectorAll:()=>[{querySelectorAll:()=>rows,querySelector:()=>label}]};
+ p.watchProgress=new Map([[WatchProgress.key(1,'episode',1),{progress:95,duration:100}],[WatchProgress.key(1,'episode',2),{progress:40,duration:100}],[WatchProgress.key(2,'episode',3),{data:{manualWatched:true}}]]);
+ p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');
+ p.watchProgress.set(WatchProgress.key(1,'episode',2),{data:{manualWatched:true}});
+ p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 2/3 watched');
+ p.watchProgress.delete(WatchProgress.key(1,'episode',1));
+ p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');
+}
+testSeasonWatchCounters().catch(error=>{console.error(error);process.exitCode=1;});
