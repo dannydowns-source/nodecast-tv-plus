@@ -109,3 +109,14 @@ assert.equal(variants.group(preferenceRows,variants.preferences(storage))[0].sou
 assert.equal(variants.group(preferenceRows.filter(r=>r.sourceChannel.id!=='2'),variants.preferences(storage))[0].sourceChannel.id,'0');
 assert.equal(variants.preferences(storage)[variants.key(preferenceRows[2].sourceChannel)],'2');
 console.log('Preferred channel version tests passed.');
+
+const attempted = new Set(['2','0']);
+const alternatives = variants.alternatives(preferenceRows[2].sourceChannel,preferenceRows.map(r=>r.sourceChannel),attempted);
+assert.equal(alternatives.length,2);
+assert.ok(alternatives.every(c=>!attempted.has(c.id)));
+const programme = {title:'News',start:1000,stop:2000,description:'Details'};
+const lookup = c=>c.id==='1'?programme:{...programme,description:''};
+assert.equal(variants.sharedEpg(preferenceRows[2].sourceChannel,preferenceRows.map(r=>r.sourceChannel),lookup).description,'Details');
+assert.equal(variants.sharedEpg(preferenceRows[2].sourceChannel,preferenceRows.map(r=>r.sourceChannel),c=>c.id==='1'?{...programme,title:'Different'}:{...programme,description:''}).description,'');
+assert.equal(variants.preferences(storage)[variants.key(preferenceRows[2].sourceChannel)],'2');
+console.log('Alternative stream and shared EPG tests passed.');
