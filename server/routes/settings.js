@@ -174,6 +174,7 @@ router.post('/hw-info/refresh', authService.requireAdmin, async (req, res) => {
     const stageHandler=fn=>async(req,res)=>{try{res.json(await fn(req.body||{}));}catch(e){res.status([400,409].includes(e.status)?e.status:503).json({error:[400,409].includes(e.status)?e.message:'Update staging unavailable'});}};
     router.get('/about/staging',authService.requireAdmin,(req,res)=>res.json(staging.status()));
     router.post('/about/staging',authService.requireAdmin,limitManualUpdateChecks,stageHandler(staging.start));
+    router.post('/about/staging/cancel',authService.requireAdmin,limitManualUpdateChecks,stageHandler(staging.cancel));
     router.post('/about/staging/confirm',authService.requireAdmin,limitManualUpdateChecks,stageHandler(staging.confirmUpgrade));
     return router;
 }
