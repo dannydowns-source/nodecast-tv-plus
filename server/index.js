@@ -324,8 +324,14 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal server error' });
 });
 
-server = app.listen(PORT, process.env.NODECAST_BIND_HOST || '0.0.0.0', async () => {
-    console.log(`NodeCast TV Plus server running on http://localhost:${PORT}`);
+const tlsCert = process.env.NODECAST_TLS_CERT;
+const tlsKey = process.env.NODECAST_TLS_KEY;
+if (Boolean(tlsCert) !== Boolean(tlsKey)) throw new Error('Both NODECAST_TLS_CERT and NODECAST_TLS_KEY are required');
+const listener = tlsCert
+    ? require('node:https').createServer({ cert: require('node:fs').readFileSync(tlsCert), key: require('node:fs').readFileSync(tlsKey), minVersion: 'TLSv1.2' }, app)
+    : require('node:http').createServer(app);
+server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || '0.0.0.0', async () => {
+    console.log(`NodeCast TV Plus server running on  ${tlsCert ? 'https' : 'http'}://localhost:${PORT}`);
 
     // Load plugins
     await loadPlugins().catch(err => {
