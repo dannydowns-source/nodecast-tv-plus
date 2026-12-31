@@ -92,11 +92,31 @@ END
 EOF
   cmake --install .
 )
-echo 'Libs.private: -lstdc++ -lwinpthread' >> "$prefix/lib/pkgconfig/x265.pc"
+# x265 cross builds may omit pkg-config metadata; generate it from the installed header.
+mkdir -p "$prefix/lib/pkgconfig"
+version="$(sed -n 's/^#define X265_VERSION "[^"]*".*/&/p' "$prefix/include/x265_config.h" | head -1 | cut -d '"' -f2)"
+# FFmpeg checks the x265 API build number separately in the header.
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+ ]]; then
+  version="$(sed -n 's/^#define X265_BUILD[[:space:]]*\([0-9]*\).*/\1/p' "$prefix/include/x265_config.h" | head -1)"
+fi
+[[ -n "$version" ]]
+cat > "$prefix/lib/pkgconfig/x265.pc" <<EOF
+prefix=$prefix
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+Name: x265
+Description: Controlled static x265 encoder
+Version: $version
+Libs: -L\${libdir} -lx265
+Libs.private: -lstdc++ -lwinpthread
+Cflags: -I\${includedir}
+EOF
+pkg-config --static --cflags --libs x265 | tee "$out/evidence/x265-pkg-config.txt"
 # Use FFmpeg native decoders, muxers, protocols and filters; external autodetection
 # is disabled to prevent ambient libraries from entering the static binary.
 (
   cd "$work/ffmpeg"
+  trap '[[ ! -f ffbuild/config.log ]] || cp ffbuild/config.log "$out/evidence/ffmpeg-config.log"' EXIT
   ./configure --prefix="$prefix" --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
     --cross-prefix="$triple-" --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" \
     --pkg-config=pkg-config --pkg-config-flags=--static --disable-autodetect --enable-gpl --enable-version3 \
