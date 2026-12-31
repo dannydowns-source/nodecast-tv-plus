@@ -677,10 +677,11 @@ router.get('/native-vod/:sourceId/:kind/:itemId', proxySafetyHeaders, async (req
         if(!['mp4','mkv','avi','ts','webm','mov','m4v'].includes(ext))return res.status(415).end();
         const url=source.url.replace(/\/$/,'')+'/'+kind+'/'+encodeURIComponent(source.username)+'/'+encodeURIComponent(source.password)+'/'+itemId+'.'+ext;
         const range=req.get('range');
-        if(range&&!/^bytes=\d*-\d*$/.test(range))return res.status(416).end();
+        if(range&&(!/^bytes=(?:\d+-\d*|-\d+)$/.test(range)||range.length>100))return res.status(416).end();
         const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:{'Accept-Encoding':'identity',...(range?{Range:range}:{})}},{allowPrivateHosts:await configuredSourceUrls()});
         if(!upstream.ok||!upstream.body){await upstream.body?.cancel();return res.status(upstream.status===416?416:502).end();}
         const type=upstream.headers.get('content-type')||'';
+        if((upstream.headers.get('content-encoding')||'identity').toLowerCase()!=='identity'||(range&&upstream.status===206&&!/^bytes \d+-\d+\/(?:\d+|\*)$/.test(upstream.headers.get('content-range')||''))){await upstream.body.cancel();return res.status(502).end();}
         if(!/^(video\/|application\/octet-stream)/i.test(type)){await upstream.body.cancel();return res.status(502).end();}
         res.status(upstream.status).set({'Cache-Control':'no-store','Content-Type':streamResponseType(type),'X-Content-Type-Options':'nosniff'});
         for(const key of ['content-range','content-length','accept-ranges']){const value=upstream.headers.get(key);if(value)res.set(key,value);}
