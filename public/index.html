@@ -1066,7 +1066,7 @@
 
           <!-- Manage Content Tab -->
           <div id="tab-content" class="tab-content">
-            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><input id="os-user" autocomplete="username" placeholder="Username"><input id="os-password" type="password" autocomplete="current-password" placeholder="Password"><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><button id="os-login" class="btn">Connect</button><button id="os-save" class="btn">Save languages</button><button id="os-disconnect" class="btn">Disconnect</button><p role="status"></p></section>
+            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><input id="os-user" autocomplete="username" placeholder="Username"><input id="os-password" type="password" autocomplete="current-password" placeholder="Password"><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><label><input type="checkbox" onchange="localStorage.setItem('nodecast-os-auto',String(this.checked))" id="os-auto"> Automatically download matching subtitles (uses quota)</label><button id="os-login" class="btn">Connect</button><button id="os-save" class="btn">Save languages</button><button id="os-disconnect" class="btn">Disconnect</button><p role="status"></p></section>
             <section id="trakt-settings" class="settings-section">
               <h3>Trakt Account</h3>
               <p class="hint">Connect your personal Trakt account. Synchronization is optional and disabled by default.</p>
@@ -1829,7 +1829,7 @@
   <script src="js/components/SourceManager.js?v=11"></script>
   <script src="js/components/ChannelVariants.js?v=5"></script>
   <script src="js/components/EpgGuide.js?v=13"></script>
-  <script src="js/pages/HomePage.js?v=5"></script>
+  <script src="js/pages/HomePage.js?v=6"></script>
   <script src="js/pages/LivePage.js?v=3"></script>
   <script src="js/pages/Guide.js?v=4"></script>
   <script src="js/components/CategoryPreferences.js?v=1"></script>
@@ -1840,12 +1840,12 @@
   <script src="js/pages/SeriesPage.js?v=14"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=22"></script>
+  <script src="js/pages/Settings.js?v=23"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
   <script src="js/pages/MfaOnboarding.js?v=1"></script>
-  <script src="js/pages/WatchPage.js?v=26"></script>
+  <script src="js/pages/WatchPage.js?v=27"></script>
   <script src="js/app.js?v=16"></script>
 </body>
 
