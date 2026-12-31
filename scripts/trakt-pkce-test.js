@@ -1,0 +1,77 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+const {createClient}=require('../server/services/traktClient');
+const {createAccounts,verificationUrl}=require('../server/services/traktAccounts');
+const {createConfig,validTraktRedirect}=require('../server/services/integrationConfig');
+(async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'trakt-pkce-'));
+ try{
+  const config=createConfig('trakt',{directory,env:{}}),redirect='https://tv.example.test/api/trakt/callback';
+  config.save({clientId:'public-app',clientSecret:''});
+  const encryptionKey=config.get().secret;
+  assert.ok(encryptionKey.length>=32);assert.equal(config.get().clientSecret,'');
+  assert.equal(createAccounts({directory}).status('viewer').configured,true);
+  for(const bad of ['http://tv.example.test/api/trakt/callback','https://localhost/api/trakt/callback','https://tv.example.test/elsewhere','https://tv.example.test/api/trakt/callback?x=1','https://user@tv.example.test/api/trakt/callback'])assert.equal(validTraktRedirect(bad),false);
+  assert.throws(()=>config.save({clientId:'public-app',redirectUri:'http://tv.example.test/api/trakt/callback'}),/HTTPS/);
+  config.save({clientId:'public-app',redirectUri:redirect});assert.equal(config.get().secret,encryptionKey);
+  assert.throws(()=>verificationUrl('https://evil.example/activate'));
+  assert.equal(verificationUrl('https://auth.trakt.tv/activate'),'https://auth.trakt.tv/activate');
+  let now=0,calls=[],tokenCount=0,devicePending=true,refreshInvalid=false;
+  const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+  const fetchImpl=async(url,init)=>{
+   const body=init.body?JSON.parse(init.body):undefined;calls.push({url,body,headers:init.headers,redirect:init.redirect});
+   if(url.endsWith('/device/code'))return response({device_code:'PRIVATE_DEVICE',user_code:'TEST1234',verification_url:'https://auth.trakt.tv/activate',expires_in:30,interval:5});
+   if(url.endsWith('/device/token')&&devicePending)return response({error:'authorization_pending'},400);
+   if(refreshInvalid&&body?.grant_type==='refresh_token')return response({error:'invalid_grant',error_description:'session not found'},400);
+   if(url.endsWith('/revoke'))return new Response(null,{status:204});
+   if(url.endsWith('/users/me'))return response({username:'tester'});
+   tokenCount++;return response({access_token:'ACCESS_'+tokenCount,refresh_token:'REFRESH_'+tokenCount,expires_in:120});
+  };
+  const client=createClient({clientId:'public-app',fetchImpl});
+  const accounts=createAccounts({directory,client,now:()=>now});
+  const device=await accounts.begin('tv');
+  assert.equal(device.userCode,'TEST1234');assert.equal(device.verificationUrl,'https://auth.trakt.tv/activate');
+  assert.ok(!JSON.stringify(accounts.status('tv')).includes('PRIVATE_DEVICE'));
+  assert.equal((await accounts.poll('tv')).state,'pending');assert.equal(calls.length,1);
+  now=5000;assert.equal((await accounts.poll('tv')).state,'pending');devicePending=false;now=10000;
+  assert.equal((await accounts.poll('tv')).state,'connected');
+  assert.deepEqual(calls[1].body,{code:'PRIVATE_DEVICE',client_id:'public-app'});
+  assert.equal(calls[0].url,'https://auth.trakt.tv/oauth/device/code');
+  assert.equal(calls[1].url,'https://auth.trakt.tv/oauth/device/token');
+  const begun=await accounts.begin('browser','pkce'),u=new URL(begun.authorizationUrl);
+  assert.equal(u.origin,'https://auth.trakt.tv');assert.equal(u.pathname,'/oauth/authorize');
+  assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('redirect_uri'),redirect);
+  const state=u.searchParams.get('state'),challenge=u.searchParams.get('code_challenge');
+  assert.match(state,/^[A-Za-z0-9_-]{43}$/);assert.match(challenge,/^[A-Za-z0-9_-]{43}$/);
+  assert.equal(accounts.status('other').authorization,undefined);
+  assert.equal((await accounts.poll('browser')).state,'pending');
+  await assert.rejects(accounts.complete('other',{state,code:'intercepted'}),/missing/);
+  await assert.rejects(accounts.complete('browser',{state:'x'.repeat(43),code:'wrong'}),/state/);
+  assert.equal((await accounts.complete('browser',{state,code:'provider-code'})).state,'connected');
+  const exchange=calls.at(-1);assert.equal(exchange.url,'https://auth.trakt.tv/oauth/token');
+  assert.equal(exchange.body.grant_type,'authorization_code');assert.equal(exchange.body.redirect_uri,redirect);
+  assert.equal(crypto.createHash('sha256').update(exchange.body.code_verifier).digest('base64url'),challenge);
+  assert.equal('client_secret' in exchange.body,false);assert.equal('code_verifier' in begun,false);
+  await assert.rejects(accounts.complete('browser',{state,code:'replay'}),/missing/);
+  assert.equal((await accounts.poll('browser')).state,'connected');
+  // Independent tokens encrypted on disk, refresh preserves PKCE redirect and opt-in.
+  await accounts.setSync('browser',true);now=75000;
+  const reopened=createAccounts({directory,client,now:()=>now});assert.equal(await reopened.accessToken('browser'),'ACCESS_3');
+  assert.deepEqual(calls.at(-1).body,{refresh_token:'REFRESH_2',client_id:'public-app',redirect_uri:redirect,grant_type:'refresh_token'});
+  assert.equal(reopened.status('browser').syncEnabled,true);
+  await reopened.disconnect('browser');assert.equal(calls.at(-1).url,'https://auth.trakt.tv/oauth/revoke');assert.equal('client_secret' in calls.at(-1).body,false);
+  refreshInvalid=true;assert.equal(await accounts.accessToken('tv'),null);assert.equal(accounts.status('tv').reauthorizationRequired,true);assert.equal(accounts.status('tv').connected,false);refreshInvalid=false;
+  const expired=await accounts.begin('expired','pkce');now+=600001;
+  await assert.rejects(accounts.complete('expired',{state:new URL(expired.authorizationUrl).searchParams.get('state'),code:'expired'}),/expired/);
+  const denied=await accounts.begin('denied','pkce');await assert.rejects(accounts.complete('denied',{state:new URL(denied.authorizationUrl).searchParams.get('state'),error:'access_denied'}),/declined/);
+  assert.equal(accounts.status('denied').authorization,undefined);
+  // Legacy secret remains accepted, ordinary API requests stay on data host.
+  const legacy=createClient({clientId:'legacy',clientSecret:'legacy-secret',fetchImpl});
+  await legacy.deviceToken('d');assert.equal(calls.at(-1).body.client_secret,'legacy-secret');
+  await legacy.refresh('r');assert.equal(calls.at(-1).body.client_secret,'legacy-secret');
+  await legacy.profile('t');assert.equal(calls.at(-1).url,'https://api.trakt.tv/users/me');
+  assert.ok(calls.every(c=>c.redirect==='error'));
+  for(const f of fs.readdirSync(directory).filter(n=>/^trakt-[a-f0-9]{64}\.json$/.test(n)))assert.doesNotMatch(fs.readFileSync(path.join(directory,f),'utf8'),/ACCESS_|REFRESH_|PRIVATE_DEVICE/);
+  console.log('Trakt public device flow, PKCE S256 exchange, state/user binding, expiry, replay rejection, encrypted token refresh, legacy compatibility and trusted hosts passed.');
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

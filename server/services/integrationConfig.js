@@ -2,8 +2,11 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const fields={
  opensubtitles:{apiKey:'OPENSUBTITLES_API_KEY',secret:'OPENSUBTITLES_TOKEN_KEY'},
- trakt:{clientId:'TRAKT_CLIENT_ID',clientSecret:'TRAKT_CLIENT_SECRET',secret:'TRAKT_TOKEN_KEY'}
+ trakt:{clientId:'TRAKT_CLIENT_ID',clientSecret:'TRAKT_CLIENT_SECRET',redirectUri:'TRAKT_REDIRECT_URI',secret:'TRAKT_TOKEN_KEY'}
 };
+function validTraktRedirect(value){
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname.endsWith('/api/trakt/callback')&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&!u.hostname.endsWith('.localhost');}catch{return false;}
+}
 function createConfig(provider,{directory=process.env.NODECAST_DATA_DIR||path.join(__dirname,'../../data'),env=process.env}={}){
  const names=fields[provider],keys=Object.keys(names).filter(k=>k!=='secret');
  const filename=path.join(directory,provider+'-config-private.json');
@@ -12,9 +15,16 @@ function createConfig(provider,{directory=process.env.NODECAST_DATA_DIR||path.jo
  function save(input){
   const previous=read(), next={...previous};
   for(const k of keys){
-   if(typeof input?.[k]!=='string'||!input[k].trim()||input[k].length>512||!/^[A-Za-z0-9._~-]+$/.test(input[k].trim()))throw Object.assign(Error('Invalid application credentials'),{status:400});
-   if(env[names[k]]&&env[names[k]]!==input[k].trim())throw Object.assign(Error('Application credentials are managed by the server environment'),{status:409});
-   if(!env[names[k]])next[k]=input[k].trim();
+   const optional=provider==='trakt'&&['clientSecret','redirectUri'].includes(k);
+   const raw=input?.[k]??(optional?'':undefined);
+   if(typeof raw!=='string'||raw.length>512)throw Object.assign(Error('Invalid application credentials'),{status:400});
+   const value=raw.trim();
+   if(k==='redirectUri'){
+    if(value&&!validTraktRedirect(value))throw Object.assign(Error('Use an HTTPS callback ending in /api/trakt/callback, without query or fragment'),{status:400});
+   }else if((!optional||value)&&!/^[A-Za-z0-9._~-]+$/.test(value))throw Object.assign(Error('Invalid application credentials'),{status:400});
+   if(env[names[k]]&&(!optional||value)&&env[names[k]]!==value)throw Object.assign(Error('Application credentials are managed by the server environment'),{status:409});
+   if(!env[names[k]])next[k]=value;
+
   }
   if(!env[names.secret]&&!next.secret)next.secret=crypto.randomBytes(48).toString('hex');
   if(env[names.secret]&&env[names.secret].length<32)throw Object.assign(Error('Server token encryption key must be at least 32 characters'),{status:503});
@@ -23,4 +33,4 @@ function createConfig(provider,{directory=process.env.NODECAST_DATA_DIR||path.jo
  }
  return {get,save};
 }
-module.exports={createConfig};
+module.exports={createConfig,validTraktRedirect};

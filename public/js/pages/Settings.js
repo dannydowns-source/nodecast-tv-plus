@@ -1296,20 +1296,57 @@ class SettingsPage {
 
     async loadTraktSettings(){
         const panel=document.getElementById('trakt-settings');if(!panel)return;
-        const get=id=>panel.querySelector('#trakt-'+id),status=panel.querySelector('[role=status]'),connect=get('connect'),disconnect=get('disconnect'),poll=get('poll'),sync=get('sync'),activate=get('activate'),code=get('code');
+        const get=id=>panel.querySelector('#trakt-'+id),status=panel.querySelector('[role=status]'),connect=get('connect'),pkce=get('pkce'),disconnect=get('disconnect'),poll=get('poll'),sync=get('sync'),activate=get('activate'),code=get('code');
         const admin=this.app.currentUser?.role==='admin';
-        let authorization=null;
-        const displayCode=d=>{authorization=d&&/^[A-Za-z0-9-]{1,32}$/.test(d.userCode)?d:null;code.hidden=activate.hidden=!authorization;code.textContent=authorization?'Activation code: '+authorization.userCode:'';if(authorization)activate.href='https://trakt.tv/activate/'+encodeURIComponent(authorization.userCode);else activate.removeAttribute('href');};
-        const showPending=()=>{connect.disabled=false;poll.disabled=disconnect.disabled=false;status.textContent='Waiting for authorization. Open Trakt activation, approve the request, then check authorization.';};
+        let authorization=null,pkceAvailable=false;
+        const safeLink=(raw,mode)=>{try{
+            const u=new URL(raw);
+            if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash)return null;
+            if(mode==='pkce')return u.hostname==='auth.trakt.tv'&&u.pathname==='/oauth/authorize'?u.href:null;
+            return ['auth.trakt.tv','trakt.tv','www.trakt.tv'].includes(u.hostname)&&u.pathname==='/activate'&&!u.search?u.href:null;
+        }catch{return null;}};
+        const displayCode=d=>{
+            const mode=d?.mode==='pkce'?'pkce':'device';
+            const href=d&&safeLink(mode==='pkce'?d.authorizationUrl:d.verificationUrl||'https://auth.trakt.tv/activate',mode);
+            authorization=href&&(mode==='pkce'||/^[A-Za-z0-9-]{1,32}$/.test(d.userCode))?{...d,mode}:null;
+            code.hidden=activate.hidden=!authorization;
+            code.textContent=!authorization?'':mode==='pkce'?'Authorize in your browser. Return here when Trakt confirms the connection.':'Activation code: '+authorization.userCode;
+            if(authorization){activate.href=href;activate.textContent=mode==='pkce'?'Open Trakt authorization':'Open Trakt activation';}else activate.removeAttribute('href');
+        };
+        const showPending=()=>{
+            connect.disabled=false;if(pkce)pkce.disabled=!pkceAvailable;
+            poll.disabled=disconnect.disabled=false;
+            status.textContent=authorization?.mode==='pkce'?'Waiting for browser authorization. Open the link, approve the request, then check authorization.':'Waiting for authorization. Enter the activation code shown above at Trakt, approve access, then check authorization.';
+        };
         sync.onchange=async()=>{try{await API.request('PUT','/trakt/sync',{enabled:sync.checked});}catch{sync.checked=!sync.checked;}};
-        const refresh=async()=>{const s=await API.request('GET','/trakt');get('config').hidden=!admin;sync.checked=!!s.syncEnabled;sync.disabled=!s.connected;displayCode(s.authorization);status.textContent=!s.configured?'Trakt server application credentials required — ask an administrator to configure them.':s.connected?'Connected':'Not connected';connect.disabled=!s.configured||s.connected;disconnect.disabled=!s.connected;poll.disabled=true;if(authorization)showPending();};
-        const run=fn=>async()=>{connect.disabled=disconnect.disabled=poll.disabled=true;try{await fn();}catch(e){await refresh().catch(()=>{});status.textContent=e.message||'Trakt request failed — retry';}};
-        connect.onclick=run(async()=>{const d=await API.request('POST','/trakt/connect',{});displayCode(d);if(!authorization)throw Error('Trakt returned no activation code. Try again.');showPending();});
-        poll.onclick=run(async()=>{const d=await API.request('POST','/trakt/poll',{});if(d.state==='pending')showPending();else{await refresh();if(d.state==='expired')status.textContent='Activation expired or was denied. Select Connect Trakt for a new code.';}});
+        const refresh=async()=>{
+            const s=await API.request('GET','/trakt');pkceAvailable=!!s.pkceAvailable;get('config').hidden=!admin;
+            sync.checked=!!s.syncEnabled;sync.disabled=!s.connected;displayCode(s.authorization);
+            status.textContent=!s.configured?'Trakt application Client ID required — ask an administrator to configure it.':s.connected?'Connected':s.reauthorizationRequired?'Trakt authorization expired. Connect again to restore synchronization.':'Not connected';
+            connect.disabled=!s.configured||s.connected;if(pkce)pkce.disabled=!pkceAvailable||s.connected;
+            disconnect.disabled=!s.connected;poll.disabled=true;if(authorization)showPending();
+        };
+        const run=fn=>async()=>{
+            connect.disabled=disconnect.disabled=poll.disabled=true;if(pkce)pkce.disabled=true;
+            try{await fn();}catch(e){await refresh().catch(()=>{});status.textContent=e.message||'Trakt request failed — retry';}
+        };
+        const begin=mode=>run(async()=>{
+            const d=await API.request('POST','/trakt/connect',{mode});displayCode(d);
+            if(!authorization)throw Error('Trakt returned no valid authorization details. Try again.');
+            showPending();
+        });
+        connect.onclick=begin('device');if(pkce)pkce.onclick=begin('pkce');
+        poll.onclick=run(async()=>{const d=await API.request('POST','/trakt/poll',{});if(d.state==='pending')showPending();else{await refresh();if(d.state==='expired')status.textContent='Activation expired or was denied. Select Connect Trakt for a new authorization.';}});
         disconnect.onclick=run(async()=>{await API.request('DELETE','/trakt');await refresh();});
-        get('configure').onclick=async()=>{get('configure').disabled=true;try{await API.request('PUT','/trakt/configuration',{clientId:get('client-id').value.trim(),clientSecret:get('client-secret').value.trim()});get('config-status').textContent='Application credentials saved. Select Connect Trakt.';await refresh();}catch(e){get('config-status').textContent=e.message||'Unable to save Trakt credentials';}finally{get('client-id').value=get('client-secret').value='';get('configure').disabled=false;}};
+        get('configure').onclick=async()=>{
+            get('configure').disabled=true;try{
+                await API.request('PUT','/trakt/configuration',{clientId:get('client-id').value.trim(),clientSecret:get('client-secret').value.trim(),redirectUri:get('redirect-uri')?.value.trim()||''});
+                get('config-status').textContent='Application credentials saved. Select Connect Trakt.';await refresh();
+            }catch(e){get('config-status').textContent=e.message||'Unable to save Trakt credentials';}
+            finally{get('client-id').value=get('client-secret').value='';get('configure').disabled=false;}
+        };
         displayCode(null);
-        try{await refresh();}catch{connect.disabled=disconnect.disabled=poll.disabled=true;status.textContent='Trakt unavailable';}
+        try{await refresh();}catch{connect.disabled=disconnect.disabled=poll.disabled=true;if(pkce)pkce.disabled=true;status.textContent='Trakt unavailable';}
     }
 
     async loadTmdbSettings() {
