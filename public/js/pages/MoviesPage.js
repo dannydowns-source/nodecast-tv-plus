@@ -329,6 +329,7 @@ class MoviesPage {
                     </button>
                 </div>
                 <div class="movie-info">
+                    <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
                     <div class="movie-title">${escapeHtml(movie.name)}</div>
                     <div class="movie-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
@@ -339,7 +340,9 @@ class MoviesPage {
 
             // Card click plays movie, but not if clicking favorite button
             card.addEventListener('click', (e) => {
-                if (e.target.closest('.favorite-btn')) {
+                if (e.target.closest('.movie-details-btn')) {
+                    e.stopPropagation(); this.showMovieDetails(movie);
+                } else if (e.target.closest('.favorite-btn')) {
                     const btn = e.target.closest('.favorite-btn');
                     this.toggleFavorite(movie, btn);
                     e.stopPropagation();
@@ -364,6 +367,40 @@ class MoviesPage {
         if (end >= this.filteredMovies.length && loader) {
             loader.style.display = 'none';
         }
+    }
+
+    async showMovieDetails(movie) {
+        const dialog = document.createElement('dialog');
+        dialog.style.cssText = 'width:min(850px,90vw);max-height:85vh;overflow:auto;background:#191925;color:#eee;border:1px solid #555;border-radius:12px;padding:24px';
+        const content = document.createElement('div');
+        const status = document.createElement('p');
+        status.textContent = 'Loading provider details…';
+        const close = document.createElement('button'); close.textContent = 'Close'; close.className = 'btn btn-secondary'; close.onclick = () => dialog.close();
+        const play = document.createElement('button'); play.textContent = 'Play movie'; play.className = 'btn btn-primary'; play.onclick = () => { dialog.close(); this.playMovie(movie); };
+        const render = metadata => {
+            content.replaceChildren();
+            const title = document.createElement('h2'); title.textContent = metadata.title; content.append(title);
+            for (const [url, label, width] of [[metadata.backdrop,'Backdrop','100%'],[metadata.poster,'Poster','180px']]) {
+                if (!url) continue;
+                const img = document.createElement('img'); img.src = NodeCastUrl.image(url); img.alt = label; img.style.cssText = 'max-width:'+width+';max-height:260px;object-fit:contain;margin:8px'; img.onerror=()=>img.remove(); content.append(img);
+            }
+            const description = document.createElement('p'); description.textContent = metadata.description || 'No synopsis supplied by provider.'; content.append(description);
+            const fields = document.createElement('dl');
+            for (const [label,value] of [['Original title',metadata.originalTitle],['Release date',metadata.releaseDate],['Genres',metadata.genres],['Cast',metadata.cast],['Directors',metadata.directors],['Production countries',metadata.countries],['Viewer rating',metadata.rating],['Parental rating',metadata.parentalRating],['Duration',metadata.duration]]) {
+                const dt=document.createElement('dt'); dt.textContent=label; dt.style.fontWeight='bold';
+                const dd=document.createElement('dd'); dd.textContent=String(value || 'Not supplied'); fields.append(dt,dd);
+            }
+            content.append(fields);
+        };
+        render(MovieMetadata.normalize(movie));
+        dialog.append(content,status,play,close);
+        dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        document.body.append(dialog); dialog.showModal();
+        try {
+            const response = await API.request('GET', '/proxy/xtream/'+encodeURIComponent(movie.sourceId)+'/vod_info?vod_id='+encodeURIComponent(movie.stream_id));
+            if (!dialog.open) return;
+            render(MovieMetadata.normalize(movie,response)); status.textContent='';
+        } catch { if(dialog.open) status.textContent='Detailed provider metadata unavailable. Showing catalogue information.'; }
     }
 
     async playMovie(movie) {
