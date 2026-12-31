@@ -6614,3 +6614,7 @@ body.mfa-onboarding-active .mobile-menu-toggle {
 .extended-series-metadata { min-width: 0; max-width: 100%; }
 
 .watch-progress{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px}.watch-progress-bar{width:100%;height:6px;accent-color:#22c55e}.watch-toggle{font-size:12px}.season-watched-count{font-size:12px;color:var(--text-secondary,#aaa)}.episode-item .watch-progress{min-width:85px}
+
+#home-content .dashboard-section { margin-bottom: 1.75rem; }
+#home-content .recommendation-reason { font-size: .75rem; color: inherit; opacity: .8; padding: .25rem .5rem; }
+#home-content .dashboard-card:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
