@@ -1131,22 +1131,36 @@ class VideoPlayer {
     /**
      * Play a channel
      */
+    canTryAlternativeStream(channel, playId) {
+        const multi = window.app?.multiview?.session;
+        return this._playId === playId && this.currentChannel === channel &&
+            channel.type !== 'archive' && !this.qualityChanging &&
+            !this.timeshiftControls?.client && !this.video.paused &&
+            !multi?.pending && !multi?.tiles?.size &&
+            !!document.getElementById('live-auto-variant-fallback')?.checked;
+    }
+
     async tryAlternativeStream(channel, playId) {
-        if (this._playId !== playId || this.currentChannel !== channel || channel.type === 'archive' || this.qualityChanging) return;
-        if (!document.getElementById('live-auto-variant-fallback')?.checked) return;
+        const eligible = () => this.canTryAlternativeStream(channel, playId);
+        if (!eligible() || this.variantFallbackPending) return;
         const list = window.app?.channelList;
         if (!list || !window.ChannelVariants) return;
         const catalogue = (list.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
         const key = ChannelVariants.key(channel);
         if (this.variantFallbackKey !== key) { this.variantFallbackKey = key; this.variantAttempted = new Set(); }
         this.variantAttempted.add(String(channel.id));
+        // At most two alternate streams per playback chain.
+        if (this.variantAttempted.size >= 3) return;
         const next = ChannelVariants.alternatives(channel, catalogue, this.variantAttempted)[0];
         if (!next) return;
         this.variantAttempted.add(String(next.id));
+        this.variantFallbackPending = true;
         try {
-            await list.playChannelRecord(next, { variantFallback: true, throwOnError: true });
+            await list.playChannelRecord(next, { variantFallback: true, throwOnError: true, fallbackGuard: eligible });
         } catch (error) {
             console.warn('[Player] Alternative stream failed:', error.message);
+        } finally {
+            this.variantFallbackPending = false;
         }
     }
 

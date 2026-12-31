@@ -2386,11 +2386,17 @@ class ChannelList {
      */
     async playChannelRecord(channel, playbackOptions = {}) {
         if (!channel) return;
-        window.app?.multiview?.close();
-
-        this.currentChannel = channel;
-        this.syncPlayingChannelSelection(channel);
-        window.app?.rememberLastLiveChannel(channel);
+        const request = (this._channelRecordRequest || 0) + 1;
+        this._channelRecordRequest = request;
+        const guard = playbackOptions.fallbackGuard;
+        const select = () => {
+            window.app?.multiview?.close();
+            this.currentChannel = channel;
+            this.syncPlayingChannelSelection(channel);
+            window.app?.rememberLastLiveChannel(channel);
+        };
+        if (guard && !guard()) return;
+        if (!guard) select();
 
         // Get stream URL
         let streamUrl;
@@ -2409,6 +2415,10 @@ class ChannelList {
         }
 
         // Play channel
+        if (guard) {
+            if (this._channelRecordRequest !== request || !guard()) return;
+            select();
+        }
         if (window.app?.player) {
             await window.app.player.play(channel, streamUrl, playbackOptions);
         }
