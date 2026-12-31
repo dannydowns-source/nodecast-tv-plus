@@ -167,6 +167,14 @@ router.post('/hw-info/refresh', authService.requireAdmin, async (req, res) => {
     router.get('/tmdb',authService.requireAdmin,(req,res)=>{try{res.json(tmdb.status());}catch{res.status(500).json({error:'Metadata settings unavailable'});}});
     router.put('/tmdb',authService.requireAdmin,(req,res)=>{try{res.json(tmdb.save(req.body||{}));}catch{res.status(400).json({error:'Unable to save metadata settings'});}});
     router.post('/tmdb/test',authService.requireAdmin,limitManualUpdateChecks,async(req,res)=>{try{res.json({connected:await tmdb.test(req.body?.token)});}catch{res.json({connected:false});}});
+    const staging=require('../services/enhancedUpdateStaging').createStaging({
+        discover:async()=> (await releaseUpdateService.checkNow({force:true})).enhanced,
+        directory:require('node:path').join(process.env.NODECAST_DATA_DIR||require('node:path').join(__dirname,'../../data'),'update-staging')
+    });
+    const stageHandler=fn=>async(req,res)=>{try{res.json(await fn(req.body||{}));}catch(e){res.status([400,409].includes(e.status)?e.status:503).json({error:[400,409].includes(e.status)?e.message:'Update staging unavailable'});}};
+    router.get('/about/staging',authService.requireAdmin,(req,res)=>res.json(staging.status()));
+    router.post('/about/staging',authService.requireAdmin,limitManualUpdateChecks,stageHandler(staging.start));
+    router.post('/about/staging/confirm',authService.requireAdmin,limitManualUpdateChecks,stageHandler(staging.confirmUpgrade));
     return router;
 }
 
