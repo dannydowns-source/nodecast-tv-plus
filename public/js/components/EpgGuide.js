@@ -393,6 +393,7 @@ class EpgGuide {
     }
 
     invalidateFullGuide() {
+        this._windowProgrammeCache = new Map();
         this.fullEpgLoaded = false;
         this.programmes = [];
         this.programmesByChannel = new Map();
@@ -526,6 +527,7 @@ class EpgGuide {
         this.startTime = new Date(this.guideStart());
         this.endTime = new Date(this.startTime.getTime()+86400000);
         this.renderedOffset=this.timeOffset;
+        this._windowProgrammeCache = new Map();
 
         // Update date display
         this.updateDateDisplay(this.startTime);
@@ -699,20 +701,25 @@ class EpgGuide {
     /**
      * Create a channel row element for virtual scrolling
      */
+    getWindowProgrammes(channelId) {
+        const cache = this._windowProgrammeCache || (this._windowProgrammeCache = new Map());
+        const programmes = this.getProgrammesForChannel(channelId);
+        const start = this.startTime.getTime(), end = this.endTime.getTime();
+        const entry = cache.get(channelId);
+        if (entry && entry.programmes === programmes && entry.start === start && entry.end === end) return entry.rows;
+        const rows = programmes.filter(p => Date.parse(p.start) < end && Date.parse(p.stop) > start);
+        // Bound retained rows even for very large catalogues.
+        if (cache.size >= 256) cache.delete(cache.keys().next().value);
+        cache.set(channelId, { programmes, start, end, rows });
+        return rows;
+    }
+
     createChannelRow(index) {
         const { epgChannel, sourceChannel } = this.filteredChannels[index];
         const isFavorite = this.favorites.has(`${sourceChannel.sourceId}:${sourceChannel.id}`);
 
         // Get programs if EPG data exists
-        let channelProgrammes = [];
-        if (epgChannel) {
-            channelProgrammes = this.getProgrammesForChannel(epgChannel.id)
-                .filter(p => {
-                    const start = new Date(p.start);
-                    const stop = new Date(p.stop);
-                    return start < this.endTime && stop > this.startTime;
-                });
-        }
+        const channelProgrammes = epgChannel ? this.getWindowProgrammes(epgChannel.id) : [];
 
         // Fallback values if EPG channel is missing
         const logo = this.getProxiedImageUrl(sourceChannel.tvgLogo || (epgChannel && epgChannel.icon));
