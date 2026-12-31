@@ -163,6 +163,10 @@ router.post('/hw-info/refresh', authService.requireAdmin, async (req, res) => {
     }
 });
 
+    const tmdb=require('../services/tmdbSettings');
+    router.get('/tmdb',authService.requireAdmin,(req,res)=>{try{res.json(tmdb.status());}catch{res.status(500).json({error:'Metadata settings unavailable'});}});
+    router.put('/tmdb',authService.requireAdmin,(req,res)=>{try{res.json(tmdb.save(req.body||{}));}catch{res.status(400).json({error:'Unable to save metadata settings'});}});
+    router.post('/tmdb/test',authService.requireAdmin,limitManualUpdateChecks,async(req,res)=>{try{res.json({connected:await tmdb.test(req.body?.token)});}catch{res.json({connected:false});}});
     return router;
 }
 
