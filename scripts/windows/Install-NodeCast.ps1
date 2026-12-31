@@ -42,5 +42,11 @@ if(!$NoStartup){
  $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
  Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -RunLevel Limited -Force | Out-Null
  Start-ScheduledTask -TaskName $task
+ $startup=[Environment]::GetFolderPath('Startup')
+ $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $startup 'NodeCast Enhanced.lnk'))
+ $shortcut.TargetPath=Join-Path $PSHOME 'powershell.exe'
+ $shortcut.Arguments='-NoProfile -WindowStyle Hidden -STA -File "'+(Join-Path $app 'scripts/windows/Manage-NodeCast.ps1')+'"'
+ $shortcut.WorkingDirectory=$app
+ $shortcut.Save()
 }
 Write-Host "Installed to $app. Data: $data. Open http://localhost:$Port after startup."
