@@ -308,11 +308,9 @@ class HomePage {
     async renderRecommendations(history){
         for(const type of ['movie','series']){
             const list=document.getElementById(type==='movie'?'recommended-movies-list':'recommended-series-list');if(!list)continue;
-            try{const rows=await API.request('GET','/channels/recent?type='+type+'&limit=12');
-                const viewed=new Set(history.filter(h=>h.item_type===(type==='movie'?'movie':'episode')).map(h=>String(h.source_id)+':'+String(type==='movie'?h.item_id:h.data?.seriesId)));
-                const candidates=rows.filter(r=>!viewed.has(String(r.source_id)+':'+String(r.item_id)));
+            try{const candidates=await API.request('POST','/history/recommendations',{type});
                 list.innerHTML=candidates.map(r=>this.createRecentCard(r)).join('')||'<div class="hint">No suggestions yet</div>';
-                list.querySelectorAll('.dashboard-card').forEach((card,i)=>card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]));
+                list.querySelectorAll('.dashboard-card').forEach((card,i)=>{const reason=document.createElement('div');reason.className='recommendation-reason';reason.textContent=candidates[i].recommendationReason||'';card.append(reason);card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]);});
             }catch{list.textContent='Recommendations unavailable';}
         }
     }
