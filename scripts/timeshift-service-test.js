@@ -7,6 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {
     buildFfmpegArgs,
+    CAPTURE_FORMAT,
+    CAPTURE_FORMAT_FILE,
     createTimeshiftService,
     getTimeshiftConfig,
     parsePlaylistWindow
@@ -47,6 +49,10 @@ async function main() {
         windowSeconds: 7200
     });
     assert.equal(args[args.indexOf('-hls_list_size') + 1], '1800');
+    assert.equal(args[args.indexOf('-c:v') + 1], 'libx264');
+    assert.equal(args[args.indexOf('-c:a') + 1], 'aac');
+    assert.equal(args[args.indexOf('-pix_fmt') + 1], 'yuv420p');
+    assert.equal(args[args.indexOf('-force_key_frames') + 1], 'expr:gte(t,n_forced*4)');
     assert.ok(args.includes('-protocol_whitelist'), 'FFmpeg inputs must use the media network checkpoint protocol policy.');
     assert.ok(args.includes('append_list+delete_segments+omit_endlist+program_date_time+temp_file'), 'Reconnects must append to the existing rolling playlist.');
     assert.equal(args[args.length - 1], path.join('/tmp/nodecast-timeshift', 'index.m3u8'));
@@ -303,6 +309,7 @@ async function main() {
             recoveredKey = captureKey;
             const directory = path.join(recoveryRoot, captureKey, recoveryGeneration);
             fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, CAPTURE_FORMAT_FILE), CAPTURE_FORMAT);
             fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
             fs.writeFileSync(path.join(directory, 'seg1234567890.ts'), 'persisted-before-restart');
             return {
@@ -361,7 +368,12 @@ async function main() {
     const damagedGeneration = '123e4567-e89b-12d3-a456-426614174000';
     let damagedSpawnArgs;
     const damagedService = createTimeshiftService({
-        loadCaptureRecord: captureKey => ({
+        loadCaptureRecord: captureKey => {
+            const directory = path.join(damagedRoot, captureKey, damagedGeneration);
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, CAPTURE_FORMAT_FILE), CAPTURE_FORMAT);
+            fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
+            return {
             capture_key: captureKey,
             source_id: 49,
             connection_revision: 1,
@@ -370,7 +382,8 @@ async function main() {
             generation_id: damagedGeneration,
             directory_name: captureKey,
             started_at: startedAt
-        }),
+            };
+        },
         getSource: async () => ({
             id: 49,
             type: 'm3u',
@@ -406,6 +419,41 @@ async function main() {
     } finally {
         await damagedService.shutdown();
         fs.rmSync(damagedRoot, { recursive: true, force: true });
+    }
+
+    // A complete stream-copy playlist from an older version must not be mixed
+    // with the new H.264/AAC output.
+    const legacyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-legacy-'));
+    const legacyService = createTimeshiftService({
+        loadCaptureRecord: captureKey => {
+            const directory = path.join(legacyRoot, captureKey, recoveryGeneration);
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
+            fs.writeFileSync(path.join(directory, 'seg1234567890.ts'), 'legacy-stream-copy');
+            return {
+                capture_key: captureKey, source_id: 53, connection_revision: 1,
+                source_type: 'm3u', item_id: 'legacy', generation_id: recoveryGeneration,
+                directory_name: captureKey, started_at: startedAt
+            };
+        },
+        getSource: async () => ({ id: 53, type: 'm3u', enabled: true, connectionRevision: 1 }),
+        getChannel: async () => ({ item_id: 'legacy', stream_url: 'https://provider.example/live/legacy.m3u8' }),
+        authorizeUrl: async value => value,
+        ffmpegPath: '/fake/ffmpeg',
+        rootDirectory: legacyRoot,
+        persist: () => {}, persistSegments: () => {}, clearSegmentIndex: () => {},
+        spawnTool: () => new FakeChild()
+    });
+    try {
+        const lease = await legacyService.attachChannel({ sourceId: 53, itemId: 'legacy', viewerId: 15 });
+        const replacement = legacyService._captures.get(lease.captureId);
+        assert.notEqual(replacement.generationId, recoveryGeneration);
+        assert.equal(replacement.segmentCount, 0);
+        assert.equal(fs.readFileSync(path.join(replacement.directory, CAPTURE_FORMAT_FILE), 'utf8'), CAPTURE_FORMAT);
+        assert.equal(fs.existsSync(path.join(legacyRoot, lease.captureId, recoveryGeneration)), false);
+    } finally {
+        await legacyService.shutdown();
+        fs.rmSync(legacyRoot, { recursive: true, force: true });
     }
 
     // If the source revision changes during recovery, the stale recording must not start.
@@ -504,6 +552,7 @@ async function main() {
         loadCaptureRecord: captureKey => {
             const directory = path.join(recoveryRaceRoot, captureKey, recoveryGeneration);
             fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, CAPTURE_FORMAT_FILE), CAPTURE_FORMAT);
             fs.writeFileSync(path.join(directory, 'index.m3u8'), playlist);
             fs.writeFileSync(path.join(directory, 'seg1234567890.ts'), 'persisted-before-race');
             return {

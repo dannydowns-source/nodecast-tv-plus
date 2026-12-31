@@ -10,6 +10,7 @@ class TimeshiftControls {
         this.elements = elements;
         this.createClient = options.createClient || (onStatus => new window.TimeshiftClient({ onStatus }));
         this.warmupMs = options.warmupMs || 30000;
+        this.windowSeconds = 120 * 60;
         this.client = null;
         this.ready = false;
         this.status = null;
@@ -102,26 +103,75 @@ class TimeshiftControls {
         const ranges = this.video.seekable;
         const archive = this.player.currentChannel?.type === 'archive';
         if ((!this.ready && !archive) || !ranges?.length) return null;
-        const start = ranges.start(0);
-        const end = ranges.end(ranges.length - 1);
-        if (archive) return Number.isFinite(start) && Number.isFinite(end) && end > start ? {start,live:end} : null;
+        let first = ranges.start(0);
+        let end = ranges.end(ranges.length - 1);
+        // MSE implementations may report a broad seekable range even after
+        // the HLS manifest has evicted old segments. Intersect the range
+        // with the active playlist when its media-time boundaries are known.
+        if (!archive) {
+            const hls = this.player.hls;
+            const fragments = (hls?.levels?.[hls.currentLevel]?.details
+                || hls?.levels?.[hls.loadLevel]?.details)?.fragments;
+            if (fragments?.length) {
+                const start = fragments[0].start;
+                const last = fragments[fragments.length - 1];
+                const edge = last.start + last.duration;
+                if (Number.isFinite(start) && Number.isFinite(edge) && edge > start) {
+                    first = Math.max(first, start);
+                    end = Math.min(end, edge);
+                }
+            }
+        }
+        if (!Number.isFinite(first) || !Number.isFinite(end) || end <= first) return null;
         const sync = this.player.hls?.liveSyncPosition;
-        const live = Math.min(end, Math.max(start, Number.isFinite(sync) ? sync : end - 1));
-        return Number.isFinite(start) && Number.isFinite(end) && live > start ? { start, live } : null;
+        const live = archive ? end : Math.min(end, Math.max(first, Number.isFinite(sync) ? sync : end - 1));
+        const start = archive ? first : live - this.windowSeconds;
+        // Keep the scale fixed at 120 minutes even when only a few minutes
+        // exist, and paint only actual seekable intervals (including gaps).
+        const available = [];
+        for (let i = 0; i < ranges.length; i++) {
+            const from = Math.max(start, first, ranges.start(i));
+            const to = Math.min(live, ranges.end(i));
+            if (Number.isFinite(from) && Number.isFinite(to) && to > from) available.push([from, to]);
+        }
+        return live > start && available.length ? { start, live, available } : null;
+    }
+
+    // CSS gradient boundaries are percentage positions in the same timeline
+    // used by seeking, not elapsed wall time or downloaded-byte estimates.
+    paintAvailable(range, archive) {
+        const seek = this.elements.seek;
+        const unavailable = 'rgba(255, 255, 255, 0.30)';
+        const ready = '#34d399';
+        if (!range || archive) {
+            seek.style.background = unavailable;
+            return;
+        }
+        const stops = [];
+        let cursor = 0;
+        for (const [from, to] of range.available) {
+            const a = (from - range.start) / (range.live - range.start) * 100;
+            const b = (to - range.start) / (range.live - range.start) * 100;
+            if (a > cursor) stops.push(unavailable + ' ' + cursor + '% ' + a + '%');
+            stops.push(ready + ' ' + a + '% ' + b + '%');
+            cursor = b;
+        }
+        if (cursor < 100) stops.push(unavailable + ' ' + cursor + '% 100%');
+        seek.style.background = stops.length === 1 ? ready : 'linear-gradient(to right, ' + stops.join(', ') + ')';
     }
 
     seek(fraction) {
         const range = this.range();
         if (!range || !Number.isFinite(fraction)) return;
-        let target = range.start + (range.live - range.start) * Math.min(1, Math.max(0, fraction / 1000));
-        // Clamp across discontinuities/gaps to an actual available range.
-        const ranges = this.video.seekable;
-        for (let i = 0; i < ranges.length; i++) {
-            if (target < ranges.start(i)) {
-                target = ranges.start(i);
+        const requested = range.start + (range.live - range.start) * Math.min(1, Math.max(0, fraction / 1000));
+        let target = range.available[range.available.length - 1][1];
+        // Clicking grey space snaps to the next playable interval; never
+        // request media that has not been captured or has been evicted.
+        for (const [from, to] of range.available) {
+            if (requested <= to) {
+                target = Math.max(from, requested);
                 break;
             }
-            if (target <= ranges.end(i)) break;
         }
         this.video.currentTime = target;
         this.render();
@@ -156,6 +206,17 @@ class TimeshiftControls {
         if (quality) toggle.disabled = true;
         const range = this.range();
         seek.disabled = !range;
+        this.paintAvailable(range, archive);
+        let availableDuration = '';
+        if (range && !archive) {
+            const seconds = Math.floor(range.available.reduce((sum, [from, to]) => sum + to - from, 0));
+            availableDuration = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+            seek.title = availableDuration + ' available to rewind (green)';
+            seek.setAttribute('aria-label', 'Live DVR timeline, ' + availableDuration + ' available to rewind');
+        } else {
+            seek.title = archive ? 'Seek within replay' : 'Waiting for DVR buffer';
+            seek.setAttribute('aria-label', seek.title);
+        }
         goLive.disabled = !range;
         if (archive) {
             status.textContent = range ? 'Replay · '+Math.floor(this.video.currentTime/60)+':'+String(Math.floor(this.video.currentTime%60)).padStart(2,'0') : 'Replay · seeking unavailable';
@@ -175,8 +236,9 @@ class TimeshiftControls {
             }
             const minutes = Math.floor(delay / 60);
             const seconds = String(delay % 60).padStart(2, '0');
-            status.textContent = this.status?.state === 'reconnecting' ? 'Reconnecting…'
+            const position = this.status?.state === 'reconnecting' ? 'Reconnecting…'
                 : delay <= 3 ? 'LIVE' : '-' + minutes + ':' + seconds;
+            status.textContent = position + ' · ' + availableDuration + ' available';
         }
     }
 }

@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 
 function element() {
-    return { addEventListener() {}, setAttribute() {}, classList: { toggle() {} } };
+    return { style: {}, addEventListener() {}, setAttribute() {}, classList: { toggle() {} } };
 }
 async function main() {
     const sandbox = { window: {}, setTimeout, clearTimeout };
@@ -42,15 +42,38 @@ async function main() {
     assert.equal(controls.ready, false);
     update({ state: 'live', segmentCount: 3, disk: { availablePercent: 31.45 } });
     assert.equal(await starting, '/lease/playlist');
-    assert.equal(elements.status.textContent, '-0:40');
+    assert.equal(elements.status.textContent, '-0:40 · 1:25 available');
     assert.equal(elements.diskMeter.value, 31.45);
     assert.equal(elements.diskLabel.textContent, '31.4% disk free');
-    controls.seek(250); // Target 122.5 lies in a gap; seek to 125.
-    assert.equal(video.currentTime, 125);
+    assert.match(elements.seek.style.background, /linear-gradient/);
+    assert.match(elements.seek.style.background, /#34d399/);
+    assert.equal(elements.seek.title, '1:25 available to rewind (green)');
+    assert.equal(elements.seek.value, '994', 'Thumb must be positioned on the fixed two-hour scale.');
+    controls.seek(0); // Undownloaded history clamps to the first playable segment.
+    assert.equal(video.currentTime, 100);
+    controls.seek(1000 * (122.5 - (190 - 7200)) / 7200);
+    assert.equal(video.currentTime, 125, 'A click in a discontinuity snaps to the next playable segment.');
+    // A rolling manifest can evict media even if MSE reports a broad range.
+    player.hls.currentLevel = 0;
+    player.hls.levels = [{ details: { fragments: [{ start: 130, duration: 70 }] } }];
+    controls.render();
+    assert.equal(elements.seek.title, '1:00 available to rewind (green)');
+    controls.seek(0);
+    assert.equal(video.currentTime, 130);
+    delete player.hls.levels;
+    video.seekable = { length: 1, start: () => 0, end: () => 8000 };
+    player.hls.liveSyncPosition = 8000;
+    controls.render();
+    controls.seek(0);
+    assert.equal(video.currentTime, 800, 'Never expose more than 120 minutes.');
+    assert.equal(elements.seek.title, '120:00 available to rewind (green)');
+    assert.equal(elements.seek.style.background, '#34d399');
+    video.seekable = { length: 2, start: index => [100, 125][index], end: index => [120, 200][index] };
+    player.hls.liveSyncPosition = 190;
     controls.goLive();
     assert.equal(video.currentTime, 190);
     assert.equal(video.played, true);
-    assert.equal(elements.status.textContent, 'LIVE');
+    assert.equal(elements.status.textContent, 'LIVE · 1:25 available');
     update({ state: 'failed' });
     assert.equal(failed, 1);
     controls.stop();
@@ -59,6 +82,11 @@ async function main() {
     controls.stop();
     assert.equal(await canceled, null);
     assert.equal(closed, 2);
+    player.currentChannel = { type: 'archive' };
+    controls.render();
+    assert.equal(elements.seek.style.background, 'rgba(255, 255, 255, 0.30)');
+    controls.seek(50);
+    assert.equal(video.currentTime, 105, 'Archive seeking must retain its own scale.');
     console.log('Timeshift controls tests passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

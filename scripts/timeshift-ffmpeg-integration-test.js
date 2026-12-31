@@ -30,7 +30,7 @@ require.cache[mediaAccessPath] = {
 const mediaToolNetwork = require('../server/services/mediaToolNetwork');
 const { createTimeshiftService, parsePlaylistSegments } = require('../server/services/timeshiftService');
 
-async function main() {
+async function runCapture({ codec, size, rate, pixelFormat }) {
     const ffmpegPath = resolveFFmpegPath().path;
     assert.ok(ffmpegPath, 'FFmpeg is required for the timeshift integration test.');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-dvr-ffmpeg-'));
@@ -42,10 +42,14 @@ async function main() {
     try {
         const generated = spawnSync(ffmpegPath, [
             '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
-            'testsrc2=size=160x90:rate=10', '-t', '24', '-c:v', 'libx264', '-g', '20',
-            '-sc_threshold', '0', '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0',
+            'testsrc2=size=' + size + ':rate=' + rate,
+            '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+            '-t', '24', '-c:v', codec, '-pix_fmt', pixelFormat, '-g', String(rate * 2),
+            '-preset', 'ultrafast', '-threads:v', '2',
+            ...(codec === 'libx265' ? ['-x265-params', 'pools=2:frame-threads=2:log-level=error:scenecut=0'] : ['-sc_threshold', '0']),
+            '-c:a', 'aac', '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0',
             '-hls_segment_filename', path.join(media, 'segment%d.ts'), path.join(media, 'index.m3u8')
-        ], { encoding: 'utf8', timeout: 30000 });
+        ], { encoding: 'utf8', timeout: 120000 });
         assert.equal(generated.status, 0, generated.stderr || 'Unable to create test HLS provider.');
         provider = http.createServer((req, res) => {
             requests.push(req.url);
@@ -97,7 +101,7 @@ async function main() {
         assert.equal(a.captureId, b.captureId);
         assert.equal(spawnCount, 1);
         const credentials = { captureId: a.captureId, viewerId: 1, viewerLeaseId: a.viewerLeaseId };
-        const deadline = Date.now() + 20000;
+        const deadline = Date.now() + 60000;
         let playlist;
         let segments = [];
         do {
@@ -115,12 +119,19 @@ async function main() {
         const file = await service.getSegmentPath({ ...secondCredentials, segmentName: segments.at(-1).segmentName });
         assert.ok(file, 'The second viewer must be able to read the shared media.');
         const decoded = spawnSync(ffmpegPath, [
-            '-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-f', 'null', '-'
+            '-hide_banner', '-loglevel', 'info', '-i', file,
+            '-map', '0:v:0', '-map', '0:a:0', '-t', '0.4', '-f', 'null', '-'
         ], { encoding: 'utf8', timeout: 15000 });
         assert.equal(decoded.status, 0, decoded.stderr || 'Recorded segment could not be decoded.');
+        const inputVideo = decoded.stderr.split('Stream mapping:')[0];
+        assert.match(inputVideo, /Video: h264[^\n]*yuv420p[ ,(]/, 'Output must use browser-compatible 8-bit H.264.');
+        assert.match(inputVideo, /Audio: aac/, 'Output must use AAC audio.');
+        const expectedSize = codec === 'libx265' ? '1920x1080' : size;
+        assert.match(inputVideo, new RegExp('Video: h264[^\\n]*' + expectedSize),
+            'UHD inputs must downscale to 1080p without upscaling HD inputs.');
         assert.equal((await service.detachViewer(credentials)).viewerCount, 1);
         assert.ok(await service.getPlaylist(secondCredentials));
-        console.log('Timeshift real FFmpeg smoke test passed: shared capture, playable segments, and bounded advertised window.');
+        console.log('Timeshift ' + codec + ' ' + size + ' smoke test passed: shared capture, H.264/AAC, playable segments, and bounded advertised window.');
     } finally {
         if (service) await service.shutdown();
         await mediaToolNetwork.stop();
@@ -130,5 +141,9 @@ async function main() {
         }
         fs.rmSync(root, { recursive: true, force: true });
     }
+}
+async function main() {
+    await runCapture({ codec: 'libx264', size: '1280x720', rate: 10, pixelFormat: 'yuv420p' });
+    await runCapture({ codec: 'libx265', size: '3840x2160', rate: 5, pixelFormat: 'yuv420p10le' });
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

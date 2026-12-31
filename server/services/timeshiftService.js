@@ -14,6 +14,9 @@ const { trimPlaylist } = require('./timeshiftPlaylist');
 const { readRecordingStorage } = require('./recordingStoragePolicy');
 
 const SEGMENT_SECONDS = 4;
+// Do not append H.264/AAC to old stream-copy generations after an upgrade.
+const CAPTURE_FORMAT = 'h264-aac-1080p-v1';
+const CAPTURE_FORMAT_FILE = 'capture-format';
 const DEFAULT_WINDOW_MINUTES = 120;
 const MAX_WINDOW_MINUTES = 120;
 const DEFAULT_IDLE_STOP_MS = 60_000;
@@ -81,7 +84,17 @@ function buildFfmpegArgs(options = {}) {
         '-rw_timeout', '15000000',
         '-protocol_whitelist', FFMPEG_PROTOCOL_WHITELIST,
         '-i', url,
-        '-map', '0:v?', '-map', '0:a?', '-c', 'copy',
+        // The browser DVR path uses MPEG-TS HLS, where HEVC and some audio
+        // codecs are not reliably playable. Normalize in this single shared
+        // capture process (no extra provider probe or connection).
+        '-map', '0:v:0?', '-map', '0:a:0?',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+        '-pix_fmt', 'yuv420p',
+        '-filter_threads', '2', '-threads:v', '4',
+        '-vf', "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        '-maxrate', '8M', '-bufsize', '16M',
+        '-force_key_frames', 'expr:gte(t,n_forced*' + SEGMENT_SECONDS + ')',
+        '-c:a', 'aac', '-ac', '2', '-b:a', '128k',
         '-f', 'hls',
         '-hls_time', String(SEGMENT_SECONDS),
         '-hls_list_size', String(listSize),
@@ -384,6 +397,8 @@ function createTimeshiftService(dependencies = {}) {
         const directory = path.join(captureRoot, capture.generationId);
         await fileSystem.mkdir(directory, { recursive: true });
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
+        await fs.writeFile(path.join(directory, CAPTURE_FORMAT_FILE), CAPTURE_FORMAT, 'utf8');
+        if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         capture.directory = directory;
         capture.playlistPath = path.join(directory, 'index.m3u8');
         capture.state = capture.reconnectAttempt > 0 ? 'reconnecting' : 'warming_up';
@@ -518,8 +533,9 @@ function createTimeshiftService(dependencies = {}) {
         let playlist = null;
         if (playlistPath) {
             try {
+                const format = await fileSystem.readFile(path.join(directory, CAPTURE_FORMAT_FILE), 'utf8');
                 const stat = await fileSystem.stat(playlistPath);
-                if (stat.isFile()) playlist = await fileSystem.readFile(playlistPath, 'utf8');
+                if (format === CAPTURE_FORMAT && stat.isFile()) playlist = await fileSystem.readFile(playlistPath, 'utf8');
             } catch {
                 playlist = null;
             }
@@ -891,6 +907,8 @@ module.exports = {
     DEFAULT_MAX_ACTIVE_CAPTURES,
     DEFAULT_MAX_CAPTURE_BYTES,
     SEGMENT_SECONDS,
+    CAPTURE_FORMAT,
+    CAPTURE_FORMAT_FILE,
     buildFfmpegArgs,
     createTimeshiftService,
     getTimeshiftConfig,
