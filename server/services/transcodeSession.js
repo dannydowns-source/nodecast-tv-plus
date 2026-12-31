@@ -217,6 +217,7 @@ class TranscodeSession extends EventEmitter {
 
             // Handle stderr (FFmpeg progress/errors)
             let stderrBuffer = '';
+            const reported = new Set();
             activeProcess.stderr.on('data', (data) => {
                 stderrBuffer += data.toString();
                 // Log periodically to avoid spam
@@ -225,6 +226,8 @@ class TranscodeSession extends EventEmitter {
                     lines.slice(0, -1).forEach(line => {
                         if (line.trim()) {
                             console.log(`[FFmpeg ${this.id}] ${redactText(line)}`);
+                            const reason = /HTTP error|server returned [45]\d\d/i.test(line) ? 'http_rejected' : /timed out|timeout/i.test(line) ? 'input_timeout' : /moov atom not found|invalid data found/i.test(line) ? 'container_invalid' : /seek failed|range.*(?:failed|invalid)/i.test(line) ? 'range_failed' : /connection refused|connection reset|network is unreachable/i.test(line) ? 'connection_failed' : null;
+                            if (reason && !reported.has(reason)) { reported.add(reason); this.recordDiagnostic('ffmpeg_input', reason); }
                         }
                     });
                     stderrBuffer = lines[lines.length - 1];
@@ -374,7 +377,7 @@ class TranscodeSession extends EventEmitter {
             // Retain the source clock so the first generated segment can report
             // the actual keyframe/audio preroll used for stream-copy seeking.
             args.push('-copyts', '-ss', String(this.options.seekOffset), '-noaccurate_seek');
-        } else {
+        } else if (this.options.livePlayback === true || this.vodNonSeekable === true) {
             args.push('-seekable', '0');
         }
 
@@ -840,7 +843,13 @@ class TranscodeSession extends EventEmitter {
                 this.recordDiagnostic('playback_ready', 'playlist_ready');
                 return true;
             }
-            if (this.status !== 'error' || attempt === maxAttempts) return false;
+            if (attempt === maxAttempts || this.retired) return false;
+            if (this.options.livePlayback !== true && !(this.options.seekOffset > 0) && !this.vodNonSeekable) {
+                await this.stop();
+                if (this.process || this.retired) return false;
+                this.vodNonSeekable = true;
+                this.recordDiagnostic('ffmpeg_input', 'seek_retry');
+            } else if (this.status !== 'error') return false;
 
             console.warn(`[TranscodeSession ${this.id}] Initial connection failed; retrying once`);
             this.recordDiagnostic('connection_retry', 'retrying');
