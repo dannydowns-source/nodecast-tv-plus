@@ -35,6 +35,42 @@ final class NodeCastClient {
             base.getUserInfo()!=null || base.getQuery()!=null || base.getFragment()!=null)
             throw new IOException("An HTTPS server address is required.");
     }
+    // Pair using an independently obtained 80-bit certificate code. No HTTP or credentials
+    // are sent until the full certificate has been captured and pinned.
+    static String pair(String address,String code) throws Exception {
+        String expected=code.replace("-","").replace(" ","").toUpperCase(java.util.Locale.ROOT);
+        if(!expected.matches("[0-9A-F]{20}"))throw new IOException("Enter the 20-character Windows pairing code.");
+        URI uri=new URI(address.trim());
+        if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null||!(uri.getPath().isEmpty()||"/".equals(uri.getPath())))throw new IOException("Enter the Windows HTTPS server address.");
+        final String[] full={null};
+        javax.net.ssl.X509TrustManager pairingTrust=new javax.net.ssl.X509TrustManager(){
+            public java.security.cert.X509Certificate[] getAcceptedIssuers(){return new java.security.cert.X509Certificate[0];}
+            public void checkClientTrusted(java.security.cert.X509Certificate[] chain,String type)throws java.security.cert.CertificateException{throw new java.security.cert.CertificateException("Client certificates unsupported");}
+            public void checkServerTrusted(java.security.cert.X509Certificate[] chain,String type)throws java.security.cert.CertificateException{
+                try{
+                    if(chain==null||chain.length==0)throw new java.security.cert.CertificateException("Missing certificate");
+                    chain[0].checkValidity();
+                    byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
+                    StringBuilder hex=new StringBuilder();
+                    for(byte b:digest)hex.append(String.format(java.util.Locale.ROOT,"%02X",b&255));
+                    String actual=hex.toString();
+                    if(!java.security.MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),actual.substring(0,20).getBytes(StandardCharsets.US_ASCII)))throw new java.security.cert.CertificateException("Pairing code mismatch");
+                    full[0]=actual;
+                }catch(java.security.GeneralSecurityException e){throw new java.security.cert.CertificateException(e);}
+            }
+        };
+        javax.net.ssl.SSLContext ctx=javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null,new javax.net.ssl.TrustManager[]{pairingTrust},null);
+        try(java.net.Socket tcp=new java.net.Socket()){
+            tcp.connect(new InetSocketAddress(uri.getHost(),port(uri)),10000);
+            try(javax.net.ssl.SSLSocket tls=(javax.net.ssl.SSLSocket)ctx.getSocketFactory().createSocket(tcp,uri.getHost(),port(uri),true)){
+                tls.setSoTimeout(10000);
+                tls.startHandshake();
+                if(full[0]==null)throw new IOException("Pairing certificate unavailable");
+                return full[0];
+            }
+        }
+    }
     okhttp3.OkHttpClient.Builder mediaTransport(){
         return new okhttp3.OkHttpClient.Builder().sslSocketFactory(sockets,trust).followRedirects(false).followSslRedirects(false);
     }
