@@ -39,11 +39,13 @@ Back up settings before upgrading. Physical-device and installer testing remain 
 | Movie and episode subtitles and synchronization | Maintainer-tested in preview |
 | Windows startup, tray controls and settings persistence | Maintainer-tested in preview |
 | Android TV | Preview; further physical-device testing required |
-| Automatic always-on Live TV timeshift | Planned |
-| Redesigned TV Guide | Planned |
+| Automatic Live TV timeshift | Implemented on Build 296 staging; automated validation passed; device testing pending |
+| Redesigned TV Guide | Build 296 staging; Chromium guide tests passed; further features pending |
 | BurstSync multiview | Planned |
 
 Maintainer testing is not a guarantee of compatibility with every provider or device.
+
+**Build 296 progress (December 31, 2026):** automatic DVR profile selection, native HEVC capture, rolling storage and confirmed DVR handoff are implemented on staging. [Automated validation passed](https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53027303672). Physical-device acceptance, remaining guide work and mandatory binary verification are pending. Build 296 is not yet released.
 
 ## Screenshots
 
