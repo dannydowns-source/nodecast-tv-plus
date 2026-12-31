@@ -330,7 +330,7 @@ if (Boolean(tlsCert) !== Boolean(tlsKey)) throw new Error('Both NODECAST_TLS_CER
 const listener = tlsCert
     ? require('node:https').createServer({ cert: require('node:fs').readFileSync(tlsCert), key: require('node:fs').readFileSync(tlsKey), minVersion: 'TLSv1.2' }, app)
     : require('node:http').createServer(app);
-server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || '0.0.0.0', async () => {
+server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || undefined, async () => {
     console.log(`NodeCast TV Plus server running on  ${tlsCert ? 'https' : 'http'}://localhost:${PORT}`);
 
     // Load plugins
