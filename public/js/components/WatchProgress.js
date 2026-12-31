@@ -1,7 +1,7 @@
 class WatchProgress {
     static key(source,type,id){return JSON.stringify([String(source??''),type,String(id)]);}
     static async load(){
-        try {const rows=await API.request('GET','/history?limit=500');
+        try {const rows=[]; for(let offset=0;offset<500;offset+=100){const page=await API.request('GET','/history?limit=100&offset='+offset);rows.push(...page);if(page.length<100)break;}
             return new Map(rows.map(r=>[this.key(r.source_id,r.item_type,r.item_id),r]));
         } catch {return new Map();}
     }
