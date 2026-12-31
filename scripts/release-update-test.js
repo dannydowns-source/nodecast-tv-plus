@@ -196,3 +196,15 @@ run().catch(error => {
     console.error(error);
     process.exit(1);
 });
+
+(async()=>{
+ const assert=require('node:assert/strict');const {selectPreview,createDiscovery,REPO}=require('../server/services/enhancedPreviewUpdates');
+ const release=(build,date)=>({tag_name:'enhanced-preview-'+build,html_url:'https://github.com/'+REPO+'/releases/tag/enhanced-preview-'+build,published_at:date,prerelease:true,draft:false});
+ const a=release('aaaaaaaaaaaa','2026-01-01'),b=release('bbbbbbbbbbbb','2026-01-02');
+ assert.equal(selectPreview([a,b],'aaaaaaaaaaaa').updateAvailable,true);assert.equal(selectPreview([a,b],'bbbbbbbbbbbb').updateAvailable,false);assert.equal(selectPreview([a,b],'cccccccccccc').updateAvailable,null);
+ assert.equal(selectPreview([{...b,html_url:'https://example.com'}],null),null);
+ let calls=0;const d=createDiscovery({readBuild:()=> 'aaaaaaaaaaaa',fetchImpl:async()=>{calls++;return new Response(JSON.stringify([a,b]));}});
+ assert.equal((await d.check({enabled:false})).state,'disabled');assert.equal(calls,0);
+ const results=await Promise.all([d.check(),d.check()]);assert.equal(results[0].updateAvailable,true);assert.equal(calls,1);await d.check();assert.equal(calls,1);
+ console.log('Enhanced preview discovery tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
