@@ -208,3 +208,21 @@ run().catch(error => {
  const results=await Promise.all([d.check(),d.check()]);assert.equal(results[0].updateAvailable,true);assert.equal(calls,1);await d.check();assert.equal(calls,1);
  console.log('Enhanced preview discovery tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+(async()=>{
+ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const {checksum,download}=require('../server/services/enhancedUpdateDownload');
+ const bytes=Buffer.from('MZ synthetic fixture, not executable');const digest=crypto.createHash('sha256').update(bytes).digest('hex');
+ const manifest=digest+'  assets/windows/NodeCastEnhanced-Setup.exe';
+ assert.equal(checksum(manifest),digest);assert.throws(()=>checksum(manifest+'\n'+manifest));assert.throws(()=>checksum('invalid'));
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nodecast-update-test-'));
+ try{
+ const fetchImpl=async url=>new Response(url.endsWith('SHA256SUMS.txt')?manifest:bytes);
+ const result=await download('aaaaaaaaaaaa',dir,{fetchImpl});assert.equal(result.sha256,digest);assert.deepEqual(await fs.readFile(result.path),bytes);
+ await assert.rejects(download('aaaaaaaaaaaa',dir,{fetchImpl:async url=>new Response(url.endsWith('SHA256SUMS.txt')?manifest:'tampered')}),/integrity/);
+ await assert.rejects(download('aaaaaaaaaaaa',dir,{fetchImpl:async()=>new Response(null,{status:302,headers:{location:'https://example.com/file'}})}),/redirect/);
+ await assert.rejects(download('../bad',dir,{fetchImpl}),/Invalid build/);
+ assert.equal((await fs.readdir(dir)).length,1);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+ console.log('Enhanced download integrity tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
