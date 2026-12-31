@@ -345,7 +345,7 @@ class MoviesPage {
             card.addEventListener('click', (e) => {
                 if (e.target.closest('.watch-toggle')) {
                     e.stopPropagation(); const map=this.watchProgress ||= new Map();
-                    WatchProgress.toggle(map,{sourceId:movie.sourceId,type:'movie',id:movie.stream_id},{title:movie.name}).then(()=>{card.querySelector('.watch-progress').innerHTML=WatchProgress.render(map.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)));}).catch(()=>alert('Unable to update watched status'));
+                    WatchProgress.toggle(map,{sourceId:movie.sourceId,type:'movie',id:movie.stream_id},{title:movie.name,year:movie.year}).then(()=>{card.querySelector('.watch-progress').innerHTML=WatchProgress.render(map.get(WatchProgress.key(movie.sourceId,'movie',movie.stream_id)));}).catch(()=>alert('Unable to update watched status'));
                 } else if (e.target.closest('.movie-details-btn')) {
                     e.stopPropagation(); this.showMovieDetails(movie);
                 } else if (e.target.closest('.favorite-btn')) {
