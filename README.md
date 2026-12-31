@@ -640,3 +640,11 @@ Do not report suspected security vulnerabilities through the public issue tracke
 ## License
 
 NodeCast TV Plus is distributed under the [GNU General Public License v3.0 only](LICENSE).
+
+## Support NodeCast Enhanced
+
+NodeCast Enhanced is an independently maintained fork of [NodeCast TV Plus](https://github.com/MikaelKW/nodecast-tv-plus), originally based on [NodeCast TV](https://github.com/technomancer702/nodecast-tv). Voluntary contributions support the Enhanced fork's development, testing and maintenance, not the upstream projects.
+
+[**Support NodeCast Enhanced via PayPal**](https://www.paypal.me/d3cpo647)
+
+Donations are entirely optional. The software remains free and open-source under GPL-3.0. Bug reports, feature suggestions and contributions are equally welcome.
