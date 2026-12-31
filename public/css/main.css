@@ -6641,3 +6641,11 @@ dialog :focus-visible { outline-offset: 2px; }
 .channel-info {min-width:0;flex:1}
 .channel-info .channel-name {white-space:normal;overflow-wrap:anywhere}
 .channel-item .variant-btn {flex-shrink:0;padding:5px 7px;font-size:11px}
+
+/* Integration settings: consistent form layout without changing API bindings. */
+#os-settings,#trakt-settings,#tmdb-settings {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:20px;border:1px solid #343444;border-radius:12px;margin-bottom:20px;background:var(--bg-secondary,#181923)}
+#os-settings h3,#trakt-settings h3,#tmdb-settings h3,#os-settings p,#trakt-settings p,#tmdb-settings p {flex-basis:100%;margin:0}
+#os-settings input:not([type=checkbox]),#tmdb-settings input:not([type=checkbox]) {background:#252637;color:#f5f5fa;border:1px solid #505168;border-radius:7px;padding:10px;min-width:0;max-width:100%;box-sizing:border-box}
+#os-settings label,#trakt-settings label,#tmdb-settings label {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#os-settings label:has(#os-auto),#trakt-settings label,#tmdb-settings label:has(#tmdb-enabled) {flex-basis:100%}
+#os-settings [role=status],#trakt-settings [role=status],#tmdb-settings [role=status] {color:#d4d5e4;font-size:.9rem}
