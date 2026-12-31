@@ -786,6 +786,7 @@ class VideoPlayer {
      * Show the now playing overlay briefly
      */
     showNowPlayingOverlay() {
+        this.refreshProgrammeProgress();
         if (!this.currentChannel) return;
 
         // Clear existing timer
@@ -2169,6 +2170,15 @@ class VideoPlayer {
     /**
      * Update now playing display
      */
+    refreshProgrammeProgress() {
+        const state = this.programmeProgress;
+        if (!state) return;
+        const now = Date.now();
+        state.progress.value = Math.max(0, Math.min(state.end - state.start, now - state.start));
+        state.remaining.textContent = now >= state.end ? 'Programme ended' : Math.ceil((state.end - now) / 60000) + ' min remaining';
+        if (now >= state.end) clearInterval(this.programmeProgressTimer);
+    }
+
     updateNowPlaying(channel, epgData = null) {
         const channelName = this.nowPlaying.querySelector('.channel-name');
         const programTitle = this.nowPlaying.querySelector('.program-title');
@@ -2184,6 +2194,8 @@ class VideoPlayer {
             programTime.after(details);
         }
         details.replaceChildren();
+        this.programmeProgress = null;
+        clearInterval(this.programmeProgressTimer);
         if (epgData?.current) {
             const current = epgData.current;
             const start = new Date(current.start).getTime();
@@ -2196,7 +2208,9 @@ class VideoPlayer {
                 progress.setAttribute('aria-label', 'Programme progress');
                 progress.style.cssText = 'width:100%;height:6px;accent-color:#a49aff;display:block;margin:6px 0';
                 const remaining = document.createElement('span');
-                remaining.textContent = Math.ceil((end - now) / 60000) + ' min remaining';
+                this.programmeProgress = { start, end, progress, remaining };
+                this.refreshProgrammeProgress();
+                this.programmeProgressTimer = setInterval(() => this.refreshProgrammeProgress(), 15000);
                 details.append(progress, remaining);
             }
             const description = document.createElement('p');
