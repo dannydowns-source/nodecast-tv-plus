@@ -131,7 +131,7 @@ router.post('/session', async (req, res) => {
         });
 
         // Wait for the first segment, retrying one immediate provider rejection.
-        const ready = await session.startAndWaitForPlaylist(TRANSCODE_START_TIMEOUT_MS);
+        const ready = await session.startAndWaitForPlaylist(recoverySoftware === true ? Math.max(45000, TRANSCODE_START_TIMEOUT_MS) : TRANSCODE_START_TIMEOUT_MS);
 
         if (clientDisconnected) {
             await (disconnectCleanup || transcodeSession.removeSession(
@@ -161,6 +161,7 @@ router.post('/session', async (req, res) => {
     } catch (err) {
         if (clientDisconnected) return;
         session?.recordDiagnosticFailure('startup_error');
+        if (session) await transcodeSession.removeSession(session.id, req.user.id, 'startup failed').catch(() => {});
         console.error('[Transcode] Session creation failed:', redactText(err?.stack || err));
         res.status(err.statusCode || 500).json({
             error: err.statusCode ? err.message : 'Failed to create session',
