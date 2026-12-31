@@ -335,8 +335,10 @@ async function main() {
         videoCodec: 'h264'
     });
     const ordinaryArgs = ordinarySession.buildFFmpegArgs();
-    assert.ok(ordinaryArgs.indexOf('-seekable') < ordinaryArgs.indexOf('-i'));
-    assert.equal(ordinaryArgs[ordinaryArgs.indexOf('-seekable') + 1], '0');
+    assert.equal(ordinaryArgs.includes('-seekable'), false, 'VOD must permit HTTP auto-seeking');
+    ordinarySession.vodNonSeekable = true;
+    const fallbackArgs = ordinarySession.buildFFmpegArgs();
+    assert.equal(fallbackArgs[fallbackArgs.indexOf('-seekable') + 1], '0');
     assert.equal(ordinaryArgs.includes('-noaccurate_seek'), false);
     assert.equal(ordinaryArgs.includes('-copyts'), false);
     assert.equal(ordinaryArgs.includes('-muxdelay'), false);
@@ -347,6 +349,7 @@ async function main() {
         videoCodec: 'h264'
     });
     const liveArgs = liveSession.buildFFmpegArgs();
+    assert.equal(liveArgs[liveArgs.indexOf('-seekable') + 1], '0');
     for (const reconnectFlag of HTTP_RECONNECT_ARGS.filter(argument => argument.startsWith('-'))) {
         assert.equal(
             liveArgs.includes(reconnectFlag),
