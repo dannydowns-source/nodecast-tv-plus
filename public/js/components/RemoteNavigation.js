@@ -15,6 +15,13 @@ function choose(origin, candidates, key){
  return best;
 }
 function handle(e,doc=document){
+ const focused=doc.activeElement, modal=doc.querySelector('dialog[open]');
+ if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
+  e.preventDefault();focused.click();return;
+ }
+ if(!e.defaultPrevented&&['Escape','BrowserBack','GoBack'].includes(e.key)&&modal){
+  e.preventDefault();modal.close();return;
+ }
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
  if(current?.closest?.('input,select,textarea,[contenteditable]'))return;
@@ -32,5 +39,13 @@ function handle(e,doc=document){
  e.preventDefault();
 }
 if(typeof module!=='undefined')module.exports={choose,handle};
-if(typeof document!=='undefined')document.addEventListener('keydown',e=>handle(e),true);
+if(typeof document!=='undefined'){
+ document.addEventListener('keydown',e=>handle(e),true);
+ const open=HTMLDialogElement.prototype.showModal;
+ HTMLDialogElement.prototype.showModal=function(){
+  const previous=document.activeElement;
+  open.call(this);
+  this.addEventListener('close',()=>{if(previous?.isConnected)previous.focus();},{once:true});
+ };
+}
 })();
