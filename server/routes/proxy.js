@@ -359,6 +359,14 @@ router.get('/xtream/:sourceId/series', async (req, res) => {
     }
 });
 
+// Optional metadata enrichment; authenticated, bounded, no provider credentials.
+router.get('/tmdb', limitUpstreamMetadata, async (req,res)=>{
+    const {type,title,year,season}=req.query;
+    if(!['movie','tv'].includes(type)||typeof title!=='string'||title.length>250||!title.trim()||(year!==undefined && !/^\d{4}$/.test(year))||(season!==undefined && !/^\d{1,4}$/.test(season)))return res.status(400).json({error:'Invalid metadata query'});
+    const data=await require('../services/tmdbMetadata').enrich(type,title,year,season===undefined?undefined:Number(season));
+    res.json({data});
+});
+
 // Series Info (Episodes)
 // Proxy series info request
 router.get('/xtream/:sourceId/series_info', limitUpstreamMetadata, async (req, res) => {
