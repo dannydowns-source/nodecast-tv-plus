@@ -7,13 +7,17 @@ function createClient({clientId,clientSecret,fetchImpl=fetch}){
   if(token)headers.Authorization='Bearer '+token;
   const response=await fetchImpl(BASE+endpoint,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(10000)});
   if(!response.ok){const error=new Error('Trakt request failed');error.status=response.status;throw error;}
+  if(response.status===204||response.headers?.get('content-length')==='0')return {};
   return response.json();
  }
  return Object.freeze({
   deviceCode:()=>request('/oauth/device/code',{body:{client_id:clientId}}),
   deviceToken:code=>request('/oauth/device/token',{body:{code,client_id:clientId,client_secret:clientSecret}}),
   refresh:refreshToken=>request('/oauth/token',{body:{refresh_token:refreshToken,client_id:clientId,client_secret:clientSecret,redirect_uri:'urn:ietf:wg:oauth:2.0:oob',grant_type:'refresh_token'}}),
-  profile:token=>request('/users/me',{token})
+  profile:token=>request('/users/me',{token}),
+  revoke:token=>request('/oauth/revoke',{body:{token,client_id:clientId,client_secret:clientSecret}}),
+  history:(token,body)=>request('/sync/history',{token,body}),
+  scrobble:(token,action,body)=>request('/scrobble/'+({start:'start',pause:'pause',stop:'stop'}[action]||'stop'),{token,body})
  });
 }
 module.exports={createClient};
