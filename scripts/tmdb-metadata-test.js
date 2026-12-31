@@ -6,6 +6,7 @@ delete process.env.TMDB_READ_TOKEN;
 const settings=require('../server/services/tmdbSettings');
 const tmdb=require('../server/services/tmdbMetadata');
 (async()=>{
+ assert.deepEqual(tmdb.titleParts('P+ - Star Trek: The Next Generation (1987)'),{title:'Star Trek: The Next Generation',year:'1987'});
  assert.deepEqual(tmdb.titleParts('AMZ - Stargate SG-1 (1997) (CA)'),{title:'Stargate SG-1',year:'1997'});
  assert.equal(tmdb.matchResult([{name:'Show',first_air_date:'1997-01-01'},{name:'Show',first_air_date:'2000-01-01'}],'Show','1997','tv').first_air_date,'1997-01-01');
  assert.equal(tmdb.matchResult([{name:'Show'},{name:'Show'}],'Show','','tv'),null);
