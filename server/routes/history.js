@@ -170,7 +170,7 @@ router.post('/recommendations',rateLimit({limit:4,windowMs:60000,keyGenerator:re
  try{
  const db=getDb();
  const history=db.prepare('SELECT * FROM watch_history WHERE user_id=? ORDER BY updated_at DESC LIMIT 500').all(user).map(r=>{const d=JSON.parse(r.data||'{}');return {type:r.item_type==='movie'?'movie':'series',title:d.title,year:d.year,completed:d.manualWatched||r.duration>0&&r.progress/r.duration>=0.9};});
- const rows=db.prepare(`SELECT * FROM playlist_items p WHERE p.type=? AND p.is_hidden=0 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.source_id=p.source_id AND c.category_id=p.category_id AND c.type=p.type AND c.is_hidden=1) ORDER BY p.added_at DESC LIMIT 24`).all(type).map(r=>({...r,data:JSON.parse(r.data||'{}')}));
+ const rows=db.prepare(`SELECT * FROM playlist_items p WHERE p.type=? AND p.is_hidden=0 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.source_id=p.source_id AND c.category_id=p.category_id AND c.type=p.type AND c.is_hidden=1) ORDER BY p.added_at DESC LIMIT 60`).all(type).map(r=>({...r,data:JSON.parse(r.data||'{}')}));
  const ranked=await recommend(history,rows.map(r=>({type,title:r.name||r.data.name||r.data.title,year:r.data.year})));
  res.json(ranked.map(r=>({...rows[r.index],recommendationReason:r.reason})));
  }catch{res.status(502).json({error:'Recommendations unavailable'});}finally{recommendationBusy.delete(user);}
