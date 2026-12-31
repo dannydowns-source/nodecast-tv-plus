@@ -88,8 +88,68 @@ public final class MainActivity extends Activity {
         for(int i=0;i<sources.length();i++){
             JSONObject s=sources.optJSONObject(i);if(s==null||!s.optBoolean("enabled",true))continue;
             String id=s.optString("id");button(controls,s.optString("name"),()->load(id,null));
+            if("xtream".equals(s.optString("type"))){
+                button(controls,"Movies",()->vodCategories(id,false));
+                button(controls,"Series",()->vodCategories(id,true));
+            }
         }
         controls.getChildAt(0).requestFocus();
+    }
+    private String vodBase(String sid){return "api/proxy/xtream/"+Uri.encode(sid)+"/";}
+    private void vodCategories(String sid,boolean series){
+        work(()->{
+            JSONArray rows=(JSONArray)client.request("GET",vodBase(sid)+(series?"series_categories":"vod_categories"),null);
+            ui(()->{
+                list.removeAllViews();status.setText(series?"TV series categories":"Movie categories");
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                    button(list,row.optString("category_name"),()->vodItems(sid,series,row.optString("category_id")));
+                }
+                if(list.getChildCount()>0)list.getChildAt(0).requestFocus();
+            });
+        });
+    }
+    private void vodItems(String sid,boolean series,String category){
+        work(()->{
+            JSONArray rows=(JSONArray)client.request("GET",vodBase(sid)+(series?"series":"vod_streams")+"?category_id="+Uri.encode(category),null);
+            ui(()->{
+                list.removeAllViews();button(list,"Back to categories",()->vodCategories(sid,series));
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                    String id=row.optString(series?"series_id":"stream_id");
+                    button(list,row.optString("name"),()->{if(series)episodes(sid,id,category);else playVod(sid,"movie",id,null);});
+                }
+                list.getChildAt(0).requestFocus();
+            });
+        });
+    }
+    private void episodes(String sid,String seriesId,String category){
+        work(()->{
+            JSONObject info=(JSONObject)client.request("GET",vodBase(sid)+"series_info?series_id="+Uri.encode(seriesId),null);
+            JSONObject seasons=info.optJSONObject("episodes");
+            ui(()->{
+                list.removeAllViews();button(list,"Back to series",()->vodItems(sid,true,category));
+                if(seasons==null)return;
+                ArrayList<String> keys=new ArrayList<>();seasons.keys().forEachRemaining(keys::add);
+                keys.sort(Comparator.comparingInt(k->{try{return Integer.parseInt(k);}catch(Exception e){return Integer.MAX_VALUE;}}));
+                for(String season:keys){
+                    JSONArray rows=seasons.optJSONArray(season);if(rows==null)continue;
+                    for(int i=0;i<rows.length();i++){
+                        JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                        button(list,"S"+season+" E"+row.optString("episode_num")+" "+row.optString("title"),()->playVod(sid,"series",row.optString("id"),seriesId));
+                    }
+                }
+                list.getChildAt(0).requestFocus();
+            });
+        });
+    }
+    private void playVod(String sid,String kind,String id,String seriesId){
+        work(()->{
+            detach();
+            String path="api/proxy/native-vod/"+Uri.encode(sid)+"/"+kind+"/"+Uri.encode(id);
+            if(seriesId!=null)path+="?seriesId="+Uri.encode(seriesId);
+            playSession(new JSONObject().put("playlistUrl",path).put("vod",true),null,id,false);
+        });
     }
     private void loadRecordings(){
         work(()->{
@@ -203,7 +263,7 @@ public final class MainActivity extends Activity {
                 OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(transport);
                 player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
                 video.setPlayer(player);
-                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType(session.optBoolean("recording")?"video/mp2t":"application/x-mpegURL").build());
+                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType(session.optBoolean("vod")?null:session.optBoolean("recording")?"video/mp2t":"application/x-mpegURL").build());
                 player.prepare();player.play();video.requestFocus();status.setText((archive?"Replay: ":"Playing ")+item);
                 handler.removeCallbacks(heartbeat);handler.postDelayed(heartbeat,30000);
         });
