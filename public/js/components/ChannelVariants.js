@@ -22,6 +22,20 @@ class ChannelVariants {
         prefs[this.key(channel)] = String(channel.id);
         try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); } catch {}
     }
+    static alternatives(channel, catalogue, attempted = new Set()) {
+        const group = this.group(catalogue.map(sourceChannel => ({sourceChannel})), {})
+            .find(row => row.variants?.some(c => String(c.id) === String(channel.id) && String(c.sourceId) === String(channel.sourceId)));
+        return (group?.variants || []).filter(c => String(c.id) !== String(channel.id) && !attempted.has(String(c.id)));
+    }
+    static sharedEpg(channel, catalogue, lookup) {
+        const own = lookup(channel);
+        if (own && String(own.description || '').trim()) return own;
+        for (const variant of this.alternatives(channel, catalogue)) {
+            const candidate = lookup(variant);
+            if (candidate && (!own || (String(candidate.title) === String(own.title) && +new Date(candidate.start) === +new Date(own.start) && +new Date(candidate.stop) === +new Date(own.stop))) && String(candidate.description || '').trim()) return candidate;
+        }
+        return own;
+    }
     static group(rows, preferences = this.preferences()) {
         const buckets = new Map();
         for (const row of rows) {
