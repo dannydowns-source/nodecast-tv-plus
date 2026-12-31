@@ -161,6 +161,18 @@ jobs:
         with:
           name: controlled-corresponding-source-candidate
           path: candidate-source
+      - name: Stage corresponding source and compliance evidence for installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $compliance=Join-Path (Resolve-Path media).Path 'compliance'
+          if (Test-Path $compliance) { throw 'Unexpected pre-existing compliance directory' }
+          New-Item -ItemType Directory -Path $compliance | Out-Null
+          Copy-Item -LiteralPath candidate-source -Destination (Join-Path $compliance 'source') -Recurse
+          Copy-Item -LiteralPath candidate-evidence -Destination (Join-Path $compliance 'evidence') -Recurse
+          foreach ($notice in @('LICENSE.txt','FFmpeg-LICENSE.md','x264-COPYING.txt','x265-COPYING.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path media $notice) -PathType Leaf)) { throw "Missing notice: $notice" }
+          }
       - name: Require reviewed exact managed pair before packaging
         shell: pwsh
         run: |
