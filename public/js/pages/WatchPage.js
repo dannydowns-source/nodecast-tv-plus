@@ -282,6 +282,8 @@ class WatchPage {
             this.scheduleSelectedSubtitleRestore();
         });
         this.video?.addEventListener('playing', () => {
+            if(this.content&&this.externalAutoContent!==this.content){this.externalAutoContent=this.content;if(localStorage.getItem('nodecast-os-auto')==='true')void this.searchExternalSubtitles(true);}
+            if(this.externalSubtitleText&&this.externalSubtitleOffset!==this.playbackTimeOffset)this.rebuildExternalSubtitle();
             this.sendTraktEvent('start');
             this.recordBrowserPlaybackStarted(this._diagnosticPlayId);
         });
@@ -1488,6 +1490,7 @@ class WatchPage {
     }
 
     stop({ saveHistory = true } = {}) {
+        this.externalSubtitleText=null;this.externalAutoContent=null;
         if(this.externalSubtitleTrack){this.externalSubtitleTrack.mode='disabled';for(const cue of Array.from(this.externalSubtitleTrack.cues||[]))this.externalSubtitleTrack.removeCue(cue);}
         this.cancelStartupRecovery();
         this.playbackProbeController?.abort();
@@ -3247,29 +3250,35 @@ class WatchPage {
         }
     }
 
-    async searchExternalSubtitles(){
+    async searchExternalSubtitles(automatic=false){
         const c=this.content;if(!c||!['movie','series'].includes(c.type))return;
         try{
             const rows=await API.request('POST','/opensubtitles/search',{type:c.type==='movie'?'movie':'episode',title:c.title,year:c.year,season:this.currentSeason,episode:this.currentEpisode});
             if(this.content!==c)return;
+            if(automatic){if(!rows.length||this.subtitleSelectionExplicit)return;const r=await API.request('POST','/opensubtitles/download',{fileId:rows[0].id});if(this.content===c&&!this.subtitleSelectionExplicit)this.installExternalSubtitle(r.text);return;}
             const dialog=document.createElement('dialog'),list=document.createElement('select'),apply=document.createElement('button'),cancel=document.createElement('button');
             for(const r of rows){const o=document.createElement('option');o.value=r.id;o.textContent=r.language+' — '+r.name;list.append(o);}
             apply.textContent='Load subtitle';apply.disabled=!rows.length;cancel.textContent='Cancel';dialog.append(list,apply,cancel);document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());cancel.onclick=()=>dialog.close();
             apply.onclick=async()=>{apply.disabled=true;try{const r=await API.request('POST','/opensubtitles/download',{fileId:Number(list.value)});if(this.content===c)this.installExternalSubtitle(r.text);dialog.close();}catch{apply.textContent='Download failed';apply.disabled=false;}};
             dialog.showModal();
-        }catch{alert('OpenSubtitles search unavailable');}
+        }catch{if(!automatic)alert('OpenSubtitles search unavailable');}
     }
     installExternalSubtitle(text){
+        this.externalSubtitleText=text;this.externalSubtitleDelay=0;this.rebuildExternalSubtitle();
+    }
+    rebuildExternalSubtitle(){
+        const text=this.externalSubtitleText;if(!text)return;
+        this.externalSubtitleOffset=this.playbackTimeOffset||0;
         if(this.externalSubtitleTrack){this.externalSubtitleTrack.mode='disabled';for(const cue of Array.from(this.externalSubtitleTrack.cues||[]))this.externalSubtitleTrack.removeCue(cue);}
-        const track=this.externalSubtitleTrack||this.video.addTextTrack('subtitles','OpenSubtitles');this.externalSubtitleTrack=track;this.externalSubtitleDelay=0;
+        const track=this.externalSubtitleTrack||this.video.addTextTrack('subtitles','OpenSubtitles');this.externalSubtitleTrack=track;
         const seconds=s=>s.replace(',','.').split(':').reduce((n,x)=>n*60+Number(x),0);
-        for(const block of text.replace(/\r/g,'').split(/\n\s*\n/)){const lines=block.split('\n'),i=lines.findIndex(l=>l.includes('-->'));if(i<0)continue;const [a,b]=lines[i].split('-->').map(x=>seconds(x.trim().split(/\s+/)[0]));if(Number.isFinite(a)&&Number.isFinite(b)&&b>a&&a>=0){const cue=new VTTCue(a,b,lines.slice(i+1).join('\n').replace(/<[^>]*>/g,''));track.addCue(cue);}}
+        for(const block of text.replace(/\r/g,'').split(/\n\s*\n/)){const lines=block.split('\n'),i=lines.findIndex(l=>l.includes('-->'));if(i<0)continue;const [a,b]=lines[i].split('-->').map(x=>seconds(x.trim().split(/\s+/)[0]));if(Number.isFinite(a)&&Number.isFinite(b)&&b>a&&a>=0){const shift=(this.externalSubtitleDelay||0)-this.externalSubtitleOffset;if(b+shift<=0)continue;const cue=new VTTCue(Math.max(0,a+shift),b+shift,lines.slice(i+1).join('\n').replace(/<[^>]*>/g,''));track.addCue(cue);}}
         this.selectCaptionTrack(Array.from(this.video.textTracks).indexOf(track));
     }
     adjustExternalSubtitleDelay(){
         const track=this.externalSubtitleTrack;if(!track)return;
         const value=prompt('Subtitle delay in seconds: positive = later, negative = earlier',String(this.externalSubtitleDelay||0));if(value===null)return;const next=Number(value);if(!Number.isFinite(next)||Math.abs(next)>120)return;
-        const delta=next-(this.externalSubtitleDelay||0);for(const cue of Array.from(track.cues||[])){const a=Math.max(0,cue.startTime+delta),b=Math.max(a+0.01,cue.endTime+delta);cue.endTime=b;cue.startTime=a;}this.externalSubtitleDelay=next;
+        this.externalSubtitleDelay=next;this.rebuildExternalSubtitle();
     }
 
     sendTraktEvent(action){
