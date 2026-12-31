@@ -18,6 +18,13 @@ function cardKey(el){
  const card=el?.closest?.('[data-remote-card]');
  return card?JSON.stringify([card.dataset.sourceId,card.dataset.movieId??null,card.dataset.seriesId??null]):null;
 }
+function openMenu(doc){
+ for(const [id,trigger] of [['watch-quality-menu','watch-quality-btn'],['watch-captions-menu','watch-captions-btn'],['watch-overflow-menu','watch-overflow'],['player-quality-menu','player-quality-btn'],['player-captions-menu','player-captions-btn']]){
+  const menu=doc.getElementById?.(id);
+  if(menu&&!menu.classList.contains('hidden')&&menu.getClientRects().length)return {menu,trigger:doc.getElementById(trigger)};
+ }
+ return null;
+}
 function handle(e,doc=document){
  const focused=doc.activeElement, modal=doc.querySelector('dialog[open]');
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
@@ -27,6 +34,8 @@ function handle(e,doc=document){
   e.preventDefault();modal.close();return;
  }
  if(!e.defaultPrevented&&!e.repeat&&['BrowserBack','GoBack','Escape'].includes(e.key)&&!focused?.closest?.('input,textarea,select,[contenteditable]')){
+  const opened=openMenu(doc);
+  if(opened){e.preventDefault();opened.trigger?.click();opened.trigger?.focus();return;}
   const app=typeof window!=='undefined'?window.app:null;
   if(app?.currentPage==='watch'){const back=doc.getElementById('watch-back-btn');if(back){e.preventDefault();back.click();return;}}
   if(app?.currentPage==='series'){const back=doc.querySelector('.series-back-btn');if(back?.getClientRects().length){e.preventDefault();back.click();return;}}
@@ -35,12 +44,12 @@ function handle(e,doc=document){
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
  if(current?.closest?.('input,select,textarea,[contenteditable]'))return;
- const scope=dialog||doc;
- const visible=el=>!el.disabled&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+ const scope=dialog||openMenu(doc)?.menu||doc;
+ const visible=el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
  const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
  if(!nodes.length)return;
  if(!nodes.includes(current)){
-  if(!dialog&&doc.getElementById('page-watch')?.classList.contains('active'))return;
+  if(scope===doc&&!dialog&&doc.getElementById('page-watch')?.classList.contains('active'))return;
   nodes[0].focus();e.preventDefault();return;
  }
  const center=el=>{const r=el.getBoundingClientRect();return {el,x:r.left+r.width/2,y:r.top+r.height/2};};
@@ -48,15 +57,17 @@ function handle(e,doc=document){
  if(next){next.el.focus({preventScroll:true});next.el.scrollIntoView({block:'nearest',inline:'nearest'});}
  e.preventDefault();
 }
-if(typeof module!=='undefined')module.exports={choose,handle,cardKey};
+if(typeof module!=='undefined')module.exports={choose,handle,cardKey,openMenu};
 if(typeof document!=='undefined'){
  document.addEventListener('keydown',e=>handle(e),true);
- let lastCard=null;
- document.addEventListener('focusin',e=>{lastCard=cardKey(e.target);});
+ let lastCard=null,lastControl=null;
+ document.addEventListener('focusin',e=>{lastCard=cardKey(e.target);lastControl=e.target.id||null;});
  new MutationObserver(()=>{
-  if(!lastCard||document.activeElement!==document.body||document.querySelector('dialog[open]'))return;
+  if((!lastCard&&!lastControl)||document.activeElement!==document.body||document.querySelector('dialog[open]'))return;
   const card=[...document.querySelectorAll('.page.active [data-remote-card]')].find(el=>cardKey(el)===lastCard&&el.getClientRects().length);
-  card?.focus({preventScroll:true});
+  const control=lastControl&&document.getElementById(lastControl);
+  const target=control?.getClientRects().length&&!control.disabled?control:card;
+  target?.focus({preventScroll:true});
  }).observe(document.body,{childList:true,subtree:true});
  if(typeof HTMLDialogElement==='undefined')return;
  const open=HTMLDialogElement.prototype.showModal;
