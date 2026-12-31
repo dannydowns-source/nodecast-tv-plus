@@ -27,6 +27,11 @@ public final class MainActivity extends Activity {
     private JSONObject lease;
     private String source,cursor;
     private boolean busy,closed;
+    private final Runnable heartbeat=new Runnable(){public void run(){
+        if(closed)return;
+        work(()->{if(lease!=null)client.request("GET",lease.getString("statusUrl"),null);});
+        handler.postDelayed(this,30000);
+    }};
     interface Job {void run() throws Exception;}
     private void work(Job job){
         if(busy||closed)return;
@@ -102,7 +107,7 @@ public final class MainActivity extends Activity {
                 if(state.optInt("segmentCount")>0){ready=true;break;}
                 Thread.sleep(1000);
             }
-            // Media3 retries are still needed if the first manifest is warming up.
+            if(!ready){detach();throw new IllegalStateException("Timeshift buffer did not become ready");}
             ui(()->{
                 if(player!=null)player.release();
                 DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
@@ -111,6 +116,7 @@ public final class MainActivity extends Activity {
                 video.setPlayer(player);
                 player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType("application/x-mpegURL").build());
                 player.prepare();player.play();video.requestFocus();status.setText("Playing "+item);
+                handler.removeCallbacks(heartbeat);handler.postDelayed(heartbeat,30000);
             });
         });
     }
@@ -119,6 +125,7 @@ public final class MainActivity extends Activity {
         if(old!=null)client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));
     }
     @Override protected void onStop(){
+        handler.removeCallbacks(heartbeat);
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         worker.execute(()->{try{detach();}catch(Exception ignored){}});
         super.onStop();
