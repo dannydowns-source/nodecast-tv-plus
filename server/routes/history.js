@@ -43,7 +43,7 @@ router.get('/', limitHistoryReads, (req, res) => {
             name: 'limit',
             defaultValue: 20,
             min: 1,
-            max: 100
+            max: 500
         });
 
         const rows = db.prepare(`
