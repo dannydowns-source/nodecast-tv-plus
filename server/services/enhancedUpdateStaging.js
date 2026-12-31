@@ -7,15 +7,15 @@ function createStaging({discover,stage=download,directory,platform=process.platf
  const fail=(status,message)=>Object.assign(new Error(message),{status});
  function persist(){if(!manifest)return;try{fs.mkdirSync(directory,{recursive:true});const tmp=manifest+'.'+randomUUID();fs.writeFileSync(tmp,JSON.stringify(job),{mode:0o600});fs.renameSync(tmp,manifest);}catch{}}
  function safeFile(file){return typeof file==='string'&&path.dirname(path.dirname(path.resolve(file)))===path.resolve(directory)&&/^update-[A-Za-z0-9]+$/.test(path.basename(path.dirname(file)))&&path.basename(file)==='NodeCastEnhanced-Setup.exe';}
- function cleanup(file){if(directory&&safeFile(file)){const folder=path.dirname(file);if(!fs.lstatSync(folder).isSymbolicLink())fs.rmSync(folder,{recursive:true,force:true});}}
- if(manifest){try{const saved=JSON.parse(fs.readFileSync(manifest,'utf8'));if(saved&&/^[a-f0-9]{12}$/.test(saved.build)){
- job=saved;if(saved.state==='verified'&&safeFile(saved.file)&&!fs.lstatSync(path.dirname(saved.file)).isSymbolicLink()&&!fs.lstatSync(saved.file).isSymbolicLink()&&fs.statSync(saved.file).size<=150*1024*1024&&createHash('sha256').update(fs.readFileSync(saved.file)).digest('hex')===saved.sha256){}else{job.state='failed';if(saved.file)cleanup(saved.file);delete job.file;persist();}
+ function cleanup(file){if(directory&&safeFile(file)){const folder=path.dirname(file);if(fs.existsSync(folder)&&!fs.lstatSync(folder).isSymbolicLink())fs.rmSync(folder,{recursive:true,force:true});}}
+ if(manifest){try{if(fs.lstatSync(manifest).isSymbolicLink()||fs.statSync(manifest).size>16384)throw Error('Invalid manifest');const saved=JSON.parse(fs.readFileSync(manifest,'utf8'));if(saved&&/^[a-f0-9]{12}$/.test(saved.build)){
+ job=saved;if(saved.state==='verified'&&safeFile(saved.file)&&!fs.lstatSync(path.dirname(saved.file)).isSymbolicLink()&&!fs.lstatSync(saved.file).isSymbolicLink()&&fs.statSync(saved.file).isFile()&&fs.statSync(saved.file).size<=150*1024*1024&&createHash('sha256').update(fs.readFileSync(saved.file)).digest('hex')===saved.sha256){}else{job.state='failed';if(saved.file)cleanup(saved.file);delete job.file;persist();}
  }}catch{if(job){job.state='failed';delete job.file;persist();}}}
  // Only remove abandoned directories created by the staging service.
  if(directory){try{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
   if(!entry.isDirectory()||!/^update-[A-Za-z0-9]+$/.test(entry.name))continue;
   const folder=path.join(directory,entry.name);
-  if(job?.state==='verified'&&path.dirname(job.file)===folder)continue;
+  if(job?.state==='verified'&&job.file&&path.dirname(job.file)===folder)continue;
   if(Date.now()-fs.statSync(folder).mtimeMs>86400000)fs.rmSync(folder,{recursive:true,force:true});
  }}catch{}}
  function authenticity(){return job?.state==='verified'&&require('./enhancedUpdateAuthenticity').verifyAuthenticity({build:job.build,sha256:job.sha256,signature:job.signature,publicKey:process.env.NODECAST_UPDATE_PUBLIC_KEY})?'verified':'unverified';}
