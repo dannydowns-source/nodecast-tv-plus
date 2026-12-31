@@ -1,13 +1,20 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { Multiview, MultiviewSession, admission, key } = require('../public/js/components/Multiview');
+const { Multiview, MultiviewSession, admission, key, createTileWatchdog } = require('../public/js/components/Multiview');
 
 const channel = (sourceId, streamId) => ({ sourceId, streamId, name: 'Channel ' + streamId });
 const account = (maxConnections, activeConnections) => ({ active: true, authorized: true, maxConnections, activeConnections });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
 async function run() {
+    let scheduled=0,cancelled=0,failed=0,fire;
+    const watchdog=createTileWatchdog(()=>failed++,fn=>{scheduled++;fire=fn;return 0;},()=>cancelled++);
+    watchdog.arm();watchdog.arm();assert.equal(scheduled,1);
+    watchdog.clear();watchdog.clear();assert.equal(cancelled,1);
+    watchdog.arm();fire();assert.equal(failed,1);
+    watchdog.arm();assert.equal(scheduled,3);watchdog.clear();
+
     assert.match(admission(null, 1, 0), /unknown/);
     assert.equal(admission(null, 1, 2), null);
     assert.match(admission(account(1, 0), 1, 4), /limit/);

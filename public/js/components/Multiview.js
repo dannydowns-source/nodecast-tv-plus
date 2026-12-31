@@ -21,6 +21,20 @@
         return Math.max(active ?? 0, own) >= cap ? 'Confirmed connection limit reached.' : null;
     }
 
+    function createTileWatchdog(fail, schedule = setTimeout, cancel = clearTimeout) {
+        let timer = null;
+        return {
+            arm() {
+                if (timer !== null) return;
+                timer = schedule(() => { timer = null; fail(); }, 25000);
+            },
+            clear() {
+                if (timer !== null) cancel(timer);
+                timer = null;
+            }
+        };
+    }
+
     class MultiviewSession {
         constructor({ primary, checkAccount, resolve, create, changed = () => {} }) {
             Object.assign(this, { primary, checkAccount, resolve, create, changed });
@@ -255,10 +269,10 @@
                 const el = document.createElement('button');
                 el.type = 'button'; el.textContent = label; el.onclick = action; controls.append(el); return el;
             };
-            let hls, timeout, disposed = false;
+            let hls, disposed = false;
             const tile = { channel, box, video, dispose: () => {
                 if (disposed) return;
-                disposed = true; clearTimeout(timeout);
+                disposed = true; watchdog.clear();
                 if (this.audio === tile) this.selectAudio(null);
                 try { hls?.destroy(); }
                 finally { video.pause(); video.removeAttribute('src'); video.load(); box.remove(); }
@@ -268,6 +282,7 @@
                 this.session.remove(tile);
                 this.status.textContent = 'Secondary stream unavailable. Main playback is unchanged.';
             };
+            const watchdog = createTileWatchdog(fail);
             tile.audioButton = button('Audio', () => this.selectAudio(tile));
             button('Full screen', async () => {
                 try {
@@ -282,22 +297,22 @@
             const play = () => {
                 if (!disposed) Promise.resolve(video.play()).catch(fail);
             };
-            video.addEventListener('playing', () => { clearTimeout(timeout); status.textContent = ''; });
+            video.addEventListener('playing', () => { watchdog.clear(); status.textContent = ''; });
             video.addEventListener('waiting', () => {
                 if (disposed) return;
                 status.textContent = 'Buffering…';
-                clearTimeout(timeout); timeout = setTimeout(fail, 25000);
+                watchdog.arm();
             });
             let lastPosition = -1;
             video.addEventListener('timeupdate', () => {
-                if (!disposed && video.currentTime > lastPosition + .25) {
+                if (!disposed && Math.abs(video.currentTime - lastPosition) > .25) {
                     lastPosition = video.currentTime;
-                    clearTimeout(timeout); status.textContent = '';
+                    watchdog.clear(); status.textContent = '';
                 }
             });
             video.addEventListener('error', fail);
             // Arm before starting so a failed manifest cannot retain a slot indefinitely.
-            timeout = setTimeout(fail, 25000);
+            watchdog.arm();
             // A microtask ensures the session has registered the tile before any
             // synchronous media failure can remove it.
             Promise.resolve().then(() => {
@@ -330,7 +345,7 @@
             }
             if (tile) {
                 this.main.muted = true;
-                tile.video.volume = this.main.volume || .8;
+                tile.video.volume = this.main.volume ?? .8;
                 tile.video.muted = false;
             } else if (restore && this.previousMute !== undefined) {
                 this.main.muted = this.previousMute;
@@ -374,6 +389,6 @@
             this.layout = 'right';
         }
     }
-    if (typeof module !== 'undefined') module.exports = { Multiview, MultiviewSession, admission, key };
+    if (typeof module !== 'undefined') module.exports = { Multiview, MultiviewSession, admission, key, createTileWatchdog };
     if (typeof window !== 'undefined') window.Multiview = Multiview;
 })();
