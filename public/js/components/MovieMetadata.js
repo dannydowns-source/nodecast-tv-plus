@@ -1,4 +1,7 @@
 class MovieMetadata {
+    static displayTitle(value) {
+        return String(value || '').replace(/^(?:(?:AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*)/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();
+    }
     static normalize(movie, response = {}) {
         const info = response?.info || {};
         const data = response?.movie_data || {};
@@ -11,7 +14,7 @@ class MovieMetadata {
         const people = [info.cast, info.actors, movie.cast].filter(Array.isArray).flat();
         const countries = names(info.production_countries, info.country, movie.country).split(', ').filter(c=>! /^(english|french|spanish|german|italian|hindi|arabic|japanese|korean|mandarin|portuguese)$/i.test(c.trim())).join(', ');
         return {
-            title: pick(info.name, data.name, movie.name),
+            title: this.displayTitle(pick(info.name, data.name, movie.name)),
             originalTitle: pick(info.original_title, info.o_name, movie.original_title),
             description: pick(info.plot, info.description, movie.plot),
             poster: pick(info.movie_image, info.cover_big, movie.stream_icon, movie.cover),
@@ -47,8 +50,8 @@ class MovieMetadata {
         const fields=node('dl',undefined,'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:0;padding:16px;border-radius:12px;background:rgba(128,128,160,.09)');
         for(const [label,value] of [['Original title',meta.originalTitle],['Director',meta.directors],['Production countries',meta.countries],['First aired',meta.firstAirDate],['Last aired',meta.endDate]]){if(!value)continue;const item=node('div');item.append(node('dt',label,'font-size:12px;opacity:.7;margin-bottom:5px'),node('dd',value,'margin:0;font-weight:500;overflow-wrap:anywhere'));fields.append(item);}
         if(fields.children.length)root.append(fields);
-        if(meta.castMembers?.length){root.append(node('h3','Cast','font-size:18px;margin:0'));const cast=node('div',undefined,'display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px');
-        for(const person of meta.castMembers){const card=node('div',undefined,'display:grid;align-content:start;gap:7px;padding:10px;border-radius:10px;background:rgba(128,128,160,.10)');const placeholder=node('div',person.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''),'aspect-ratio:3/4;display:grid;place-items:center;background:rgba(128,128,160,.20);border-radius:7px;font-size:25px');card.append(placeholder);if(person.photo){const img=node('img',undefined,'width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:7px');img.alt=person.name;img.loading='lazy';img.onerror=()=>img.replaceWith(placeholder);img.src=NodeCastUrl.image(person.photo);placeholder.replaceWith(img);}card.append(node('strong',person.name,'font-size:13px;overflow-wrap:anywhere'));if(person.role)card.append(node('small',person.role,'opacity:.7'));cast.append(card);}root.append(cast);}
+        if(meta.castMembers?.length){root.append(node('h3','Cast','font-size:18px;margin:0'));const cast=node('div',undefined,'display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px;min-width:0');
+        for(const person of meta.castMembers){const card=node('div',undefined,'display:grid;align-content:start;gap:7px;padding:10px;border-radius:10px;background:rgba(128,128,160,.10)');const placeholder=node('div',person.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''),'aspect-ratio:3/4;display:grid;place-items:center;background:rgba(128,128,160,.20);border-radius:7px;font-size:25px');if(person.photo)card.append(placeholder);else {placeholder.style.cssText='width:36px;height:36px;display:grid;place-items:center;background:rgba(128,128,160,.20);border-radius:50%;font-size:14px';card.append(placeholder);}if(person.photo){const img=node('img',undefined,'width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:7px');img.alt=person.name;img.loading='lazy';img.onerror=()=>img.replaceWith(placeholder);img.src=NodeCastUrl.image(person.photo);placeholder.replaceWith(img);}card.append(node('strong',person.name,'font-size:13px;overflow-wrap:anywhere'));if(person.role)card.append(node('small',person.role,'opacity:.7'));cast.append(card);}root.append(cast);}
         return root;
     }
 }
