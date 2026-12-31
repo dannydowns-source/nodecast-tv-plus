@@ -30,9 +30,10 @@ final class NodeCastClient {
         javax.net.ssl.SSLContext context=javax.net.ssl.SSLContext.getInstance("TLS");
         context.init(null,new javax.net.ssl.TrustManager[]{trust},null);
         sockets=context.getSocketFactory();
-        base = new URI(address.trim().replaceAll("/+$","") + "/");
+        base = new URI(address.trim());
         if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost()==null ||
-            base.getUserInfo()!=null || base.getQuery()!=null || base.getFragment()!=null)
+            base.getUserInfo()!=null || base.getQuery()!=null || base.getFragment()!=null ||
+            !(base.getPath().isEmpty() || "/".equals(base.getPath())))
             throw new IOException("An HTTPS server address is required.");
     }
     // Pair using an independently obtained 80-bit certificate code. No HTTP or credentials
