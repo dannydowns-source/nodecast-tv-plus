@@ -372,6 +372,7 @@ class SettingsPage {
         this.renderInterfaceSettings(this.app.navigationSettings);
         this.loadTmdbSettings();
         this.loadTraktSettings();
+        this.loadOpenSubtitles();
     }
 
     renderInterfaceSettings(navigation) {
@@ -1249,6 +1250,17 @@ class SettingsPage {
         if (tabName === 'transcode') {
             this.loadHardwareInfo();
         }
+    }
+
+    async loadOpenSubtitles(){
+        const p=document.getElementById('os-settings');if(!p)return;
+        const get=id=>p.querySelector('#os-'+id),status=p.querySelector('[role=status]');
+        const refresh=async()=>{const s=await API.request('GET','/opensubtitles');get('languages').value=s.languages;status.textContent=!s.configured?'Server API key required':s.connected?'Connected — downloads remaining: '+(s.quota?.remaining??'Unknown'):'Not connected';};
+        const run=fn=>async()=>{try{await fn();await refresh();}catch{status.textContent='OpenSubtitles request failed';}finally{get('password').value='';}};
+        get('login').onclick=run(()=>API.request('POST','/opensubtitles/login',{username:get('user').value,password:get('password').value,languages:get('languages').value}));
+        get('save').onclick=run(()=>API.request('PUT','/opensubtitles/settings',{languages:get('languages').value}));
+        get('disconnect').onclick=run(()=>API.request('DELETE','/opensubtitles'));
+        try{await refresh();}catch{status.textContent='Unavailable';}
     }
 
     async loadTraktSettings(){
