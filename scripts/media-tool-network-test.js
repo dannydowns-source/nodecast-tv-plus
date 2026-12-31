@@ -47,7 +47,7 @@ function close(server) {
 }
 
 function runTool(command, args, { checkpoint = true } = {}) {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
         const child = checkpoint
             ? mediaToolNetwork.spawnMediaTool(command, args, { windowsHide: true })
             : spawn(command, args, { windowsHide: true });
@@ -55,10 +55,12 @@ function runTool(command, args, { checkpoint = true } = {}) {
         let stderr = '';
         child.stdout.on('data', chunk => { stdout += chunk; });
         child.stderr.on('data', chunk => { stderr += chunk; });
-        const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
-        child.on('close', code => {
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, 20000);
+        child.once('error', error => { clearTimeout(timer); reject(error); });
+        child.once('close', (code, signal) => {
             clearTimeout(timer);
-            resolve({ code, stdout, stderr });
+            resolve({ code, signal, timedOut, stdout, stderr });
         });
     });
 }
@@ -196,8 +198,9 @@ async function main() {
             res.writeHead(404);
             return res.end();
         }
-        res.writeHead(200);
-        return res.end(fs.readFileSync(path.join(mediaDirectory, match[1])));
+        const body = fs.readFileSync(path.join(mediaDirectory, match[1]));
+        res.writeHead(200, { 'content-length': body.length, 'content-type': match[1].endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t' });
+        return res.end(body);
     });
     const providerPort = await listen(provider, '127.0.0.1');
     providerBase = `http://127.0.0.1:${providerPort}`;
@@ -256,12 +259,12 @@ async function main() {
 
         // Ordinary playback through the checkpoint.
         const probed = await runTool(ffprobePath, toolArgs('ffprobe', `${providerBase}/media/index.m3u8`));
-        assert.equal(probed.code, 0, probed.stderr);
+        assert.equal(probed.code, 0, `FFprobe exit=${probed.code} signal=${probed.signal} timeout=${probed.timedOut}: ${probed.stderr}`);
         const streams = JSON.parse(probed.stdout).streams.map(stream => `${stream.codec_type}:${stream.codec_name}`);
         assert.ok(streams.includes('video:h264') && streams.includes('audio:aac'), `Unexpected streams: ${streams.join(', ')}`);
         providerRequests.length = 0;
         const copied = await runTool(ffmpegPath, toolArgs('ffmpeg', `${providerBase}/media/index.m3u8`));
-        assert.equal(copied.code, 0, copied.stderr);
+        assert.equal(copied.code, 0, `FFmpeg exit=${copied.code} signal=${copied.signal} timeout=${copied.timedOut}: ${copied.stderr}`);
         const segmentsRead = new Set(providerRequests.filter(url => /segment\d+\.ts$/.test(url)));
         assert.equal(segmentsRead.size, segmentCount, 'FFmpeg reads every segment through the checkpoint.');
 
