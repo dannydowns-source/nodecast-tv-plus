@@ -70,10 +70,13 @@ function probe(url) {
     });
 }
 
-async function createTransientServer(mediaPath, initialStatus) {
-    let requests = 0;
+async function createTransientServer(mediaPath, initialStatus, options = {}) {
+    let requests = 0, ranges = 0, active = 0;
     const server = http.createServer((req, res) => {
         requests += 1;
+        active++; res.once('close', () => active--);
+        if (options.redirect && req.url === '/sample.mp4') { res.writeHead(302, {Location:'/redirected.mp4'}); return res.end(); }
+        if (req.headers.range) { ranges++; if (options.rejectRange) { res.writeHead(416); return res.end(); } }
         if (initialStatus && requests === 1) {
             res.writeHead(initialStatus, { Connection: 'close', 'Retry-After': '0' });
             return res.end('temporary provider rejection');
@@ -112,6 +115,8 @@ async function createTransientServer(mediaPath, initialStatus) {
     return {
         url: `http://127.0.0.1:${port}/sample.mp4`,
         requestCount: () => requests,
+        rangeCount: () => ranges,
+        activeCount: () => active,
         close: () => new Promise(resolve => {
             server.close(resolve);
             server.closeAllConnections();
@@ -476,6 +481,33 @@ async function main() {
             '-y', seekMediaPath
         ], { windowsHide: true, encoding: 'utf8' });
         assert.equal(generatedSeekMedia.status, 0, generatedSeekMedia.stderr || 'Failed to generate seek test media.');
+
+        const trailing = fs.readFileSync(seekMediaPath);
+        assert.ok(trailing.indexOf('moov') > trailing.indexOf('mdat'), 'Fixture must have trailing MP4 metadata');
+        for (const redirect of [false,true]) {
+            const fixture = await createTransientServer(seekMediaPath, null, {redirect});
+            const vod = new TranscodeSession('https://example.com/trailing.mp4', {ffmpegPath,ffprobePath,videoMode:'copy',videoCodec:'h264'});
+            try {
+                vod.url=fixture.url;
+                assert.equal(await vod.startAndWaitForPlaylist(15000,1),true,'Trailing metadata VOD must play');
+                assert.ok(fixture.rangeCount()>0,'HTTP range requests expected');
+            } finally {
+                await vod.cleanup();
+                try { await waitFor(()=>fixture.activeCount()===0,5000,'Upstream requests must close'); }
+                finally { await fixture.close(); }
+            }
+        }
+        const fastPath=path.join(testRoot,'fast-start.mp4');
+        const fast=spawnSync(ffmpegPath,['-hide_banner','-loglevel','error','-i',seekMediaPath,'-c','copy','-movflags','+faststart','-y',fastPath],{encoding:'utf8'});
+        assert.equal(fast.status,0,fast.stderr);
+        const rejecting=await createTransientServer(fastPath,null,{rejectRange:true});
+        const fallback=new TranscodeSession('https://example.com/fast.mp4',{ffmpegPath,ffprobePath,videoMode:'copy',videoCodec:'h264'});
+        try {
+            fallback.url=rejecting.url;
+            assert.equal(await fallback.startAndWaitForPlaylist(15000),true,'Range rejection must recover with sequential input');
+            assert.equal(fallback.vodNonSeekable,true);
+            assert.ok(rejecting.rangeCount()>0);
+        } finally { await fallback.cleanup(); await rejecting.close(); }
 
         const seekServer = await createTransientServer(seekMediaPath);
         let seekedSession;
