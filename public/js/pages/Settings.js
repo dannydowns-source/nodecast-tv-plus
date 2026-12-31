@@ -370,6 +370,7 @@ class SettingsPage {
 
         this.refreshLandingOptions = refreshLandingOptions;
         this.renderInterfaceSettings(this.app.navigationSettings);
+        this.loadTmdbSettings();
     }
 
     renderInterfaceSettings(navigation) {
@@ -1247,6 +1248,16 @@ class SettingsPage {
         if (tabName === 'transcode') {
             this.loadHardwareInfo();
         }
+    }
+
+    async loadTmdbSettings() {
+        const panel=document.getElementById('tmdb-settings');
+        if(!panel)return;
+        const enabled=panel.querySelector('#tmdb-enabled'), token=panel.querySelector('#tmdb-token'), status=panel.querySelector('#tmdb-status');
+        const refresh=async()=>{const s=await API.request('GET','/settings/tmdb');enabled.checked=s.enabled;token.value='';token.placeholder=s.configured?'Token saved — enter to replace':'Paste API Read Access Token';status.textContent=s.configured?'Token configured':'No token configured';};
+        panel.querySelector('#tmdb-save').onclick=async()=>{try{await API.request('PUT','/settings/tmdb',{enabled:enabled.checked,...(token.value.trim()?{token:token.value.trim()}:{})});await refresh();status.textContent+=' — saved';}catch{status.textContent='Unable to save settings';}};
+        panel.querySelector('#tmdb-test').onclick=async()=>{status.textContent='Testing connection…';try{const r=await API.request('POST','/settings/tmdb/test',{token:token.value.trim()});status.textContent=r.connected?'Connection successful':'Connection failed';}catch{status.textContent='Connection failed';}};
+        try{await refresh();}catch{status.textContent='Settings unavailable';}
     }
 
     async show() {
