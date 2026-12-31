@@ -10,12 +10,24 @@ class ChannelVariants {
         }
         return { base: base.toLowerCase().replace(/\s+/g,' '), tags };
     }
-    static group(rows) {
+    static key(c) {
+        return JSON.stringify([String(c.sourceId), c.groupId || c.groupTitle || '', this.identity(c.name).base]);
+    }
+    static preferences(storage = window.localStorage) {
+        try { return JSON.parse(storage.getItem('nodecast.channelVariants') || '{}') || {}; }
+        catch { return {}; }
+    }
+    static remember(channel, storage = window.localStorage) {
+        const prefs = this.preferences(storage);
+        prefs[this.key(channel)] = String(channel.id);
+        try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); } catch {}
+    }
+    static group(rows, preferences = this.preferences()) {
         const buckets = new Map();
         for (const row of rows) {
             const c = row.sourceChannel;
             const identity = this.identity(c.name);
-            const key = JSON.stringify([String(c.sourceId), c.groupId || c.groupTitle || '', identity.base]);
+            const key = this.key(c);
             if (!buckets.has(key)) buckets.set(key, []);
             buckets.get(key).push({ row, identity });
         }
@@ -27,7 +39,8 @@ class ChannelVariants {
             if (signatures.size !== items.length) continue;
             const epgIds = new Set(items.flatMap(x=>[x.row.sourceChannel.tvgId, x.row.epgChannel?.id]).filter(Boolean).map(String));
             if (epgIds.size > 1) continue;
-            const primary = items.find(x=>!x.identity.tags.length) || items[0];
+            const preferred = preferences[this.key(items[0].row.sourceChannel)];
+            const primary = items.find(x=>String(x.row.sourceChannel.id) === preferred) || items.find(x=>!x.identity.tags.length) || items[0];
             representatives.set(primary.row, {...primary.row, variants: items.map(x=>x.row.sourceChannel)});
             for (const x of items) if (x !== primary) omitted.add(x.row);
         }
