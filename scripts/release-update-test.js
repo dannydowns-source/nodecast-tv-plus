@@ -259,3 +259,24 @@ run().catch(error => {
  assert.equal(verifyAuthenticity({...args,publicKey:null}),false);
  console.log('Installer authenticity signature tests passed');
 }
+
+(async()=>{
+ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const {createStaging}=require('../server/services/enhancedUpdateStaging');
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'stage-recovery-')),build='aaaaaaaaaaaa';
+ try{
+ const folder=fs.mkdtempSync(path.join(directory,'update-')),file=path.join(folder,'NodeCastEnhanced-Setup.exe'),bytes=Buffer.from('fixture');
+ fs.writeFileSync(file,bytes);
+ const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+ const manifest=path.join(directory,'staging.json');
+ fs.writeFileSync(manifest,JSON.stringify({id:'fixture',build,state:'verified',file,sha256,bytes:bytes.length}));
+ const orphan=fs.mkdtempSync(path.join(directory,'update-'));fs.utimesSync(orphan,new Date(0),new Date(0));
+ const recovered=createStaging({directory,platform:'win32'});
+ assert.equal(recovered.status().state,'verified');assert.equal(fs.existsSync(orphan),false);
+ assert.equal(recovered.cancel({id:'fixture'}).state,'cancelled');assert.equal(fs.existsSync(file),false);
+ let aborted=false;
+ const active=createStaging({directory,platform:'win32',discover:async()=>({build,state:'update-available',updateAvailable:true}),stage:(_b,_d,{signal})=>new Promise((_,reject)=>{signal.addEventListener('abort',()=>{aborted=true;reject(Error('cancelled'));},{once:true});})});
+ const s=await active.start({build,confirm:true});await new Promise(r=>setImmediate(r));active.cancel({id:s.id});await new Promise(r=>setImmediate(r));assert.equal(aborted,true);assert.equal(active.status().state,'cancelled');
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+ console.log('Staging restart recovery and cancellation tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
