@@ -126,3 +126,14 @@ const {recommend}=require('../server/services/homeRecommendations');
  assert.equal(choose(o,[left],'ArrowRight'),null);
  console.log('Directional focus geometry tests passed');
 }
+
+{
+ const {cardKey,handle}=require('../public/js/components/RemoteNavigation');
+ const card={dataset:{sourceId:'1',movieId:'7'}};
+ const el={closest:()=>card};assert.equal(cardKey(el),'["1","7",null]');
+ card.dataset.sourceId='2';assert.equal(cardKey(el),'["2","7",null]');
+ let closed=0,prevented=0;const modal={close(){closed++;}};
+ handle({key:'Escape',preventDefault(){prevented++;}},{activeElement:null,querySelector:()=>modal});
+ assert.equal(closed,1);assert.equal(prevented,1);
+ console.log('Remote identity and dialog Back tests passed');
+}
