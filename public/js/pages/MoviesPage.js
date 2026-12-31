@@ -329,7 +329,7 @@ class MoviesPage {
                 </div>
                 <div class="movie-info">
                     <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
-                    <div class="movie-title">${escapeHtml(movie.name)}</div>
+                    <div class="movie-title" title="${escapeHtml(movie.name)}">${escapeHtml(MovieMetadata.displayTitle(movie.name))}</div>
                     <div class="watch-progress">${WatchProgress.render(WatchProgress.shared(this.watchProgress,VodVariants.movieIdentities(movie)))}</div>
                     <button type="button" class="watch-toggle btn btn-secondary">Toggle watched</button>
                     <div class="movie-meta">
