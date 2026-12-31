@@ -32,6 +32,8 @@ try{
  if($LASTEXITCODE -ne 0){throw 'SQLite native dependency failed.'}
  & $node -e "const p=require('ffmpeg-static');if(!p)process.exit(1);const r=require('child_process').spawnSync(p,['-version']);process.exit(r.status===0?0:1)"
  if($LASTEXITCODE -ne 0){throw 'Bundled FFmpeg is unavailable.'}
+ & $node scripts/media-release-gate.js
+ if($LASTEXITCODE -ne 0){throw 'Media binary approval failed; installation or upgrade stopped before starting the new application.'}
 }finally{Pop-Location}
 $config=@{node=$node;app=$app;data=$data;port=$Port;host= $(if($EnableLan){'0.0.0.0'}else{'127.0.0.1'})}
 if($EnableLan){

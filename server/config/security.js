@@ -12,7 +12,7 @@ function loadSecret(name) {
         return value;
     }
 
-    if (isProduction) {
+    if (isProduction || process.env.NODECAST_WINDOWS_STARTUP === '1') {
         throw new Error(
             `${name} must be set to a unique value of at least ${MIN_SECRET_LENGTH} characters in production.`
         );

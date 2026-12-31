@@ -32,6 +32,7 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - run: node scripts/catalogue-title-test.js
+      - run: node --test scripts/media-release-gate-test.js
       - run: npm test
       - run: npm run test:timeshift
       - run: node scripts/windows/health-probe-test.js
@@ -48,6 +49,14 @@ jobs:
           gradle-version: '8.9'
       - run: node scripts/android-pairing-test.js
       - run: gradle -p android-tv assembleDebug
+      - name: Audit Android APK media payload
+        run: python3 scripts/android-media-audit.py android-tv/app/build/outputs/apk/debug/app-debug.apk android-media-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-media-audit
+          path: android-media-audit.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: android
@@ -63,6 +72,9 @@ jobs:
           cache: npm
       - run: npm ci --omit=dev
       - run: node scripts/health-check-test.js
+      - name: Test private Windows authentication secret ACL
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastSecretAcl.ps1
       - name: Validate Windows PowerShell scripts
         shell: powershell
         run: |
@@ -79,6 +91,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows media binary inventory and approval
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force media-audit | Out-Null
+          Copy-Item scripts/media-release-approvals.json media-audit/media-release-approvals.json
+          node scripts/media-release-gate.js media-audit/windows-media-audit.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-media-audit
+          path: media-audit/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -121,7 +146,7 @@ jobs:
           else
           gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required."
           fi
-          files=(assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt "${extra[@]}")
+          files=(assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt assets/android-media-audit/android-media-audit.json assets/windows-media-audit/windows-media-audit.json assets/windows-media-audit/media-release-approvals.json "${extra[@]}")
           for file in "${files[@]}"; do
             uploaded=false
             for attempt in 1 2 3; do

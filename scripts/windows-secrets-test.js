@@ -5,7 +5,7 @@ const path = require('path');
 const { provisionWindowsSecrets } = require('../server/config/windowsSecrets');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-windows-'));
 try {
-    const base = { NODECAST_WINDOWS_STARTUP: '1', NODECAST_DATA_DIR: dir };
+    const base = { NODECAST_WINDOWS_STARTUP: '1', NODECAST_DATA_DIR: dir, NODECAST_WINDOWS_SECRET_DIR: dir };
     const first = {...base}; provisionWindowsSecrets(first);
     assert.match(first.JWT_SECRET, /^[a-f0-9]{96}$/);
     assert.notEqual(first.JWT_SECRET, first.SESSION_SECRET);

@@ -6,9 +6,11 @@ const crypto = require('crypto');
 function provisionWindowsSecrets(env = process.env, io = fs, random = crypto.randomBytes) {
     if (env.NODECAST_WINDOWS_STARTUP !== '1') return;
     if (!env.NODECAST_DATA_DIR) throw new Error('Windows startup requires a data directory.');
+    if (process.platform === 'win32' && !env.NODECAST_WINDOWS_SECRET_DIR) throw new Error('Windows authentication secret directory must be provisioned by the launcher.');
+    const directory = env.NODECAST_WINDOWS_SECRET_DIR || env.NODECAST_DATA_DIR;
     for (const name of ['JWT_SECRET', 'SESSION_SECRET']) {
         if (env[name]?.trim()) continue;
-        const file = path.join(env.NODECAST_DATA_DIR, '.' + name.toLowerCase());
+        const file = path.join(directory, '.' + name.toLowerCase());
         let value;
         try {
             value = io.readFileSync(file, 'utf8').trim();

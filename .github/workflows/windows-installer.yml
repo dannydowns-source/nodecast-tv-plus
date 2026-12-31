@@ -11,6 +11,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --omit=dev
+      - name: Windows media binary inventory and approval
+        run: node scripts/media-release-gate.js windows-media-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-media-audit
+          path: windows-media-audit.json
+          if-no-files-found: error
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Compile installer
