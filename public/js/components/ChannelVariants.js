@@ -2,13 +2,16 @@ class ChannelVariants {
     static identity(name) {
         let base = String(name || '').trim();
         const tags = [];
+        const prefix = /^(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080P|720P|2160P)\s*[-|:]\s*/i;
+        let leading;
+        while ((leading = base.match(prefix))) { tags.push(leading[1].toUpperCase()); base = base.slice(leading[0].length).trim(); }
         const suffix = /(?:\s+|\s*[-|]\s*|\s*\[|\s*\()(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080P|720P|2160P)(?:\]|\))?$/i;
         let match;
         while ((match = base.match(suffix))) {
-            tags.unshift(match[1].toUpperCase());
+            tags.push(match[1].toUpperCase());
             base = base.slice(0, match.index).trim();
         }
-        return { base: base.toLowerCase().replace(/\s+/g,' '), tags };
+        return { base: base.toLowerCase().replace(/\s+/g,' '), tags: [...new Set(tags)].sort() };
     }
     static rules(storage = window.localStorage) {
         try { return JSON.parse(storage.getItem('nodecast.variantRules') || '{}') || {}; } catch { return {}; }
@@ -42,6 +45,7 @@ class ChannelVariants {
     }
     static manage(channel, catalogue, onSave) {
         const dialog = document.createElement('dialog');
+        dialog.className = 'vod-versions-dialog';
         const heading = document.createElement('h3'); heading.textContent = 'Manage channel grouping: ' + channel.name;
         const select = document.createElement('select');
         select.add(new Option('Choose channel to merge with', ''));
