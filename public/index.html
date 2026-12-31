@@ -1365,6 +1365,9 @@
                   <p id="about-update-message" class="hint">Open this tab to check Enhanced preview releases.</p>
                 </div>
                 <div class="about-update-actions">
+                  <button type="button" class="btn btn-secondary" id="about-stage-update" disabled>Prepare update</button>
+                  <button type="button" class="btn btn-secondary" id="about-cancel-update" disabled>Cancel / discard</button>
+                  <span id="about-staging-progress" role="status" aria-live="polite"></span>
                   <button type="button" class="btn btn-primary" id="about-check-updates">Check for updates</button>
                   <a class="btn btn-secondary hidden" id="about-release-link" target="_blank"
                     rel="noopener noreferrer">View release</a>
@@ -1851,7 +1854,7 @@
   <script src="js/pages/SeriesPage.js?v=17"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=24"></script>
+  <script src="js/pages/Settings.js?v=25"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
