@@ -5,6 +5,9 @@ $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
 $env:NODECAST_DATA_DIR=$config.data
 $env:PORT=[string]$config.port
 $env:NODECAST_BIND_HOST=$config.host
+if($config.host -ne '127.0.0.1' -and (!$config.tlsCert -or !$config.tlsKey)){throw 'LAN startup requires a provisioned TLS identity.'}
+$env:NODECAST_TLS_CERT=$config.tlsCert
+$env:NODECAST_TLS_KEY=$config.tlsKey
 Set-Location -LiteralPath $config.app
 & $config.node (Join-Path $config.app 'server/index.js')
 exit $LASTEXITCODE
