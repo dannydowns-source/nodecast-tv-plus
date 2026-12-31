@@ -65,6 +65,11 @@ class ChannelVariants {
         prefs[this.key(channel, this.rules(storage))] = String(channel.id);
         try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); } catch {}
     }
+    static forgetPreference(channel, storage = window.localStorage) {
+        const prefs = this.preferences(storage);
+        delete prefs[this.key(channel, this.rules(storage))];
+        try { storage.setItem('nodecast.channelVariants', JSON.stringify(prefs)); return true; } catch { return false; }
+    }
     static manage(channel, catalogue, onSave) {
         const dialog = document.createElement('dialog');
         dialog.className = 'vod-versions-dialog';
@@ -84,7 +89,7 @@ class ChannelVariants {
         qualityLabel.textContent = 'Default channel quality (manual choices take priority)';
         qualityLabel.append(quality);
         dialog.append(qualityLabel,button('Save default quality',()=>{if(this.setQualityPreference(quality.value)) finish();}));
-        dialog.append(heading, select, button('Merge',()=>{if(select.value!=='' && this.setRule(channel,candidates[Number(select.value)])) finish();}), button('Keep separate',()=>{if(this.setRule(channel,null)) finish();}), button('Restore automatic grouping',()=>{this.clearRule(channel);finish();}), button('Cancel',()=>dialog.close()));
+        dialog.append(heading, select, button('Merge',()=>{if(select.value!=='' && this.setRule(channel,candidates[Number(select.value)])) finish();}), button('Keep separate',()=>{if(this.setRule(channel,null)) finish();}), button('Restore automatic grouping',()=>{this.clearRule(channel);finish();}), button('Use default quality for this channel',()=>{if(this.forgetPreference(channel)) finish();}), button('Cancel',()=>dialog.close()));
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog); dialog.showModal();
     }

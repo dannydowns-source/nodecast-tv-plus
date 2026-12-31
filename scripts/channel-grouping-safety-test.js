@@ -32,3 +32,11 @@ assert.equal(V.setQualityPreference('highest',storage),true);
 assert.equal(V.qualityPreference(storage),'highest');
 assert.equal(V.setQualityPreference('invalid',storage),false);
 console.log('Channel quality preference checks passed.');
+
+V.remember(hd.sourceChannel,storage);
+assert.equal(V.group(qualityRows)[0].sourceChannel.id,'hd');
+assert.equal(V.forgetPreference(hd.sourceChannel,storage),true);
+assert.equal(V.group(qualityRows)[0].sourceChannel.id,'uhd');
+assert.equal(V.alternatives(hd.sourceChannel,qualityRows.map(r=>r.sourceChannel))[0].id,'uhd');
+assert.equal(V.alternatives(hd.sourceChannel,qualityRows.map(r=>r.sourceChannel),new Set(['uhd']))[0].id,'hevc');
+console.log('Manual preference reset and fallback ordering checks passed.');
