@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private TextView programmeDetails;
     private Button guideButton;
     private String source,cursor;
-    private boolean busy,closed;
+    private boolean busy,closed,foreground;
     private String profile,activeVod,activeTitle;
     private final Runnable checkpoint=new Runnable(){public void run(){savePosition();handler.postDelayed(this,10000);}};
     private final Runnable heartbeat=new Runnable(){public void run(){
@@ -239,6 +239,7 @@ public final class MainActivity extends Activity {
     private void showRows(JSONArray rows,String id,boolean favorites,boolean append){
         if(!append)list.removeAllViews();
         else if(list.getChildCount()>0)list.removeViewAt(list.getChildCount()-1);
+        final int firstNew=list.getChildCount();
         if(rows==null)return;
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.optJSONObject(i);if(row==null)continue;
@@ -247,7 +248,7 @@ public final class MainActivity extends Activity {
             Button b=button(list,row.optString("name"),()->tune(sid,item));
             b.setOnLongClickListener(v->{work(()->{client.favorite(sid,item,!favorites);ui(()->status.setText(favorites?"Favourite removed":"Favourite added"));});return true;});
         }
-        if(list.getChildCount()>0)list.getChildAt(0).requestFocus();
+        if(list.getChildCount()>0)list.getChildAt(Math.min(firstNew,list.getChildCount()-1)).requestFocus();
     }
     private void loadGuide(String sid,String item){
         work(()->{
@@ -255,7 +256,7 @@ public final class MainActivity extends Activity {
             JSONObject result=(JSONObject)client.request("GET",path,null);
             JSONArray rows=result.optJSONArray("programmes");
             ui(()->{
-                guide.removeAllViews();programmeDetails.setText("Programme guide");
+                guide.removeAllViews();guideButton.setNextFocusDownId(View.NO_ID);programmeDetails.setText("Programme guide");
                 if(rows==null||rows.length()==0){programmeDetails.setText("No guide data available");return;}
                 java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
                 Button previous=null, initial=null;
@@ -329,6 +330,7 @@ public final class MainActivity extends Activity {
     private void playSession(JSONObject session,String sid,String item,boolean archive) throws Exception {
         java.net.URI uri=client.resolve(session.getString("playlistUrl"));
         ui(()->{
+                if(!foreground)return;
                 tunedSource=sid;tunedItem=item;
                 savePosition();handler.removeCallbacks(checkpoint);
                 if(player!=null)player.release();
@@ -358,7 +360,9 @@ public final class MainActivity extends Activity {
         JSONObject old=lease;lease=null;
         if(old!=null){if(old.has("stopUrl"))client.request("POST",old.getString("stopUrl"),null);else client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));}
     }
+    @Override protected void onStart(){super.onStart();foreground=true;}
     @Override protected void onStop(){
+        foreground=false;
         handler.removeCallbacks(heartbeat);handler.removeCallbacks(checkpoint);savePosition();
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         worker.execute(()->{try{detach();}catch(Exception ignored){}});
