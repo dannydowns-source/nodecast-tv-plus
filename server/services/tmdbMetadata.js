@@ -36,11 +36,24 @@ async function lookup(type, title, year) {
     const result=await request('/search/'+type,{query:parts.title,[type==='tv'?'first_air_date_year':'year']:year||parts.year});
     const match=matchResult(result?.results,parts.title,year||parts.year,type);
     if(!match||!Number.isSafeInteger(match.id))return null;
-    return request('/'+type+'/'+match.id,{append_to_response:'credits'});
+    return request('/'+type+'/'+match.id,{append_to_response:type==='tv'?'credits,aggregate_credits':'credits'});
+}
+function castDetails(data) {
+    const regular=Array.isArray(data.credits?.cast)?data.credits.cast:[];
+    const aggregate=Array.isArray(data.aggregate_credits?.cast)?data.aggregate_credits.cast:[];
+    const people=new Map();
+    for(const p of [...regular,...aggregate]) {
+        if(!p?.name)continue;
+        const key=p.id??normalize(p.name), old=people.get(key);
+        const photo=image(p.profile_path,'w185');
+        const role=p.character||(p.roles||[]).map(r=>r.character).filter(Boolean).join(' / ');
+        people.set(key,{name:p.name,role:old?.role||role,photo:old?.photo||photo});
+    }
+    return [...people.values()].slice(0,24);
 }
 function details(data) {
     if(!data)return null;
-    return {title:data.title||data.name, originalTitle:data.original_title||data.original_name, description:data.overview, poster:image(data.poster_path), backdrop:image(data.backdrop_path,'w780'), castMembers:(data.credits?.cast||[]).slice(0,24).map(p=>({name:p.name,role:p.character,photo:image(p.profile_path,'w185')})), countries:(data.production_countries||[]).map(c=>c.name).join(', '), status:data.status, firstAirDate:data.first_air_date,endDate:data.last_air_date};
+    return {title:data.title||data.name, originalTitle:data.original_title||data.original_name, description:data.overview, poster:image(data.poster_path), backdrop:image(data.backdrop_path,'w780'), castMembers:castDetails(data), countries:(data.production_countries||[]).map(c=>c.name).join(', '), status:data.status, firstAirDate:data.first_air_date,endDate:data.last_air_date};
 }
 async function enrich(type,title,year,season) {
     const data=await lookup(type,title,year);
