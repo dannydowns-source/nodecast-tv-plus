@@ -15,7 +15,9 @@ class ChannelList {
         this.contextMenu = document.getElementById('context-menu');
 
         this.channels = [];
-        document.getElementById('live-group-variants')?.addEventListener('change', () => this.render());
+        const groupingToggle = document.getElementById('live-group-variants');
+        if (groupingToggle) { groupingToggle.checked = localStorage.getItem('nodecast.liveGrouping') === 'true'; groupingToggle.addEventListener('change', () => { localStorage.setItem('nodecast.liveGrouping', String(groupingToggle.checked)); this.render(); }); }
+        
         this.groups = [];
         this.hiddenItems = new Set(); // Set<"type:sourceId:itemId">
         this.collapsedGroups = new Set(); // Track collapsed groups
