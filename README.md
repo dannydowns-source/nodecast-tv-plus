@@ -45,7 +45,7 @@ Back up settings before upgrading. Physical-device and installer testing remain 
 
 Maintainer testing is not a guarantee of compatibility with every provider or device.
 
-**Build 296 progress (December 31, 2026):** automatic DVR profile selection, native HEVC capture, rolling storage and confirmed DVR handoff are implemented on staging. [Automated validation passed](https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53027303672). Physical-device acceptance, remaining guide work and mandatory binary verification are pending. Build 296 is not yet released.
+**Build 296 progress (December 31, 2026):** automatic DVR profile selection, native HEVC capture, rolling storage and confirmed DVR handoff are implemented on staging. [Automated validation passed](https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53027303672). Programme search, local in-app reminders and channel favourites improvements are now committed to staging. [Final guide integration](https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53028282213) and [Windows/Android release candidate audit](https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53028282363) are underway. Physical-device acceptance and exact media binary approval remain pending. Build 296 is not yet released.
 
 ## Screenshots
 
@@ -83,6 +83,6 @@ NodeCast Enhanced is independently maintained and based on [NodeCast TV Plus](ht
 
 Distributed under the [GNU General Public License v3.0](LICENSE). Third-party components retain their respective licenses.
 
-**Release compliance:** verification of the exact FFmpeg and FFprobe binaries, hashes, build configurations, licensing and corresponding source obligations is a mandatory release requirement. Implementation and evidence remain pending in [Issue #1](https://github.com/dannydowns-source/nodecast-tv-plus/issues/1). Existing previews must not be interpreted as proof that this compliance gate has passed.
+**Release compliance:** verification of the exact FFmpeg and FFprobe binaries, hashes, build configurations, licensing and corresponding source obligations is a mandatory release requirement. The automated fail-closed gate is implemented on staging; exact binary approvals and supporting evidence remain pending in [Issue #1](https://github.com/dannydowns-source/nodecast-tv-plus/issues/1). Existing previews must not be interpreted as proof that this compliance gate has passed.
 
 NodeCast Enhanced is a player only. It does not include, sell or provide television channels or other media. Use only sources you are legally entitled to access.
