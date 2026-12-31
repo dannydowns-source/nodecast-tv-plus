@@ -30,6 +30,12 @@ async function main() {
     };
     const exists = filename => fs.lstat(filename).then(() => true, () => false);
     try {
+        const nativeFormat = 'hevc-copy-fmp4-v1';
+        const native = await make('3',{marker:nativeFormat});
+        await fs.rename(path.join(native.directory,'seg1234567890.ts'),path.join(native.directory,'seg1234567890.m4s'));
+        await fs.writeFile(path.join(native.directory,'init.mp4'),'init');
+        for (const file of await fs.readdir(native.directory)) await fs.utimes(path.join(native.directory,file),old,old);
+        await fs.utimes(native.directory,old,old);
         const abandoned = await make('a');
         const active = await make('b');
         const recent = await make('c', {expired:false});
@@ -43,11 +49,12 @@ async function main() {
         await fs.utimes(linked.directory,old,old);
         const symlinkKey = path.join(rootDirectory,'2'.repeat(64));
         await fs.symlink(root,symlinkKey,'junction');
-        const opts = { rootDirectory, format, now, maxBytes:10000,
+        const opts = { rootDirectory, format, nativeFormat, now, maxBytes:10000,
             isProtected:key => [active.key,pending.key].includes(key),
             readCapacity:async () => capacity };
         const result = await sweepTimeshiftStorage(opts);
-        assert.equal(result.removedGenerations,1);
+        assert.equal(result.removedGenerations,2);
+        assert.equal(await exists(native.directory),false);
         assert.equal(await exists(abandoned.directory),false);
         for (const item of [active,recent,unknown,wrongFormat,pending,linked]) {
             assert.equal(await exists(path.join(item.directory,'seg1234567890.ts')),true);

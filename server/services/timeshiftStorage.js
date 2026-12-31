@@ -7,6 +7,7 @@ const { readRecordingStorage } = require('./recordingStoragePolicy');
 const CAPTURE_KEY = /^[a-f0-9]{64}$/;
 const GENERATION = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const OWNED_FILENAME = /^(?:capture-format|index\.m3u8(?:\.tmp)?|seg\d{6,12}\.ts(?:\.tmp)?)$/;
+const NATIVE_OWNED_FILENAME = /^(?:capture-format|index\.m3u8(?:\.tmp)?|init\.mp4(?:\.tmp)?|seg\d{6,12}\.m4s(?:\.tmp)?)$/;
 const RECOVERY_GRACE_MS = 2 * 60 * 60 * 1000;
 
 async function statIfPresent(filename) {
@@ -25,7 +26,7 @@ function ownedFile(stat) {
 // Only inspect NodeCast's opaque capture/generation namespace. An unknown
 // file, hard link, symlink, nested directory or unknown format makes that
 // generation ineligible for deletion. Never recurse through unknown paths.
-async function inspectGeneration(directory, format) {
+async function inspectGeneration(directory, format, nativeFormat) {
     const directoryStat = await statIfPresent(directory);
     if (!plainDirectory(directoryStat)) return null;
     const entries = await fs.readdir(directory, { withFileTypes: true });
@@ -39,12 +40,15 @@ async function inspectGeneration(directory, format) {
         if (!stat) { safe = false; continue; }
         if (stat.isFile()) bytes += stat.size;
         newestMs = Math.max(newestMs, stat.mtimeMs);
-        if (!OWNED_FILENAME.test(entry.name) || !ownedFile(stat)) safe = false;
+        if (!ownedFile(stat)) safe = false;
         else files.push({ name: entry.name, filename, stat });
     }
     const marker = files.find(file => file.name === 'capture-format');
-    if (!marker || marker.stat.size > 128
-        || await fs.readFile(marker.filename, 'utf8').catch(() => null) !== format) safe = false;
+    const markerValue = marker && marker.stat.size <= 128
+        ? await fs.readFile(marker.filename, 'utf8').catch(() => null) : null;
+    const pattern = format && markerValue === format ? OWNED_FILENAME
+        : nativeFormat && markerValue === nativeFormat ? NATIVE_OWNED_FILENAME : null;
+    if (!pattern || files.some(file => !pattern.test(file.name))) safe = false;
     return { directory, bytes, newestMs, safe, files };
 }
 
@@ -65,8 +69,20 @@ async function removeExpiredGeneration(record, isProtected) {
     try { await fs.rmdir(record.directory); return true; } catch { return false; }
 }
 
+// Used by the opt-in native capture on known process exit. Do not
+// recursively remove a capture root that can contain older generations or
+// unrecognized files. The general sweeper handles expired owned remnants.
+async function removeOwnedNativeGeneration(directory, nativeFormat) {
+    if (!GENERATION.test(path.basename(directory))) return false;
+    const record = await inspectGeneration(directory, null, nativeFormat);
+    if (!record) return true;
+    if (!await removeExpiredGeneration(record, () => false)) return false;
+    await fs.rmdir(path.dirname(directory)).catch(() => {});
+    return true;
+}
+
 async function sweepTimeshiftStorage({
-    rootDirectory, format, isProtected = () => false, now = Date.now(),
+    rootDirectory, format, nativeFormat, isProtected = () => false, now = Date.now(),
     graceMs = RECOVERY_GRACE_MS, maxBytes,
     readCapacity = readRecordingStorage
 }) {
@@ -87,7 +103,7 @@ async function sweepTimeshiftStorage({
         for (const generation of generations) {
             if (!GENERATION.test(generation.name) || !generation.isDirectory() || generation.isSymbolicLink()) continue;
             const directory = path.join(captureRoot, generation.name);
-            let record = await inspectGeneration(directory, format).catch(error => {
+            let record = await inspectGeneration(directory, format, nativeFormat).catch(error => {
                 if (error.code === 'ENOENT') return null;
                 throw error;
             });
@@ -97,7 +113,7 @@ async function sweepTimeshiftStorage({
                     removedGenerations++;
                     continue;
                 }
-                record = await inspectGeneration(directory, format).catch(error => {
+                record = await inspectGeneration(directory, format, nativeFormat).catch(error => {
                     if (error.code === 'ENOENT') return null;
                     throw error;
                 });
@@ -116,4 +132,4 @@ async function sweepTimeshiftStorage({
     };
 }
 
-module.exports = { sweepTimeshiftStorage, RECOVERY_GRACE_MS };
+module.exports = { sweepTimeshiftStorage, removeOwnedNativeGeneration, RECOVERY_GRACE_MS };

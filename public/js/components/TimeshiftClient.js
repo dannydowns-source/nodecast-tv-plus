@@ -42,9 +42,9 @@ class TimeshiftClient {
         return response.status === 204 ? null : response.json();
     }
 
-    attach(sourceId, itemId) {
+    attach(sourceId, itemId, options = {}) {
         if (this.closed) return Promise.reject(new Error('Timeshift client has been closed'));
-        const operation = this.attachInternal(sourceId, itemId);
+        const operation = this.attachInternal(sourceId, itemId, options);
         this.pendingAttaches.add(operation);
         operation.then(() => this.pendingAttaches.delete(operation), () => {
             this.pendingAttaches.delete(operation);
@@ -53,7 +53,7 @@ class TimeshiftClient {
         return operation;
     }
 
-    async attachInternal(sourceId, itemId) {
+    async attachInternal(sourceId, itemId, options = {}) {
         const generation = ++this.generation;
         this.stopStatusPolling();
         const previous = this.capture;
@@ -65,7 +65,7 @@ class TimeshiftClient {
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ itemId: String(itemId) })
+                body: JSON.stringify({ itemId: String(itemId), ...(options.profile ? {profile: options.profile} : {}) })
             }
         );
         if (!result || !result.viewerLeaseId || !result.playlistUrl || !result.statusUrl || !result.detachUrl || !result.captureId) {

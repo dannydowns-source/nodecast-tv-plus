@@ -1,10 +1,13 @@
 'use strict';
 
+const {validNativePlaylist, NATIVE_SEGMENT, MAP_LINE} = require('./timeshiftNative');
+
 // FFmpeg owns index.m3u8 and its segment deletion. Trim a separate served
 // snapshot, never rewrite its input playlist while the muxer is running.
-function trimPlaylist(playlist, windowSeconds) {
+function trimPlaylist(playlist, windowSeconds, native = false) {
+    if (native && !validNativePlaylist(playlist)) return null;
     if (typeof playlist !== 'string' || !Number.isFinite(windowSeconds) || windowSeconds <= 0) return playlist;
-    const lines = playlist.split(/\r?\n/);
+    const lines = playlist.split(/\r?\n/).map(line => native ? line.trim() : line);
     const header = [];
     const segments = [];
     let pending = [];
@@ -12,6 +15,7 @@ function trimPlaylist(playlist, windowSeconds) {
     let readingSegments = false;
     let clock = null;
     for (const line of lines) {
+        if (native && line.trim() === MAP_LINE) { header.push(MAP_LINE); continue; }
         if (!readingSegments && /^#EXT(?:M3U|-X-(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|INDEPENDENT-SEGMENTS|PLAYLIST-TYPE))(?::|$)/.test(line)) {
             header.push(line);
             continue;
@@ -19,8 +23,8 @@ function trimPlaylist(playlist, windowSeconds) {
         if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) { const t = Date.parse(line.slice(25)); clock = Number.isFinite(t) ? t : null; }
         if (line.startsWith('#EXTINF:')) duration = Number(line.slice(8).split(',')[0]);
         if (line && !line.startsWith('#')) {
-            if (!Number.isFinite(duration) || duration <= 0 || !/^seg\d{6,12}\.ts$/.test(line.trim().split(/[\\/]/).pop())) {
-                return playlist;
+            if (!Number.isFinite(duration) || duration <= 0 || !(native ? NATIVE_SEGMENT.test(line.trim()) : /^seg\d{6,12}\.ts$/.test(line.trim().split(/[\\/]/).pop()))) {
+                return native ? null : playlist;
             }
             segments.push({ duration, start: clock, lines: [...pending, line] });
             if (clock !== null) clock += duration * 1000;
@@ -63,3 +67,4 @@ function trimPlaylist(playlist, windowSeconds) {
 }
 
 module.exports = { trimPlaylist };
+

@@ -12,8 +12,9 @@ const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 const { createCaptureKey } = require('./timeshiftIdentity');
 const { trimPlaylist } = require('./timeshiftPlaylist');
 const { readRecordingStorage } = require('./recordingStoragePolicy');
-const { sweepTimeshiftStorage } = require('./timeshiftStorage');
+const { sweepTimeshiftStorage, removeOwnedNativeGeneration } = require('./timeshiftStorage');
 const { confirmChildRelease } = require('./timeshiftHandoff');
+const {NATIVE_FORMAT,NATIVE_PROFILE,NATIVE_SEGMENT,INIT_FILENAME,buildNativeOutputArgs} = require('./timeshiftNative');
 
 const SEGMENT_SECONDS = 4;
 // Do not append H.264/AAC to old stream-copy generations after an upgrade.
@@ -87,12 +88,16 @@ function buildFfmpegArgs(options = {}) {
     const playlistPath = path.join(directory, 'index.m3u8');
     const segmentPattern = path.join(directory, 'seg%010d.ts');
     const listSize = Math.ceil(windowSeconds / SEGMENT_SECONDS);
-    return [
+    const inputArgs = [
         '-hide_banner', '-nostdin', '-y', '-loglevel', 'error',
         '-user_agent', USER_AGENT,
         '-rw_timeout', '15000000',
         '-protocol_whitelist', FFMPEG_PROTOCOL_WHITELIST,
-        '-i', url,
+        '-i', url
+    ];
+    if (options.profile === NATIVE_PROFILE) return [...inputArgs,...buildNativeOutputArgs(directory,windowSeconds,SEGMENT_SECONDS)];
+    return [
+        ...inputArgs,
         // The browser DVR path uses MPEG-TS HLS, where HEVC and some audio
         // codecs are not reliably playable. Normalize in this single shared
         // capture process (no extra provider probe or connection).
@@ -120,7 +125,7 @@ function safeErrorCode(error) {
     return /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'CAPTURE_PROCESS_ERROR';
 }
 
-function parsePlaylistSegments(playlist) {
+function parsePlaylistSegments(playlist, native = false) {
     if (typeof playlist !== 'string') return [];
     const segments = [];
     let durationMs = null;
@@ -133,7 +138,7 @@ function parsePlaylistSegments(playlist) {
         } else if (line.startsWith('#EXTINF:')) {
             const parsed = Number.parseFloat(line.slice(8));
             durationMs = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) : null;
-        } else if (line && !line.startsWith('#') && SEGMENT_NAME_PATTERN.test(line.trim().split(/[\\/]/).pop())) {
+        } else if (line && !line.startsWith('#') && (native ? NATIVE_SEGMENT.test(line.trim()) : SEGMENT_NAME_PATTERN.test(line.trim().split(/[\\/]/).pop()))) {
             segments.push({
                 segmentName: line.trim().split(/[\\/]/).pop(),
                 programTimeMs,
@@ -146,8 +151,8 @@ function parsePlaylistSegments(playlist) {
     return segments;
 }
 
-function parsePlaylistWindow(playlist) {
-    const segments = parsePlaylistSegments(playlist);
+function parsePlaylistWindow(playlist, native = false) {
+    const segments = parsePlaylistSegments(playlist, native);
     const timed = segments.filter(segment => segment.programTimeMs !== null && segment.durationMs > 0);
     return {
         segmentCount: segments.length,
@@ -227,6 +232,7 @@ function createTimeshiftService(dependencies = {}) {
         const operation = Promise.resolve().then(() => sweepCache({
             rootDirectory,
             format: CAPTURE_FORMAT,
+            nativeFormat: NATIVE_FORMAT,
             maxBytes: config.maxTotalCacheBytes,
             isProtected: key => captures.has(key) || pending.has(key)
         })).then(result => {
@@ -300,6 +306,7 @@ function createTimeshiftService(dependencies = {}) {
     function statusOf(capture) {
         return {
             captureId: capture.key,
+            profile: capture.profile || "compatible",
             state: capture.state,
             startedAt: capture.startedAt,
             viewerCount: capture.viewers.size,
@@ -342,10 +349,12 @@ function createTimeshiftService(dependencies = {}) {
     async function refreshPlaylistSnapshot(capture) {
         const child = capture.child;
         try {
-            const playlist = trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds);
-            const parsed = parsePlaylistWindow(playlist);
+            const native = capture.profile === NATIVE_PROFILE;
+            const playlist = trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds, native);
+            if (native && !await nativeInitReady(capture)) return;
+            const parsed = parsePlaylistWindow(playlist, native);
             if (parsed.segmentCount < 1 || capture.stopping || captures.get(capture.key) !== capture) return;
-            const segments = parsePlaylistSegments(playlist);
+            const segments = parsePlaylistSegments(playlist, native);
             if (playlist !== capture.lastIndexedPlaylist) {
                 const indexedNames = new Set();
                 const newSegments = [];
@@ -398,17 +407,18 @@ function createTimeshiftService(dependencies = {}) {
             // Only reclaim files already retired by the muxer, with a
             // grace period for clients holding an earlier playlist snapshot.
             const manifest = await fs.readFile(capture.playlistPath, 'utf8');
-            const names = new Set(parsePlaylistSegments(manifest).map(s=>s.segmentName));
+            const native = capture.profile === NATIVE_PROFILE;
+            const names = new Set(parsePlaylistSegments(manifest, native).map(s=>s.segmentName));
             const oldest = [...names].sort()[0];
             if (!names.size) return;
             let totalBytes = 0;
             for (const entry of entries) {
-                if (!entry.isFile() || !SEGMENT_NAME_PATTERN.test(entry.name)) continue;
+                if (!entry.isFile() || !(native ? NATIVE_SEGMENT.test(entry.name) || entry.name === INIT_FILENAME : SEGMENT_NAME_PATTERN.test(entry.name))) continue;
                 const filename = path.join(capture.directory, entry.name);
                 const stat = await fs.lstat(filename).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
                 if (!stat) continue;
                 if (!stat.isFile() || stat.nlink !== 1) continue;
-                if (!names.has(entry.name) && Date.now()-stat.mtimeMs > 120000 &&
+                if (entry.name !== INIT_FILENAME && !names.has(entry.name) && Date.now()-stat.mtimeMs > 120000 &&
                     entry.name.localeCompare(oldest) < 0) {
                     const latest = await fs.readFile(capture.playlistPath, 'utf8');
                     if (latest === manifest && !capture.stopping) {
@@ -424,9 +434,21 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
-    function handleProcessEnd(capture, error) {
+    function handleProcessEnd(capture, error, closed = false) {
+        if (capture.profile === NATIVE_PROFILE && closed) capture.child = null;
         if (capture.processEnded || capture.stopping || shuttingDown || captures.get(capture.key) !== capture) return;
         capture.processEnded = true;
+        if (capture.profile === NATIVE_PROFILE) {
+            // An fMP4 init file belongs to a single generation; never append
+            // after an upstream restart. Report failure and let a confirmed
+            // viewer handoff decide whether to open a new capture.
+            capture.state = 'failed';
+            capture.errorCode = error ? safeErrorCode(error) : 'UPSTREAM_ENDED';
+            if (capture.monitorTimer) cancelInterval(capture.monitorTimer);
+            capture.monitorTimer = null;
+            save(capture);
+            return;
+        }
         capture.child = null;
         capture.errorCode = error ? safeErrorCode(error) : 'UPSTREAM_ENDED';
         capture.state = 'reconnecting';
@@ -470,7 +492,7 @@ function createTimeshiftService(dependencies = {}) {
         const directory = path.join(captureRoot, capture.generationId);
         await fileSystem.mkdir(directory, { recursive: true });
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
-        await fs.writeFile(path.join(directory, CAPTURE_FORMAT_FILE), CAPTURE_FORMAT, 'utf8');
+        await fs.writeFile(path.join(directory, CAPTURE_FORMAT_FILE), capture.profile === NATIVE_PROFILE ? NATIVE_FORMAT : CAPTURE_FORMAT, 'utf8');
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) return;
         capture.directory = directory;
         capture.playlistPath = path.join(directory, 'index.m3u8');
@@ -510,7 +532,8 @@ function createTimeshiftService(dependencies = {}) {
             child = spawnTool(ffmpegPath, buildFfmpegArgs({
                 url: capture.mediaUrl,
                 directory,
-                windowSeconds: config.windowSeconds
+                windowSeconds: config.windowSeconds,
+                profile: capture.profile
             }), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
         } catch (error) {
             handleProcessEnd(capture, error);
@@ -527,7 +550,7 @@ function createTimeshiftService(dependencies = {}) {
             const error = code === 0 ? null : Object.assign(new Error('FFmpeg exited'), {
                 code: 'FFMPEG_EXIT_' + String(code === null ? 'SIGNAL' : code)
             });
-            handleProcessEnd(capture, error);
+            handleProcessEnd(capture, error, true);
         });
         if (capture.monitorTimer) cancelInterval(capture.monitorTimer);
         capture.monitorTimer = scheduleInterval(() => refreshPlaylist(capture).catch(() => {}), 1000);
@@ -591,6 +614,8 @@ function createTimeshiftService(dependencies = {}) {
     }
 
     async function recoverCapture(resolved) {
+        // Native generation initialization cannot safely be overwritten.
+        if (resolved.profile === NATIVE_PROFILE) return null;
         const record = loadCaptureRecord(resolved.key);
         if (!record) return null;
         const matches = record.source_id === resolved.sourceId
@@ -607,6 +632,7 @@ function createTimeshiftService(dependencies = {}) {
         if (playlistPath) {
             try {
                 const format = await fileSystem.readFile(path.join(directory, CAPTURE_FORMAT_FILE), 'utf8');
+                if (format === NATIVE_FORMAT) return null;
                 const stat = await fileSystem.stat(playlistPath);
                 if (format === CAPTURE_FORMAT && stat.isFile()) playlist = await fileSystem.readFile(playlistPath, 'utf8');
             } catch {
@@ -656,6 +682,7 @@ function createTimeshiftService(dependencies = {}) {
         const parsed = parsePlaylistWindow(servedPlaylist);
         const capture = {
             key: resolved.key,
+            profile: resolved.profile || "compatible",
             sourceId: resolved.sourceId,
             connectionRevision: resolved.connectionRevision,
             sourceType: resolved.source.type,
@@ -703,6 +730,7 @@ function createTimeshiftService(dependencies = {}) {
     async function createCapture(resolved) {
         const capture = {
             key: resolved.key,
+            profile: resolved.profile || "compatible",
             sourceId: resolved.sourceId,
             connectionRevision: resolved.connectionRevision,
             sourceType: resolved.source.type,
@@ -749,12 +777,19 @@ function createTimeshiftService(dependencies = {}) {
             return capture;
         } catch (error) {
             if (captures.get(capture.key) === capture) captures.delete(capture.key);
-            await fs.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
+            if (capture.profile === NATIVE_PROFILE) {
+                if (capture.generationId) await removeOwnedNativeGeneration(path.join(captureRoot,capture.generationId),NATIVE_FORMAT).catch(() => {});
+            } else await fs.rm(captureRoot, { recursive: true, force: true }).catch(() => {});
             throw error;
         }
     }
 
-    async function attachChannel({ sourceId, itemId, viewerId } = {}) {
+    async function attachChannel({ sourceId, itemId, viewerId, profile = "compatible" } = {}) {
+        if (!["compatible", NATIVE_PROFILE].includes(profile)) {
+            const error = new Error('Invalid timeshift capture profile');
+            error.statusCode = 400;
+            throw error;
+        }
         if (shuttingDown) {
             const error = new Error('Timeshift service is shutting down');
             error.statusCode = 503;
@@ -766,6 +801,7 @@ function createTimeshiftService(dependencies = {}) {
             throw error;
         }
         const resolved = await resolveChannel(sourceId, itemId);
+        resolved.profile = profile;
         const viewerKey = String(viewerId);
         const viewerLeaseId = crypto.randomUUID();
         let capture = captures.get(resolved.key);
@@ -800,6 +836,11 @@ function createTimeshiftService(dependencies = {}) {
         if (shuttingDown || capture.stopping || captures.get(capture.key) !== capture) {
             const error = new Error('Timeshift capture is no longer available');
             error.statusCode = 503;
+            throw error;
+        }
+        if ((capture.profile || "compatible") !== profile) {
+            const error = new Error('A different capture profile is already using this channel');
+            error.statusCode = 409;
             throw error;
         }
         capture.viewers.set(viewerLeaseId, { viewerId: viewerKey, lastSeenAt: now() });
@@ -869,7 +910,9 @@ function createTimeshiftService(dependencies = {}) {
     }
 
     async function removeCaptureStorage(capture) {
-        await fs.rm(path.join(rootDirectory, capture.key), { recursive: true, force: true });
+        if (capture.profile === NATIVE_PROFILE) {
+            if (capture.directory) await removeOwnedNativeGeneration(capture.directory,NATIVE_FORMAT);
+        } else await fs.rm(path.join(rootDirectory, capture.key), { recursive: true, force: true });
         deleteCaptureRecord(capture.key);
     }
 
@@ -890,7 +933,7 @@ function createTimeshiftService(dependencies = {}) {
         capture.monitorTimer = null;
         capture.quotaTimer = null;
         const child = capture.child;
-        if (reason === 'handoff' || capture.handoffLease) {
+        if (reason === 'handoff' || capture.handoffLease || capture.profile === NATIVE_PROFILE) {
             // Retain the child on timeout so a subsequent stop cannot mistake
             // an unconfirmed input for a released connection.
             await confirmChildRelease(child, {schedule, cancel});
@@ -948,11 +991,19 @@ function createTimeshiftService(dependencies = {}) {
         return { ...statusOf(capture), disk: await getStorageStatus() };
     }
 
+    async function nativeInitReady(capture) {
+        if (!capture.directory) return false;
+        const stat = await fs.lstat(path.join(capture.directory, INIT_FILENAME)).catch(() => null);
+        return !!(stat?.isFile() && stat.nlink === 1 && stat.size > 0);
+    }
+
     async function getPlaylist({ captureId, viewerId, viewerLeaseId } = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         if (!capture.playlistPath) return null;
         try {
-            return trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds);
+            const native = capture.profile === NATIVE_PROFILE;
+            if (native && !await nativeInitReady(capture)) return null;
+            return trimPlaylist(await fs.readFile(capture.playlistPath, 'utf8'), config.windowSeconds, native);
         } catch {
             return null;
         }
@@ -960,7 +1011,8 @@ function createTimeshiftService(dependencies = {}) {
 
     async function getSegmentPath({ captureId, viewerId, viewerLeaseId, segmentName } = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
-        if (!capture.directory || typeof segmentName !== 'string' || !SEGMENT_NAME_PATTERN.test(segmentName)) return null;
+        const native = capture.profile === NATIVE_PROFILE;
+        if (!capture.directory || typeof segmentName !== 'string' || !(native ? NATIVE_SEGMENT.test(segmentName) || segmentName === INIT_FILENAME : SEGMENT_NAME_PATTERN.test(segmentName))) return null;
         const directory = path.resolve(capture.directory);
         const file = path.resolve(directory, segmentName);
         if (!file.startsWith(directory + path.sep)) return null;

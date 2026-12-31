@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../auth');
 const timeshift = require('../services/timeshiftService');
+const {rewriteNativePlaylist} = require('../services/timeshiftNative');
 const { requestBasePath, withBasePath } = require('../config/basePath');
 
 router.use(auth.requireAuth);
@@ -20,6 +21,7 @@ router.post('/sources/:sourceId/attach', async (req, res) => {
         const status = await timeshift.attachChannel({
             sourceId: req.params.sourceId,
             itemId: req.body?.itemId,
+            profile: req.body?.profile,
             viewerId: req.user.id
         });
         const base = '/api/timeshift/' + encodeURIComponent(status.captureId);
@@ -87,14 +89,18 @@ router.get('/:captureId/playlist', async (req, res) => {
 
         const base = '/api/timeshift/' + encodeURIComponent(req.params.captureId) + '/segments/';
         const leaseQuery = '?leaseId=' + encodeURIComponent(String(req.query.leaseId || ''));
-        const rewritten = playlist.split(/\r?\n/).map(line => {
+        const mediaUrl = name => withBasePath(base + encodeURIComponent(name) + leaseQuery, requestBasePath(req));
+        const rewritten = playlist.includes('#EXT-X-MAP:')
+            ? rewriteNativePlaylist(playlist, mediaUrl)
+            : playlist.split(/\r?\n/).map(line => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#')) return line;
             const segmentName = trimmed.split(/[\\/]/).pop();
             if (!/^seg\d{6,12}\.ts$/.test(segmentName)) return '';
-            return withBasePath(base + encodeURIComponent(segmentName) + leaseQuery, requestBasePath(req));
+            return mediaUrl(segmentName);
         }).join('\n');
 
+        if (!rewritten) return res.status(503).set('Cache-Control', 'no-store').end();
         res.set('Cache-Control', 'no-store')
             .type('application/vnd.apple.mpegurl')
             .send(rewritten);
@@ -113,7 +119,7 @@ router.get('/:captureId/segments/:segmentName', async (req, res) => {
         });
         if (!file) return res.status(404).end();
         res.set('Cache-Control', 'no-store')
-            .type('video/mp2t')
+            .type(req.params.segmentName === 'init.mp4' || req.params.segmentName.endsWith('.m4s') ? 'video/mp4' : 'video/mp2t')
             .sendFile(file);
     } catch (error) {
         sendError(res, error);

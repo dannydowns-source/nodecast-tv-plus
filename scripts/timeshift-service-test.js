@@ -184,6 +184,64 @@ async function main() {
         fs.rmSync(rootDirectory, { recursive: true, force: true });
     }
 
+    // Opt-in HEVC capture shares the existing channel identity. A legacy
+    // request for that channel cannot spawn a competing upstream recorder.
+    const nativeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-native-'));
+    const nativePlaylist = [
+        '#EXTM3U','#EXT-X-VERSION:7','#EXT-X-TARGETDURATION:4','#EXT-X-MEDIA-SEQUENCE:1',
+        '#EXT-X-MAP:URI="init.mp4"','#EXTINF:4.000000,','seg1234567890.m4s',''
+    ].join('\n');
+    let nativeSpawns = 0;
+    let nativeChild;
+    const nativeService = createTimeshiftService({
+        rootDirectory: nativeRoot,
+        loadCaptureRecord: () => null,
+        getSource: async () => ({id:44,type:'m3u',enabled:true,connectionRevision:2}),
+        getChannel: async (_sourceId,itemId) => ({item_id:itemId,stream_url:'https://provider.example/live/'+itemId}),
+        authorizeUrl: async value => value,
+        ffmpegPath:'/fake/ffmpeg',
+        persist:()=>{},
+        persistSegments:()=>{},
+        clearSegmentIndex:()=>{},
+        deleteCaptureRecord:()=>{},
+        spawnTool:(_command,args)=>{
+            nativeSpawns++;
+            assert.equal(args[args.indexOf('-c:v')+1],'copy');
+            const directory = path.dirname(args.at(-1));
+            fs.writeFileSync(path.join(directory,'index.m3u8'),nativePlaylist);
+            fs.writeFileSync(path.join(directory,'init.mp4'),'init');
+            fs.writeFileSync(path.join(directory,'seg1234567890.m4s'),'fragment');
+            return nativeChild = new FakeChild();
+        }
+    });
+    try {
+        await assert.rejects(nativeService.attachChannel({sourceId:44,itemId:'native',viewerId:1,profile:'unknown'}),
+            error=>error.statusCode===400);
+        const lease = await nativeService.attachChannel({sourceId:44,itemId:'native',viewerId:1,profile:'hevc-fmp4'});
+        assert.equal(lease.profile,'hevc-fmp4');
+        const query = {captureId:lease.captureId,viewerId:1,viewerLeaseId:lease.viewerLeaseId};
+        const nativeStatus = await nativeService.getStatus(query);
+        assert.equal(nativeStatus.segmentCount,1);
+        assert.equal(nativeStatus.state,'live');
+        assert.ok((await nativeService.getPlaylist(query)).includes('init.mp4'));
+        assert.ok(await nativeService.getSegmentPath({...query,segmentName:'init.mp4'}));
+        assert.ok(await nativeService.getSegmentPath({...query,segmentName:'seg1234567890.m4s'}));
+        assert.equal(await nativeService.getSegmentPath({...query,segmentName:'seg1234567890.ts'}),null);
+        assert.equal(await nativeService.getSegmentPath({...query,segmentName:'../init.mp4'}),null);
+        await assert.rejects(nativeService.getSegmentPath({...query,viewerId:2,segmentName:'init.mp4'}),/not found/);
+        await assert.rejects(nativeService.attachChannel({sourceId:44,itemId:'native',viewerId:2}),
+            error=>error.statusCode===409);
+        assert.equal(nativeSpawns,1);
+        nativeChild.exitCode=1;
+        nativeChild.emit('close',1);
+        assert.equal((await nativeService.getStatus(query)).state,'failed');
+        assert.equal(nativeSpawns,1);
+        assert.equal((await nativeService.detachViewer({...query,releaseImmediately:true})).upstreamReleased,true);
+    } finally {
+        await nativeService.shutdown();
+        fs.rmSync(nativeRoot,{recursive:true,force:true});
+    }
+
     // Cache admission must fail before starting an upstream connection.
     const quotaRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecast-timeshift-admission-'));
     let quotaSpawns = 0;
