@@ -444,7 +444,7 @@ class EpgGuide {
 
     async _loadFavorites() {
         const favorites = await API.favorites.getAll();
-        this.favorites = new Set(favorites.map(favorite => `${favorite.source_id}:${favorite.item_id}`));
+        this.favorites = new Set(favorites.filter(f => !f.item_type || f.item_type === 'channel').map(f => `${f.source_id}:${f.item_id || f.channel_id}`));
     }
 
     /**
@@ -1026,6 +1026,9 @@ class EpgGuide {
      */
     async toggleFavorite(sourceId, channelId) {
         const key = `${sourceId}:${channelId}`;
+        this.pendingFavorites ||= new Set();
+        if (this.pendingFavorites.has(key)) return;
+        this.pendingFavorites.add(key);
         const wasFavorite = this.favorites.has(key);
         const isNowFavorite = !wasFavorite;
 
@@ -1067,9 +1070,7 @@ class EpgGuide {
             }
 
             // 4. Re-render if viewing Favorites group (so new favorites appear immediately)
-            if (this.selectedGroup === 'Favorites') {
-                this.render();
-            }
+            this.render();
         } catch (err) {
             console.error('Error toggling favorite in EPG:', err);
 
@@ -1099,6 +1100,9 @@ class EpgGuide {
             if (window.app?.channelList) {
                 window.app.channelList.syncFavorite(sourceId, channelId, wasFavorite);
             }
+            this.render();
+        } finally {
+            this.pendingFavorites.delete(key);
         }
     }
 
@@ -1136,8 +1140,8 @@ class EpgGuide {
             }
         });
 
-        // Note: We don't call render() here - the favorites Set is updated
-        // and will be used when the user navigates to Guide or switches groups
+        // Refresh category availability and the visible Favorites group.
+        if (this.container?.isConnected && this.allMatchedChannels?.length) this.render();
     }
 
     /**
