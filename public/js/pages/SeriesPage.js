@@ -368,6 +368,20 @@ class SeriesPage {
         }
     }
 
+    renderSeriesMetadata(series, response) {
+        const meta = SeriesMetadata.series(series,response);
+        this.detailsTitle.textContent = meta.title;
+        this.detailsPlot.textContent = meta.description;
+        this.detailsPoster.src = NodeCastUrl.image(meta.poster);
+        this.detailsPanel.querySelector('.extended-series-metadata')?.remove();
+        const panel = document.createElement('div'); panel.className = 'extended-series-metadata';
+        if (meta.backdrop) { const img=document.createElement('img'); img.src=NodeCastUrl.image(meta.backdrop); img.alt='Series backdrop'; img.style.cssText='max-width:100%;max-height:220px;object-fit:contain'; img.onerror=()=>img.remove(); panel.append(img); }
+        for (const [label,value] of [['Original title',meta.originalTitle],['Genres',meta.genres],['Cast',meta.cast],['Directors',meta.directors],['Countries',meta.countries],['First aired',meta.firstAirDate || meta.releaseDate],['Last aired',meta.endDate],['Status',meta.status],['Viewer rating',meta.rating],['Parental rating',meta.parentalRating]]) {
+            const line=document.createElement('p'); line.textContent=label+': '+(value === '' ? 'Not supplied' : value); panel.append(line);
+        }
+        this.detailsPlot.after(panel);
+    }
+
     async showSeriesDetails(series) {
         if (!this.container || !this.detailsPanel || !this.seasonsContainer ||
             !this.detailsPoster || !this.detailsTitle || !this.detailsPlot) {
@@ -376,6 +390,8 @@ class SeriesPage {
         }
 
         this.currentSeries = series;
+        this.currentSeriesInfo = null;
+        const request = this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
 
         // Show details panel
         this.container.classList.add('hidden');
@@ -387,6 +403,7 @@ class SeriesPage {
         this.detailsPoster.src = NodeCastUrl.image(series.cover);
         this.detailsTitle.textContent = series.name;
         this.detailsPlot.textContent = series.plot || '';
+        this.renderSeriesMetadata(series);
 
         // Show loading
         this.seasonsContainer.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
@@ -395,6 +412,8 @@ class SeriesPage {
             // Fetch series info (seasons/episodes)
             const info = await API.proxy.xtream.seriesInfo(series.sourceId, series.series_id);
 
+            if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
+            this.renderSeriesMetadata(series,info);
             if (!info || !info.episodes) {
                 this.seasonsContainer.innerHTML = '<p class="hint">No episodes found</p>';
                 return;
@@ -408,7 +427,7 @@ class SeriesPage {
             const seasons = Object.keys(info.episodes).sort((a, b) => parseInt(a) - parseInt(b));
 
             seasons.forEach(seasonNum => {
-                const episodes = info.episodes[seasonNum];
+                const episodes = Array.isArray(info.episodes[seasonNum]) ? info.episodes[seasonNum] : [];
                 html += `
                 <div class="season-group">
                     <div class="season-header">
@@ -416,13 +435,15 @@ class SeriesPage {
                         <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes)</span>
                     </div>
                     <div class="episode-list">
-                        ${episodes.map(ep => `
+                        ${episodes.map(ep => { const meta = SeriesMetadata.episode(ep); return `
                             <div class="episode-item" data-episode-id="${escapeHtml(ep.id)}" data-source-id="${escapeHtml(series.sourceId)}" data-container="${escapeHtml(ep.container_extension || 'mp4')}">
                                 <span class="episode-number">E${escapeHtml(ep.episode_num)}</span>
-                                <span class="episode-title">${escapeHtml(ep.title || `Episode ${ep.episode_num}`)}</span>
-                                <span class="episode-duration">${escapeHtml(ep.duration || '')}</span>
+                                <span class="episode-title">${escapeHtml(meta.title)}</span>
+                                ${meta.poster ? `<img loading="lazy" alt="" style="width:100px;max-height:70px;object-fit:contain" src="${escapeHtml(NodeCastUrl.image(meta.poster))}">` : ''}
+                                <span class="episode-description">${escapeHtml(meta.description)} ${escapeHtml(meta.releaseDate)}</span>
+                                <span class="episode-duration">${escapeHtml(meta.duration)}</span>
                             </div>
-                        `).join('')}
+                        `; }).join('')}
                     </div>
                 </div>`;
             });
@@ -441,6 +462,7 @@ class SeriesPage {
             });
 
         } catch (err) {
+            if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
             console.error('Error loading series info:', err);
             this.seasonsContainer.innerHTML = '<p class="hint" style="color: var(--color-error);">Error loading episodes</p>';
         }
@@ -454,6 +476,7 @@ class SeriesPage {
         }
         this.container?.classList.remove('hidden');
         this.currentSeries = null;
+        this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
     }
 
     async playEpisode(episodeEl) {
@@ -485,8 +508,8 @@ class SeriesPage {
                         id: episodeId,
                         title: this.currentSeries?.name || 'Series',
                         subtitle: `S${seasonNum} E${episodeNum} - ${episodeTitle}`,
-                        poster: this.currentSeries?.cover,
-                        description: this.currentSeries?.plot || '',
+                        poster: SeriesMetadata.episode(episode).poster || this.currentSeries?.cover,
+                        description: SeriesMetadata.episode(episode).description || this.currentSeries?.plot || '',
                         year: this.currentSeries?.year,
                         rating: this.currentSeries?.rating,
                         sourceId: sourceId,
@@ -495,7 +518,7 @@ class SeriesPage {
                         currentSeason: seasonNum,
                         currentEpisode: episodeNum,
                         containerExtension: container,
-                        duration: episode?.duration_secs ?? episode?.duration
+                        duration: SeriesMetadata.episode(episode).durationSeconds || episode?.duration
                     }, result.url);
                 }
             }
