@@ -92,6 +92,12 @@ async function isConfiguredMediaUrl(url, sourceUrls = null) {
     return isStoredMediaUrl(url);
 }
 
+// Only canonical, generated TMDB artwork paths qualify for the unsigned
+// image exception. Do not normalize a potentially deceptive URL into one.
+function isTmdbArtworkUrl(url) {
+    return typeof url === 'string' && /^https:\/\/image\.tmdb\.org\/t\/p\/(?:w185|w500|w780)\/[A-Za-z0-9_-][\w.-]*\.(?:jpe?g|png|webp)$/i.test(url);
+}
+
 async function authorizeMediaUrl(value, {
     token,
     expiresAt,
@@ -100,17 +106,14 @@ async function authorizeMediaUrl(value, {
     const url = validateHttpUrl(value, fieldName);
     const sourceUrls = await configuredSourceUrls();
     const signed = verifyMediaSignature(url, token, expiresAt);
-    const target = new URL(url);
-    const tmdbArtwork = fieldName === 'Image URL' &&
-        target.origin === 'https://image.tmdb.org' &&
-        !target.username && !target.password && !target.search && !target.hash &&
-        /^\/t\/p\/(?:w185|w500|w780)\/[\w.-]+$/.test(target.pathname);
+    const tmdbArtwork = fieldName === 'Image URL' && isTmdbArtworkUrl(url);
     if (!signed && !tmdbArtwork && !await isConfiguredMediaUrl(url, sourceUrls)) throw accessError();
-    return assertSafeOutboundUrl(url, { fieldName, allowPrivateHosts: sourceUrls });
+    return assertSafeOutboundUrl(url, { fieldName, allowPrivateHosts: tmdbArtwork ? [] : sourceUrls });
 }
 
 module.exports = {
     authorizeMediaUrl,
+    isTmdbArtworkUrl,
     configuredSourceUrls,
     isConfiguredMediaUrl,
     signMediaUrl,

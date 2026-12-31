@@ -326,6 +326,20 @@ async function run() {
         // marked so a browser never runs it as a page from this origin.
         const image = target => `${appBaseUrl}/api/proxy/image?url=${encodeURIComponent(target)}`;
         const get = url => fetch(url, { headers: { Cookie: cookie } });
+        // A public CDN exception must not turn the authenticated image proxy into
+        // a generic URL proxy or authorize the same unsigned address for streams.
+        const tmdbArt = 'https://image.tmdb.org/t/p/w185/actor.jpg';
+        for (const target of [
+            image(tmdbArt+'?query=1'),
+            image(tmdbArt.replace('w185','original')),
+            image(tmdbArt.replace('image.tmdb.org','image.tmdb.org.invalid')),
+            image(tmdbArt.replace('https:','http:')),
+            proxy(tmdbArt)
+        ]) {
+            const response = await get(target);
+            assert.equal(response.status,403,'Unsigned non-allowlisted target must be denied');
+            await response.arrayBuffer();
+        }
         const typeOf = response => (response.headers.get('content-type') || '').split(';')[0];
         for (const [target, status, type] of [
             [image(`${sourceBaseUrl}/typed/page.html`), 415, 'text/plain'],

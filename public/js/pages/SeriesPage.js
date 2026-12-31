@@ -372,7 +372,7 @@ class SeriesPage {
         const meta = MovieMetadata.merge(SeriesMetadata.series(series,response),extra);
         this.detailsTitle.textContent = meta.title;
         this.detailsPlot.textContent = meta.description;
-        this.detailsPoster.src = NodeCastUrl.image(meta.poster);
+        MovieMetadata.setArtwork(this.detailsPoster,meta.poster,meta.posterFallback);
         this.detailsPanel.querySelector('.extended-series-metadata')?.remove();
         const panel = MovieMetadata.renderDetails(meta, {series:true}); panel.className = 'extended-series-metadata';
         this.detailsPlot.after(panel);
@@ -396,9 +396,6 @@ class SeriesPage {
         this.detailsPanel.scrollTop = 0;
 
         // Set header info
-        this.detailsPoster.src = NodeCastUrl.image(series.cover);
-        this.detailsTitle.textContent = series.name;
-        this.detailsPlot.textContent = series.plot || '';
         this.renderSeriesMetadata(series);
 
         // Show loading
@@ -425,27 +422,34 @@ class SeriesPage {
             seasons.forEach(seasonNum => {
                 const episodes = Array.isArray(info.episodes[seasonNum]) ? info.episodes[seasonNum] : [];
                 html += `
-                <div class="season-group">
+                <div class="season-group" data-season="${escapeHtml(seasonNum)}">
                     <div class="season-header">
                         <span class="season-expander">${Icons.chevronDown}</span>
                         <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes)</span>
                     </div>
                     <div class="episode-list">
-                        ${episodes.map(ep => { const meta = SeriesMetadata.episode(ep); return `
-                            <div class="episode-item" data-episode-id="${escapeHtml(ep.id)}" data-source-id="${escapeHtml(series.sourceId)}" data-container="${escapeHtml(ep.container_extension || 'mp4')}">
-                                <span class="episode-number">E${escapeHtml(ep.episode_num)}</span>
-                                <span class="episode-title">${escapeHtml(meta.title)}</span>
-                                ${meta.poster ? `<img loading="lazy" alt="" style="width:100px;max-height:70px;object-fit:contain" src="${escapeHtml(NodeCastUrl.image(meta.poster))}">` : ''}
-                                <span class="episode-description">${escapeHtml(meta.description)} ${escapeHtml(meta.releaseDate)}</span>
-                                <span class="episode-duration">${escapeHtml(meta.duration)}</span>
-                            </div>
+                        ${episodes.map((ep,index) => { const meta = SeriesMetadata.episode(ep,series.name); return `
+                            <button type="button" class="episode-item" data-episode-index="${index}" data-episode-id="${escapeHtml(ep.id)}" data-source-id="${escapeHtml(series.sourceId)}" data-container="${escapeHtml(ep.container_extension || 'mp4')}">
+                                <img class="episode-artwork" loading="lazy" alt="">
+                                <span class="episode-copy">
+                                    <span class="episode-heading">
+                                        <span class="episode-number">E${escapeHtml(ep.episode_num)}</span>
+                                        <span class="episode-title">${escapeHtml(meta.title)}</span>
+                                    </span>
+                                    <span class="episode-description">${escapeHtml(meta.description)}</span>
+                                    <span class="episode-facts">
+                                        <span class="episode-date">${escapeHtml(meta.releaseDate)}</span>
+                                        <span class="episode-duration">${escapeHtml(meta.duration)}</span>
+                                    </span>
+                                </span>
+                                <span class="episode-play" aria-hidden="true">${Icons.play}</span>
+                            </button>
                         `; }).join('')}
                     </div>
                 </div>`;
             });
 
             this.seasonsContainer.innerHTML = html;
-            this.enrichSeriesDetails(series,info,request);
 
             // Add click handlers
             this.seasonsContainer.querySelectorAll('.season-header').forEach(header => {
@@ -455,14 +459,28 @@ class SeriesPage {
             });
 
             this.seasonsContainer.querySelectorAll('.episode-item').forEach(ep => {
+                const season = ep.closest('.season-group').dataset.season;
+                const original = info.episodes[season][Number(ep.dataset.episodeIndex)];
+                this.updateEpisodeCard(ep,SeriesMetadata.episode(original,series.name));
                 ep.addEventListener('click', () => this.playEpisode(ep));
             });
+            this.enrichSeriesDetails(series,info,request).catch(err => console.warn('[Series] Metadata enrichment unavailable',err?.name));
 
         } catch (err) {
             if (this.seriesDetailsRequest !== request || this.currentSeries !== series) return;
             console.error('Error loading series info:', err);
             this.seasonsContainer.innerHTML = '<p class="hint" style="color: var(--color-error);">Error loading episodes</p>';
         }
+    }
+
+    updateEpisodeCard(row, meta) {
+        row.episodeMetadata = meta;
+        for (const [selector,value] of [['.episode-title',meta.title],['.episode-description',meta.description],['.episode-date',meta.releaseDate],['.episode-duration',meta.duration]]) {
+            const item = row.querySelector(selector);
+            if (item) item.textContent = value || '';
+        }
+        const img = row.querySelector('.episode-artwork');
+        if (img) MovieMetadata.setArtwork(img,meta.poster,meta.posterFallback);
     }
 
     async enrichSeriesDetails(series,info,request) {
@@ -476,14 +494,15 @@ class SeriesPage {
             if(!/^\d{1,4}$/.test(season))continue;
             const enriched=await MovieMetadata.enrich(meta,'tv',Number(season));
             if(!active())return;
-            for(const episode of Array.isArray(info.episodes[season])?info.episodes[season]:[]){
-                const match=enriched?.episodes?.find(e=>Number(e.number)===Number(episode.episode_num));
-                if(!match)continue;
-                const row=[...this.seasonsContainer.querySelectorAll('.episode-item')].find(el=>String(el.dataset.episodeId)===String(episode.id));
-                if(!row)continue;
-                const original=SeriesMetadata.episode(episode);
-                if(!original.description&&match.description){const desc=row.querySelector('.episode-description');if(desc)desc.textContent=match.description;}
-                if(!original.poster&&match.poster&&!row.querySelector('img')){const img=document.createElement('img');img.loading='lazy';img.alt='';img.style.cssText='width:100px;max-height:70px;object-fit:contain';img.src=NodeCastUrl.image(match.poster);img.onerror=()=>img.remove();row.querySelector('.episode-title')?.after(img);}
+            const episodes = Array.isArray(info.episodes[season]) ? info.episodes[season] : [];
+            const rows = [...this.seasonsContainer.querySelectorAll('.season-group')].find(group=>group.dataset.season===season)?.querySelectorAll('.episode-item') || [];
+            for (const row of rows) {
+                const episode = episodes[Number(row.dataset.episodeIndex)];
+                if (!episode) continue;
+                const match = enriched?.episodes?.find(e=>Number(e.number)===Number(episode.episode_num));
+                if (!match) continue;
+                const original = SeriesMetadata.episode(episode,series.name);
+                this.updateEpisodeCard(row,SeriesMetadata.mergeEpisode(original,match));
             }
         }
     }
@@ -510,9 +529,8 @@ class SeriesPage {
         const seasonMatch = seasonHeader.match(/Season (\d+)/);
         const seasonNum = seasonMatch ? seasonMatch[1] : '1';
         const episodeNum = episodeEl.querySelector('.episode-number')?.textContent?.replace('E', '') || '1';
-        const episode = Object.values(this.currentSeriesInfo?.episodes || {})
-            .flat()
-            .find(item => String(item.id) === String(episodeId));
+        const episode = this.currentSeriesInfo?.episodes?.[seasonNum]?.[Number(episodeEl.dataset.episodeIndex)];
+        const metadata = episodeEl.episodeMetadata || SeriesMetadata.episode(episode,this.currentSeries?.name);
 
         try {
             // Get stream URL for episode (use 'series' type)
@@ -526,10 +544,10 @@ class SeriesPage {
                     this.app.pages.watch.play({
                         type: 'series',
                         id: episodeId,
-                        title: this.currentSeries?.name || 'Series',
+                        title: MovieMetadata.displayTitle(this.currentSeries?.name) || 'Series',
                         subtitle: `S${seasonNum} E${episodeNum} - ${episodeTitle}`,
-                        poster: SeriesMetadata.episode(episode).poster || this.currentSeries?.cover,
-                        description: SeriesMetadata.episode(episode).description || this.currentSeries?.plot || '',
+                        poster: metadata.poster || this.currentSeries?.cover,
+                        description: metadata.description || this.currentSeries?.plot || '',
                         year: this.currentSeries?.year,
                         rating: this.currentSeries?.rating,
                         sourceId: sourceId,
@@ -538,7 +556,7 @@ class SeriesPage {
                         currentSeason: seasonNum,
                         currentEpisode: episodeNum,
                         containerExtension: container,
-                        duration: SeriesMetadata.episode(episode).durationSeconds || episode?.duration
+                        duration: metadata.durationSeconds || episode?.duration
                     }, result.url);
                 }
             }

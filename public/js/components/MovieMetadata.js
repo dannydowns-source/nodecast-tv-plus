@@ -49,14 +49,49 @@ class MovieMetadata {
         if(!extra)return meta;
         const merged={...meta};
         for(const key of ['originalTitle','description','poster','backdrop','countries','status','firstAirDate','endDate'])if(!merged[key]&&extra[key])merged[key]=extra[key];
+        if(extra.poster && extra.poster !== meta.poster)merged.posterFallback=extra.poster;
         if(extra.castMembers?.length)merged.castMembers=extra.castMembers;
         return merged;
     }
+    // Preserve a working provider image. If it fails before or after enrichment,
+    // advance to the TMDB image and finally to a local placeholder, once each.
+    static setArtwork(img, primary, fallback) {
+        const candidates = [...new Set([primary, fallback].filter(v => typeof v === 'string' && v.trim()).map(v => NodeCastUrl.image(v)))];
+        let state = this.artworkStates.get(img);
+        if (!state || state.primary !== candidates[0]) {
+            state = {primary: candidates[0], failed: new Set(), current: null};
+            this.artworkStates.set(img, state);
+        }
+        const placeholder = NodeCastUrl.image('');
+        const advance = () => {
+            if (this.artworkStates.get(img) !== state) return;
+            const next = candidates.find(url => !state.failed.has(url)) || placeholder;
+            if (state.current === next) return;
+            state.current = next;
+            img.onerror = () => {
+                if (this.artworkStates.get(img) !== state || state.current !== next) return;
+                state.failed.add(next);
+                if (next === placeholder) { img.onerror = null; return; }
+                advance();
+            };
+            img.src = next;
+        };
+        // Refresh the error handler when a fallback arrives while primary is loading.
+        if (state.current && candidates.includes(state.current) && !state.failed.has(state.current)) {
+            const current = state.current;
+            img.onerror = () => {
+                if (this.artworkStates.get(img) !== state || state.current !== current) return;
+                state.failed.add(current);
+                advance();
+            };
+        } else advance();
+    }
+    static artworkStates = new WeakMap();
     static renderDetails(meta, {series=false} = {}) {
         const node=(tag,content,style)=>{const el=document.createElement(tag); if(content!==undefined)el.textContent=String(content); if(style)el.style.cssText=style; return el;};
         const root=node('section',undefined,'display:grid;gap:20px;padding:12px 0;color:var(--color-text,#f4f4f7)');
         const hero=node('div',undefined,'display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap');
-        if(!series && meta.poster){const img=node('img',undefined,'width:150px;max-width:35%;border-radius:12px;object-fit:cover');img.src=NodeCastUrl.image(meta.poster);img.alt=meta.title+' poster';img.onerror=()=>img.remove();hero.append(img);}
+        if(!series && meta.poster){const img=node('img',undefined,'width:150px;max-width:35%;border-radius:12px;object-fit:cover');img.alt=meta.title+' poster';this.setArtwork(img,meta.poster,meta.posterFallback);hero.append(img);}
         const summary=node('div',undefined,'flex:1;min-width:180px;display:grid;gap:12px');
         if(!series)summary.append(node('h2',meta.title,'font-size:clamp(22px,3vw,32px);line-height:1.15;margin:0'));
         const chips=node('div',undefined,'display:flex;gap:8px;flex-wrap:wrap');

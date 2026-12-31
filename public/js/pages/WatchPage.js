@@ -2930,7 +2930,7 @@ class WatchPage {
                                      data-episode="${escapeHtml(ep.episode_num)}"
                                      data-container="${escapeHtml(ep.container_extension || 'mp4')}">
                                     <span class="watch-episode-num">E${escapeHtml(ep.episode_num)}</span>
-                                    <span class="watch-episode-title">${escapeHtml(ep.title || `Episode ${ep.episode_num}`)}</span>
+                                    <span class="watch-episode-title">${escapeHtml(SeriesMetadata.episodeTitle(ep.title,this.content?.title) || `Episode ${ep.episode_num}`)}</span>
                                     <span class="watch-episode-duration">${escapeHtml(ep.duration || '')}</span>
                                 </div>
                             `;
@@ -3030,7 +3030,7 @@ class WatchPage {
     showNextEpisodePanel(nextEp) {
         if (!this.nextEpisodePanel) return;
 
-        this.nextEpisodeTitle.textContent = `S${nextEp.seasonNum} E${nextEp.episode_num} - ${nextEp.title || `Episode ${nextEp.episode_num}`}`;
+        this.nextEpisodeTitle.textContent = `S${nextEp.seasonNum} E${nextEp.episode_num} - ${SeriesMetadata.episodeTitle(nextEp.title,this.content?.title) || `Episode ${nextEp.episode_num}`}`;
         this.nextEpisodePanel.classList.remove('hidden');
         this.nextEpisodePanel.nextEpisodeData = nextEp;
 
@@ -3065,7 +3065,7 @@ class WatchPage {
                     type: 'series',
                     id: nextEp.id,
                     title: this.content.title,
-                    subtitle: `S${nextEp.seasonNum} E${nextEp.episode_num} - ${nextEp.title || `Episode ${nextEp.episode_num}`}`,
+                    subtitle: `S${nextEp.seasonNum} E${nextEp.episode_num} - ${SeriesMetadata.episodeTitle(nextEp.title,this.content?.title) || `Episode ${nextEp.episode_num}`}`,
                     poster: this.content.poster,
                     description: this.content.description,
                     year: this.content.year,

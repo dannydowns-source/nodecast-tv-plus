@@ -2,7 +2,7 @@
 const cache = new Map();
 const pending = new Map();
 const base = 'https://api.themoviedb.org/3';
-const image = (path, size='w500') => typeof path === 'string' && /^\/[\w.-]+$/.test(path) ? 'https://image.tmdb.org/t/p/'+size+path : '';
+const image = (path, size='w500') => typeof path === 'string' && /^\/[A-Za-z0-9_-][\w.-]*\.(?:jpe?g|png|webp)$/i.test(path) ? 'https://image.tmdb.org/t/p/'+size+path : '';
 const normalize = value => String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 function titleParts(value) {
     const title=String(value||'').replace(/^(?:P\+|PARAMOUNT\+?|AMZ|AMAZON|NF|NETFLIX|DSNP|DISNEY\+?|HMAX|HBO|APPLETV)\s*[-|:]\s*/i,'').replace(/\s*\((?:CA|US|UK|AU|NZ)\)\s*$/i,'').trim();

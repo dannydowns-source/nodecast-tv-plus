@@ -255,6 +255,10 @@ async function fetchWithPolicy(value, options = {}, policy = {}) {
         options.signal?.throwIfAborted();
         const response = await performPinnedRequest(target, currentOptions);
         if (!REDIRECT_STATUSES.has(response.status)) return response;
+        if (policy.rejectRedirects) {
+            await response.body?.cancel();
+            throw securityError('Outbound image redirects are not allowed');
+        }
 
         const location = response.headers.get('location');
         if (!location) return response;

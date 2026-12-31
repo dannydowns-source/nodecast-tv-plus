@@ -26,6 +26,7 @@ const {
 } = require('../services/proxyContentTypes');
 const {
     authorizeMediaUrl,
+    isTmdbArtworkUrl,
     configuredSourceUrls,
     signMediaUrl
 } = require('../services/mediaAccess');
@@ -923,12 +924,13 @@ router.get('/image', proxySafetyHeaders, async (req, res) => {
             fieldName: 'Image URL'
         });
 
+        const tmdbArtwork = isTmdbArtworkUrl(validatedUrl);
         const response = await fetchWithPolicy(validatedUrl, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 'Accept': 'image/*,*/*;q=0.8'
             }
-        }, { allowPrivateHosts: await configuredSourceUrls(), fieldName: 'Image URL' });
+        }, { allowPrivateHosts: tmdbArtwork ? [] : await configuredSourceUrls(), fieldName: 'Image URL', rejectRedirects: tmdbArtwork });
 
         if (!response.ok) {
             await response.body?.cancel?.().catch(() => {});
