@@ -307,6 +307,7 @@ app.use('/api/probe', require('./routes/probe'));
 app.use('/api/subtitle', require('./routes/subtitle'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/history', require('./routes/history'));
+app.use('/api/trakt', require('./routes/trakt'));
 
 // Version endpoint
 app.get('/api/version', (req, res) => {
