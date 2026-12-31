@@ -1,7 +1,14 @@
 #Requires -Version 5.1
 Add-Type -AssemblyName System.Windows.Forms
 $ErrorActionPreference='Stop'
+$log=$null
+$transcribing=$false
 try {
+ $logDir=Join-Path $env:LOCALAPPDATA 'NodeCastEnhancedSetupLogs'
+ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+ $log=Join-Path $logDir ('install-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')+'.log')
+ Start-Transcript -Path $log -ErrorAction Stop | Out-Null
+ $transcribing=$true
  if([System.Windows.Forms.MessageBox]::Show('Install NodeCast Enhanced for your Windows account?','NodeCast Setup','YesNo') -ne 'Yes'){return}
  if(!(Get-Command node.exe -ErrorAction SilentlyContinue)){
   if([System.Windows.Forms.MessageBox]::Show('Node.js is missing. Install Node.js LTS using Windows Package Manager?','Dependency setup','YesNo') -ne 'Yes'){return}
@@ -18,8 +25,12 @@ try {
   $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
  }
  & (Join-Path $PSScriptRoot 'Install-NodeCast.ps1') -EnableLan:$lan
- [System.Windows.Forms.MessageBox]::Show('Installation finished. Use the NodeCast tray menu to open the server and view pairing details.','NodeCast Setup')
+ [System.Windows.Forms.MessageBox]::Show("Installation finished. Server health verified. Use the NodeCast tray menu to open the server and view pairing details.`n`nLog: $log",'NodeCast Setup')
 } catch {
- [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'Installation failed')
+ $failure=$_.Exception.Message
+ Write-Host "Installation failed: $failure"
+ [System.Windows.Forms.MessageBox]::Show("$failure`n`nLog: $log",'Installation failed')
  exit 1
+} finally {
+ if($transcribing){Stop-Transcript | Out-Null}
 }
