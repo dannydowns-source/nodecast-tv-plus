@@ -116,3 +116,13 @@ const {recommend}=require('../server/services/homeRecommendations');
  context.document.querySelector=()=>({});p.handleKeyboard(event);assert.equal(skipped,1);
  console.log('Milestone 24 compatibility, subtitle clock and focus tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+{
+ const {choose}=require('../public/js/components/RemoteNavigation');
+ const o={x:100,y:100},right={x:150,y:100},left={x:50,y:100},down={x:100,y:150},up={x:100,y:50},diagonal={x:110,y:180};
+ const nodes=[right,left,down,up,diagonal];
+ assert.equal(choose(o,nodes,'ArrowRight'),right);assert.equal(choose(o,nodes,'ArrowLeft'),left);
+ assert.equal(choose(o,nodes,'ArrowDown'),down);assert.equal(choose(o,nodes,'ArrowUp'),up);
+ assert.equal(choose(o,[left],'ArrowRight'),null);
+ console.log('Directional focus geometry tests passed');
+}
