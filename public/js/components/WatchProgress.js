@@ -26,6 +26,7 @@ class WatchProgress {
             await API.request('POST','/history',{...identity,...row});
             map.set(key,row);
         }
+        void API.request('POST','/trakt/event',{action:this.watched(old)?'unwatched':'watched',progress:100,item:{type:identity.type,title:data.title,year:data.year,season:data.season,episode:data.episode}}).catch(()=>{});
     }
 }
 if(typeof module!=='undefined')module.exports=WatchProgress;
