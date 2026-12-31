@@ -1964,8 +1964,12 @@ class VideoPlayer {
      * Fetch EPG data for current channel
      */
     async fetchEpgData(channel) {
+        const request = this.epgRequestId = (this.epgRequestId || 0) + 1;
+        const publish = data => {
+            if (this.epgRequestId === request && this.currentChannel === channel) this.updateNowPlaying(channel, data);
+        };
         if (!channel || (!channel.tvgId && !channel.epg_id)) {
-            this.updateNowPlaying(channel, null);
+            publish(null);
             return;
         }
         try {
@@ -1990,7 +1994,7 @@ class VideoPlayer {
                         }))
                     : [];
 
-                this.updateNowPlaying(channel, {
+                publish({
                     current: {
                         title: currentProgram.title,
                         start: new Date(currentProgram.start),
@@ -2028,7 +2032,7 @@ class VideoPlayer {
                         }));
 
                     if (current) {
-                        this.updateNowPlaying(channel, {
+                        publish({
                             current: {
                                 title: this.decodeBase64(current.title),
                                 start: new Date(parseInt(current.start_timestamp) * 1000),
@@ -2046,7 +2050,7 @@ class VideoPlayer {
             // the provider has no short guide, without forcing the full guide
             // payload into every Live TV session.
             if (currentProgram) {
-                this.updateNowPlaying(channel, {
+                publish({
                     current: {
                         title: currentProgram.title,
                         start: new Date(currentProgram.start),
@@ -2058,10 +2062,10 @@ class VideoPlayer {
                 return;
             }
 
-            this.updateNowPlaying(channel, null);
+            publish(null);
         } catch (err) {
             console.log('EPG data not available:', err.message);
-            this.updateNowPlaying(channel, null);
+            publish(null);
         }
     }
 
@@ -2171,7 +2175,37 @@ class VideoPlayer {
         const programTime = this.nowPlaying.querySelector('.program-time');
         const upNextList = document.getElementById('up-next-list');
 
-        channelName.textContent = channel.name || channel.tvgName || 'Unknown Channel';
+        channelName.textContent = channel?.name || channel?.tvgName || 'Unknown Channel';
+        let details = this.nowPlaying.querySelector('.program-details');
+        if (!details) {
+            details = document.createElement('div');
+            details.className = 'program-details';
+            details.style.cssText = 'min-width:0;max-width:100%;font-size:0.875rem;color:var(--color-text-secondary);overflow-wrap:anywhere';
+            programTime.after(details);
+        }
+        details.replaceChildren();
+        if (epgData?.current) {
+            const current = epgData.current;
+            const start = new Date(current.start).getTime();
+            const end = new Date(current.stop).getTime();
+            const now = Date.now();
+            if (Number.isFinite(start) && Number.isFinite(end) && end > start && now >= start && now < end) {
+                const progress = document.createElement('progress');
+                progress.max = end - start;
+                progress.value = now - start;
+                progress.setAttribute('aria-label', 'Programme progress');
+                progress.style.cssText = 'width:100%;height:6px;accent-color:#a49aff;display:block;margin:6px 0';
+                const remaining = document.createElement('span');
+                remaining.textContent = Math.ceil((end - now) / 60000) + ' min remaining';
+                details.append(progress, remaining);
+            }
+            const description = document.createElement('p');
+            description.textContent = String(current.description || '').trim() || 'Programme description unavailable.';
+            description.style.cssText = 'margin-top:6px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.4';
+            details.append(description);
+        } else {
+            details.textContent = 'Programme information unavailable.';
+        }
 
         if (epgData && epgData.current) {
             programTitle.textContent = epgData.current.title;
