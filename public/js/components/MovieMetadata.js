@@ -35,6 +35,23 @@ class MovieMetadata {
             durationSeconds: pick(info.duration_secs, movie.duration_secs)
         };
     }
+    static async enrich(meta,type,season) {
+        try {
+            const params=new URLSearchParams({type,title:meta.title});
+            const year=String(meta.firstAirDate||meta.releaseDate||'').match(/^\d{4}/)?.[0];
+            if(year)params.set('year',year);
+            if(season!==undefined)params.set('season',String(season));
+            const result=await API.request('GET','/proxy/tmdb?'+params);
+            return result?.data||null;
+        }catch{return null;}
+    }
+    static merge(meta,extra) {
+        if(!extra)return meta;
+        const merged={...meta};
+        for(const key of ['originalTitle','description','poster','backdrop','countries','status','firstAirDate','endDate'])if(!merged[key]&&extra[key])merged[key]=extra[key];
+        if(extra.castMembers?.length)merged.castMembers=extra.castMembers;
+        return merged;
+    }
     static renderDetails(meta, {series=false} = {}) {
         const node=(tag,content,style)=>{const el=document.createElement(tag); if(content!==undefined)el.textContent=String(content); if(style)el.style.cssText=style; return el;};
         const root=node('section',undefined,'display:grid;gap:20px;padding:12px 0;color:var(--color-text,#f4f4f7)');
