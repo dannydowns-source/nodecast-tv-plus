@@ -14,3 +14,9 @@ const second={};p.variantFallbackPending=second;finish();await pending;assert.eq
 p.variantFallbackPending=null;p.variantAttempted=new Set();const q=p.tryAlternativeStream(channel,2);finish();await q;assert.equal(p.variantFallbackPending,null);
 console.log('Fallback lock ownership passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+const guard=new Function('return class {'+s.slice(s.indexOf('    isCurrentHlsEvent('),s.indexOf('    recordVariantFallback('))+'}')();
+const g=new guard(),h={};g._playId=7;g.hls=h;
+assert.equal(g.isCurrentHlsEvent(7,h),true);
+assert.equal(g.isCurrentHlsEvent(6,h),false);
+assert.equal(g.isCurrentHlsEvent(7,{}),false);

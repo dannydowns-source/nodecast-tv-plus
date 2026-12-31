@@ -1175,6 +1175,10 @@ class VideoPlayer {
     /**
      * Play a channel
      */
+    isCurrentHlsEvent(playId, activeHls) {
+        return this._playId === playId && this.hls === activeHls;
+    }
+
     recordVariantFallback(status) {
         const allowed = ['blocked', 'busy', 'exhausted', 'no_alternative', 'requested', 'failed', 'cancelled', 'dispatched'];
         if (!allowed.includes(status)) return;
@@ -1724,7 +1728,7 @@ class VideoPlayer {
                 this.hls.attachMedia(this.video);
 
                 this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                    if (this._playId !== playId) return;
+                    if (!this.isCurrentHlsEvent(playId, activeHls)) return;
                     this.startVideoPlayback(playId).catch(e => {
                         this.reportBrowserPlaybackFailure(e, playId);
                         if (e.name !== 'AbortError') console.log('Autoplay prevented:', e);
@@ -1732,6 +1736,7 @@ class VideoPlayer {
                 });
 
                 this.hls.on(Hls.Events.LEVEL_SWITCHED, (event, data) => {
+                    if (!this.isCurrentHlsEvent(playId, activeHls)) return;
                     const height = Number(this.hls?.levels?.[data.level]?.height) || 0;
                     if (height > 0) {
                         this.currentStreamInfo = { ...this.currentStreamInfo, height };
@@ -1904,7 +1909,7 @@ class VideoPlayer {
         this.hls.attachMedia(this.video);
 
         this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (this._playId !== playId) return;
+            if (!this.isCurrentHlsEvent(playId, activeHls)) return;
             if (!this.currentSessionId && this.playbackQuality !== 'auto') {
                 this.applyAdaptiveQuality(this.playbackQuality);
             }
@@ -1915,6 +1920,7 @@ class VideoPlayer {
         });
 
         this.hls.on(Hls.Events.LEVEL_SWITCHED, (event, data) => {
+            if (!this.isCurrentHlsEvent(playId, activeHls)) return;
             const height = Number(this.hls?.levels?.[data.level]?.height) || 0;
             if (height > 0) {
                 this.currentStreamInfo = { ...this.currentStreamInfo, height };
