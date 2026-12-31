@@ -226,3 +226,22 @@ run().catch(error => {
  }finally{await fs.rm(dir,{recursive:true,force:true});}
  console.log('Enhanced download integrity tests passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+(async()=>{
+ const assert=require('node:assert/strict');const {createStaging}=require('../server/services/enhancedUpdateStaging');
+ const build='aaaaaaaaaaaa';let resolveDiscovery,resolveStage,progress;
+ const staging=createStaging({platform:'win32',discover:()=>new Promise(r=>resolveDiscovery=r),stage:(_b,_d,o)=>{progress=o.onProgress;return new Promise(r=>resolveStage=r);}});
+ await assert.rejects(staging.start({build}),/confirmation/);
+ const first=staging.start({build,confirm:true});
+ await assert.rejects(staging.start({build,confirm:true}),/already/);
+ resolveDiscovery({build,state:'update-available',updateAvailable:true});await first;
+ await new Promise(r=>setImmediate(r));progress(123);assert.equal(staging.status().bytes,123);
+ await assert.rejects(staging.start({build,confirm:true}),/already/);
+ resolveStage({size:456,sha256:'a'.repeat(64),path:'private'});await new Promise(r=>setImmediate(r));
+ assert.equal(staging.status().state,'verified');assert.equal(staging.status().path,undefined);
+ assert.throws(()=>staging.confirmUpgrade({id:staging.status().id,confirm:true}),/authenticity/);
+ assert.equal(staging.status().executionEnabled,false);
+ const stale=createStaging({platform:'win32',discover:async()=>({build,state:'update-available',updateAvailable:true,stale:true})});
+ await assert.rejects(stale.start({build,confirm:true}),/eligible/);
+ console.log('Update staging concurrency and confirmation tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
