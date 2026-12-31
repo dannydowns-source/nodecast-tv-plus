@@ -132,6 +132,18 @@ pkg-config --static --cflags --libs x265 | tee "$out/evidence/x265-pkg-config.tx
 for name in ffmpeg ffprobe; do
   "$triple-objdump" -p "$out/media/$name.exe" | grep 'DLL Name:' > "$out/evidence/$name-imports.txt"
 done
+# Preserve runtime package copyright and source-version evidence for review.
+mkdir -p "$out/evidence/runtime-licenses"
+for package in gcc-mingw-w64-x86-64-posix-runtime mingw-w64-x86-64-dev mingw-w64-common; do
+  test -s "/usr/share/doc/$package/copyright"
+  cp -L "/usr/share/doc/$package/copyright" "$out/evidence/runtime-licenses/$package.txt"
+done
+for library in libgcc.a libstdc++.a libwinpthread.a; do
+  archive="$("$CXX" -print-file-name="$library")"
+  test -f "$archive"
+  printf '%s\n' "$archive" >> "$out/evidence/runtime-archives.txt"
+  sha256sum "$archive" >> "$out/evidence/runtime-archives.sha256"
+done
 cp "$work/ffmpeg/COPYING.GPLv3" "$out/media/LICENSE.txt"
 cp "$work/ffmpeg/LICENSE.md" "$out/media/FFmpeg-LICENSE.md"
 cp "$work/x264/COPYING" "$out/media/x264-COPYING.txt"
