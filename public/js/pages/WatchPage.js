@@ -617,7 +617,7 @@ class WatchPage {
                     seekOffset
                 })
             });
-            if (!res.ok) throw new Error('Failed to start session');
+            if (!res.ok) { const error = new Error('Session HTTP '+res.status); error.status=res.status; throw error; }
             const session = await res.json();
             if (this._diagnosticPlayId !== playId) {
                 await fetch(NodeCastUrl.resolve(`/api/transcode/${session.sessionId}`), {
@@ -1188,7 +1188,8 @@ class WatchPage {
         }
         if (state.stage >= 2) {
             this.cancelStartupRecovery();
-            this.updateTranscodeStatus('warning','Playback could not start · Try again');
+            this.updateTranscodeStatus('warning','Playback could not start · '+(state.failure || 'No playable video received'));
+            void this.stopTranscodeSession();
             this.hideLoading();
             return;
         }
@@ -1207,7 +1208,10 @@ class WatchPage {
             this.showLoading();
             this.updateTranscodeStatus('transcoding',next===1?'Recovering · Compatible HLS':'Recovering · Video transcode');
             const playlist = await this.startTranscodeSession(state.url,{
-                videoMode:next===1?'copy':'encode', forceAudioTranscode:true, seekOffset:offset
+                videoMode:next===1?'copy':'encode', forceAudioTranscode:true, seekOffset:offset,
+                videoCodec:this.currentStreamInfo?.video, audioCodec:this.currentStreamInfo?.audio,
+                audioChannels:this.currentStreamInfo?.audioChannels, videoHeight:Number(this.currentStreamInfo?.height)||undefined,
+                recoverySoftware:next===2
             },state.playId);
             if (!active()) {
                 if (this._diagnosticPlayId === state.playId) await this.stopTranscodeSession();
@@ -1218,6 +1222,7 @@ class WatchPage {
         } catch (error) {
             if (!active()) return;
             state.stage = next;
+            state.failure = error?.status ? 'Transcode HTTP '+error.status : 'Session startup failed';
             void this.recoverStartup(state);
         }
     }
