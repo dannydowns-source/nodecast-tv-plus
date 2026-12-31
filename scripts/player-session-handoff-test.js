@@ -100,8 +100,11 @@ async function run() {
     buffered.settings = buffered.getDefaultSettings();
     assert.equal(buffered.getLiveBufferSeconds(), 15);
     let configured, recoveryOptions;
-    context.Hls = class { constructor(config) { configured = config; } };
-    context.Hls.Events = {};
+    context.Hls = class {
+        constructor(config) { configured = config; this.config = config; this.listeners = new Map(); }
+        on(event, handler) { this.listeners.set(event, handler); }
+    };
+    context.Hls.Events = { LEVEL_SWITCHING: 'level-switching' };
     context.HlsAudioRecovery = class {
         constructor(_hls, _video, _events, _current, options) { recoveryOptions = options; }
         dispose() {}
@@ -115,6 +118,8 @@ async function run() {
     assert.equal(configured.maxLiveSyncPlaybackRate, 1);
     assert.equal(recoveryOptions.recoverOnDiscontinuity, false);
     assert.equal(recoveryOptions.enableStallRecovery, true);
+    assert.equal(recoveryOptions.monitorLiveProgress, false);
+    assert.equal(buffered.hls.listeners.size, 0);
     assert.equal(Object.hasOwn(buffered.settingsForSave(), 'liveBufferSeconds'), false,
         'Volume autosaves in another tab must not overwrite the separately saved buffer.');
     buffered.settings.liveBufferSeconds = 30;
@@ -123,6 +128,8 @@ async function run() {
     assert.equal(configured.liveMaxLatencyDuration, 60);
     assert.equal(configured.maxBufferLength, 40);
     assert.equal(recoveryOptions.recoverOnDiscontinuity, true);
+    assert.equal(recoveryOptions.monitorLiveProgress, true);
+    assert.equal(typeof buffered.hls.listeners.get(context.Hls.Events.LEVEL_SWITCHING), 'function');
     buffered.settings.liveBufferSeconds = -100;
     assert.equal(buffered.getLiveBufferSeconds(), 15);
     buffered.createActiveHls(1, false, true);
@@ -130,6 +137,8 @@ async function run() {
     assert.equal(configured.startPosition, 0);
     assert.equal(configured.liveMaxLatencyDurationCount, Infinity);
     assert.equal(recoveryOptions.enableStallRecovery, false);
+    assert.equal(recoveryOptions.monitorLiveProgress, false);
+    assert.equal(buffered.hls.listeners.size, 0);
 
     // Exercise the Settings page's real change handler, including rollback
     // when the authenticated persistence request fails.
