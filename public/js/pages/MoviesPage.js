@@ -304,6 +304,9 @@ class MoviesPage {
         batch.forEach(movie => {
             const card = document.createElement('div');
             card.className = 'movie-card';
+            card.tabIndex = 0;
+            card.setAttribute('data-remote-card','');
+            card.setAttribute('aria-label', String(movie.name || 'Open details'));
             card.dataset.movieId = movie.stream_id;
             card.dataset.sourceId = movie.sourceId;
 
