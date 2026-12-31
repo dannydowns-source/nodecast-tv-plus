@@ -654,6 +654,40 @@ router.post('/epg/:sourceId/channels', auth.requireAdmin, async (req, res) => {
  * This handles CORS for streams that don't allow cross-origin
  * Supports HTTP Range requests for video seeking
  */
+// Native progressive VOD: resolve credentials only on the server.
+router.get('/native-vod/:sourceId/:kind/:itemId', proxySafetyHeaders, async (req,res)=>{
+    const controller=new AbortController();
+    res.once('close',()=>controller.abort());
+    try {
+        const {sourceId,kind,itemId}=req.params;
+        if(!/^\d+$/.test(sourceId)||!/^\d+$/.test(itemId)||!['movie','series'].includes(kind))return res.status(400).end();
+        const source=await sources.getById(Number(sourceId));
+        if(!source?.enabled||source.type!=='xtream'||source.contentVisibility?.[kind==='movie'?'movies':'series']===false)return res.status(404).end();
+        const visible=getStreamsFromDb(Number(sourceId),kind);
+        let item;
+        if(kind==='movie')item=visible.find(row=>String(row.stream_id)===itemId);
+        else {
+            const seriesId=String(req.query.seriesId||'');
+            if(!/^\d+$/.test(seriesId)||!visible.some(row=>String(row.series_id)===seriesId))return res.status(404).end();
+            const info=await xtreamApi.createFromSource(source).getSeriesInfo(seriesId);
+            item=Object.values(info.episodes||{}).flat().find(row=>String(row.id)===itemId);
+        }
+        if(!item)return res.status(404).end();
+        const ext=String(item.container_extension||'mp4').toLowerCase();
+        if(!['mp4','mkv','avi','ts','webm','mov','m4v'].includes(ext))return res.status(415).end();
+        const url=source.url.replace(/\/$/,'')+'/'+kind+'/'+encodeURIComponent(source.username)+'/'+encodeURIComponent(source.password)+'/'+itemId+'.'+ext;
+        const range=req.get('range');
+        if(range&&!/^bytes=\d*-\d*$/.test(range))return res.status(416).end();
+        const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:{'Accept-Encoding':'identity',...(range?{Range:range}:{})}},{allowPrivateHosts:await configuredSourceUrls()});
+        if(!upstream.ok||!upstream.body){await upstream.body?.cancel();return res.status(upstream.status===416?416:502).end();}
+        const type=upstream.headers.get('content-type')||'';
+        if(!/^(video\/|application\/octet-stream)/i.test(type)){await upstream.body.cancel();return res.status(502).end();}
+        res.status(upstream.status).set({'Cache-Control':'no-store','Content-Type':streamResponseType(type),'X-Content-Type-Options':'nosniff'});
+        for(const key of ['content-range','content-length','accept-ranges']){const value=upstream.headers.get(key);if(value)res.set(key,value);}
+        await pipeline(upstream.body,res);
+    }catch{if(!res.headersSent)res.status(502).json({error:'VOD unavailable'});else res.destroy();}
+});
+
 router.get('/stream', proxySafetyHeaders, async (req, res) => {
     const maxRetries = 2;
     let lastError = null;
