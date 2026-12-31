@@ -10,7 +10,9 @@ import android.net.Uri;
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import okhttp3.OkHttpClient;
+import java.io.IOException;
 import androidx.media3.ui.PlayerView;
 import org.json.*;
 import java.util.*;
@@ -66,6 +68,11 @@ public final class MainActivity extends Activity {
         button(controls,"Favourites",()->work(()->{JSONArray rows=client.favorites();ui(()->showRows(rows,null,true,false));}));
         ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout playback=new LinearLayout(this);root.addView(playback);
+        button(playback,"Pause / Play",()->{if(player!=null){if(player.isPlaying())player.pause();else player.play();}});
+        button(playback,"-30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable())player.seekTo(Math.max(0,player.getCurrentPosition()-30000));});
+        button(playback,"+30 sec",()->{if(player!=null&&player.isCurrentMediaItemSeekable()){long end=player.getDuration();if(end>0)player.seekTo(Math.min(end,player.getCurrentPosition()+30000));}});
+        button(playback,"Go Live",()->{if(player!=null){player.seekToDefaultPosition();player.play();}});
         video=new PlayerView(this);root.addView(video,new LinearLayout.LayoutParams(-1,0,2));
         for(int i=0;i<sources.length();i++){
             JSONObject s=sources.optJSONObject(i);if(s==null||!s.optBoolean("enabled",true))continue;
@@ -110,8 +117,15 @@ public final class MainActivity extends Activity {
             if(!ready){detach();throw new IllegalStateException("Timeshift buffer did not become ready");}
             ui(()->{
                 if(player!=null)player.release();
-                DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(Collections.singletonMap("Cookie",cookie));
+                OkHttpClient transport=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                    .addInterceptor(chain->{
+                        try{
+                            java.net.URI target=client.resolve(chain.request().url().toString());
+                            String scoped=client.cookieHeader(target);
+                            return chain.proceed(chain.request().newBuilder().removeHeader("Cookie").header("Cookie",scoped).build());
+                        }catch(Exception error){throw new IOException("Media request rejected",error);}
+                    }).build();
+                OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(transport);
                 player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
                 video.setPlayer(player);
                 player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType("application/x-mpegURL").build());
