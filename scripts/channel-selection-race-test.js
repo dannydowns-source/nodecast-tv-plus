@@ -1,0 +1,13 @@
+const fs=require('node:fs');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../public/js/components/ChannelList.js'),'utf8');
+const methods=source.slice(source.indexOf('    async playChannelRecord('),source.indexOf('    async resolveRememberedChannel('));
+(async()=>{const pending={},played=[];
+const window={app:{player:{play:async c=>played.push(c.id)},multiview:{close(){}},rememberLastLiveChannel(){}}};
+const API={proxy:{xtream:{getStreamUrl:(_s,id)=>new Promise(resolve=>pending[id]=resolve)}}};
+const C=new Function('window','API','return class {'+methods+' syncPlayingChannelSelection(){} }')(window,API);
+const c=new C();const row=id=>({id,streamId:id,sourceId:1,sourceType:'xtream'});
+const a=c.playChannelRecord(row('a')),b=c.playChannelRecord(row('b'));pending.b({url:'b'});await b;pending.a({url:'a'});await a;if(played.join()!=='b')throw Error('stale request');
+const d=c.playChannelRecord(row('d'));await c.playChannelRecord(row('x'),{fallbackGuard:()=>false});pending.d({url:'d'});await d;if(played.join()!=='b,d')throw Error('guard invalidated manual request');
+let eligible=true;const e=c.playChannelRecord(row('e'),{fallbackGuard:()=>eligible});eligible=false;pending.e({url:'e'});await e;if(played.join()!=='b,d')throw Error('guard changed');
+console.log('Channel selection race checks passed.');
+})().catch(error=>{console.error(error);process.exitCode=1;});
