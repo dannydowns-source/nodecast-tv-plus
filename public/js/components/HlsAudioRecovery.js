@@ -215,6 +215,7 @@ class HlsAudioRecovery {
         };
         const rejected = error => {
             if (this.pendingResume !== pending) return;
+            pending.inFlight = false;
             // Do not circumvent an explicit browser autoplay refusal.
             if (!this.active() || this.video.ended || error?.name === 'NotAllowedError' || pending.attempts >= 3) {
                 this.cancelResume();
@@ -224,8 +225,9 @@ class HlsAudioRecovery {
             pending.timer = this.setTimer(attempt, this.video.readyState >= 3 ? 300 : 5000);
         };
         const attempt = () => {
-            if (this.pendingResume !== pending || !this.active() || this.video.ended) return;
+            if (this.pendingResume !== pending || !this.active() || this.video.ended || pending.inFlight) return;
             cleanup();
+            pending.inFlight = true;
             pending.attempts++;
             try {
                 Promise.resolve(this.video.play()).then(

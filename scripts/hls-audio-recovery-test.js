@@ -165,6 +165,27 @@ async function resumeAndStallRegressions() {
     assert.equal(f.video.playCalls, 2);
     assert.equal(f.video.paused, false, 'Unexpected detach-induced pause must resume when playable.');
 
+    // A timer callback may already be queued when canplay starts a retry.
+    // Neither callback may issue a second play() while the first is pending.
+    const racing = fixture();
+    let rejectPlay, resolvePlay, queuedRetry;
+    racing.recovery.setTimer = (action) => { queuedRetry = action; return 1; };
+    racing.recovery.clearTimer = () => {};
+    racing.video.play = function () {
+        this.playCalls++;
+        return new Promise((resolve, reject) => { resolvePlay = resolve; rejectPlay = reject; });
+    };
+    racing.recovery.resumePlayback();
+    rejectPlay(Object.assign(new Error('Not ready'), {name:'AbortError'}));
+    await Promise.resolve();
+    const staleRetry = queuedRetry;
+    racing.video.dispatchEvent(new Event('canplay'));
+    staleRetry();
+    assert.equal(racing.video.playCalls, 2, 'Queued timer must not duplicate an in-flight canplay retry.');
+    resolvePlay();
+    await Promise.resolve();
+    assert.equal(racing.recovery.pendingResume, null);
+
     const paused = fixture();
     paused.video.play = async function () { this.playCalls++; throw Object.assign(new Error('Not ready'), {name:'AbortError'}); };
     paused.mediaError(true);
