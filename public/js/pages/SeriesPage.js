@@ -466,7 +466,7 @@ class SeriesPage {
                 this.updateEpisodeCard(ep,SeriesMetadata.episode(original,series.name));
                 ep.addEventListener('click', () => this.playEpisode(ep));
                 const toggle=document.createElement('button'); toggle.type='button';toggle.className='btn btn-secondary watch-toggle';toggle.textContent='Toggle watched';ep.after(toggle);
-                toggle.onclick=async()=>{try{await WatchProgress.toggle(watchProgress,{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},{title:series.name});ep.querySelector('.watch-progress').innerHTML=WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.dataset.episodeId)));this.updateSeasonWatchedCounts();}catch{alert('Unable to update watched status');}};
+                toggle.onclick=async()=>{try{await WatchProgress.toggle(watchProgress,{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},{title:series.name,year:series.year,season:ep.closest('.season-group')?.querySelector('.season-name')?.textContent.match(/Season (\d+)/)?.[1],episode:ep.querySelector('.episode-number')?.textContent.replace('E','')});ep.querySelector('.watch-progress').innerHTML=WatchProgress.render(watchProgress.get(WatchProgress.key(series.sourceId,'episode',ep.dataset.episodeId)));this.updateSeasonWatchedCounts();}catch{alert('Unable to update watched status');}};
             });
             this.updateSeasonWatchedCounts();
             this.enrichSeriesDetails(series,info,request).catch(err => console.warn('[Series] Metadata enrichment unavailable',err?.name));
