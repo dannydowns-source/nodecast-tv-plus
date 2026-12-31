@@ -1500,7 +1500,8 @@ class WatchPage {
         // Stop history tracking and save final progress
         this.stopHistoryTracking();
         if (saveHistory) {
-            this.saveProgress();
+            this.sendTraktEvent('stop');
+            this.saveProgress({allowPaused:true});
         }
 
         // Cleanup transcode session if exists. Disable window loading before
