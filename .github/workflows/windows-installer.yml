@@ -1,0 +1,25 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'enhanced-v*'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NodeCastEnhanced-Windows
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
