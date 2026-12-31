@@ -42,8 +42,8 @@ class TimeshiftControls {
         return channel?.type !== 'archive' && channel?.sourceId != null && channel?.streamId != null && String(channel.streamId) !== '';
     }
 
-    async start(channel, onFailure) {
-        this.stop();
+    async start(channel, onFailure, options = {}) {
+        await this.stopForHandoff();
         let settle;
         let timeout;
         let settled = false;
@@ -78,17 +78,31 @@ class TimeshiftControls {
         this.status = { state: 'warming_up' };
         this.render();
         timeout = setTimeout(() => finish(null), this.warmupMs);
-        void client.attach(channel.sourceId, channel.streamId).catch(() => finish(null));
+        void client.attach(channel.sourceId, channel.streamId, options).catch(() => finish(null));
         const url = await warmup;
         if (this.client !== client) return null;
         this.cancelWarmup = null;
         if (!url) {
-            this.stop();
+            await this.stopForHandoff();
             return null;
         }
         this.ready = true;
         this.render();
         return url;
+    }
+
+    async stopForHandoff() {
+        const client = this.client;
+        if (client) {
+            this.client = null;
+            this.cancelWarmup?.();
+            this.cancelWarmup = null;
+            this.ready = false;
+            this.status = null;
+            this.handoff = client.closeForHandoff();
+            this.render();
+        }
+        if (this.handoff) await this.handoff;
     }
 
     stop() {

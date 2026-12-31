@@ -1238,7 +1238,7 @@ class VideoPlayer {
         xtreamFormatFallbackAttempted = false,
         xtreamFallbackFormat = null,
         startupPlayback = false,
-        timeshift = false,
+        timeshift = true,
         variantFallback = false,
         hevcDirectAttempted = false
     } = {}) {
@@ -1248,7 +1248,8 @@ class VideoPlayer {
             this.variantFallbackPending = null;
         }
         this.finishBrowserPlayback('browser_replaced');
-        this.timeshiftControls?.stop();
+        const dvrHandoff = this.timeshiftControls?.stopForHandoff();
+        dvrHandoff?.catch(() => {});
         const playId = ++this._playId;
         this._startupPlaybackId = startupPlayback ? playId : null;
         const previousPendingRequest = this._pendingConnectionRequest;
@@ -1269,6 +1270,8 @@ class VideoPlayer {
         }
 
         try {
+            await dvrHandoff;
+            if (this._playId !== playId) return;
             // Wait for an aborted probe/session request to settle before opening
             // another provider connection.
             if (previousPendingRequest) {
@@ -1328,8 +1331,7 @@ class VideoPlayer {
             if (timeshift && this.timeshiftControls && window.TimeshiftControls.supports(channel)) {
                 const onFailure = () => {
                     if (this._playId !== playId || !this.timeshiftControls?.client) return;
-                    this.timeshiftControls.stop();
-                    void this.play(channel, streamUrl).then(() => {
+                    void this.play(channel, streamUrl, { timeshift: false }).then(() => {
                         if (this.currentChannel === channel && !this.timeshiftControls?.client) {
                             this.updateTranscodeStatus('warning', 'DVR unavailable — using live playback');
                         }
