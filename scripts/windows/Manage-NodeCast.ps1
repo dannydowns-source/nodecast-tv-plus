@@ -38,7 +38,14 @@ $tray.Visible=$true
 $timer=New-Object System.Windows.Forms.Timer
 $timer.Interval=10000
 $timer.add_Tick({
- try{$r=Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2; $status.Text="HTTP responding ($($r.StatusCode))"}
+ try{
+ $probe=Join-Path $PSScriptRoot 'Test-NodeCastHealth.js'
+ $argsList=@($probe,[string]$config.port)
+ if($config.tlsCert){$argsList+=$config.tlsCert}
+ & $config.node @argsList
+ if($LASTEXITCODE -ne 0){throw 'Probe failed'}
+ $status.Text='Server responding'
+ }
  catch{$status.Text='Server not responding'}
 })
 $timer.Start()
