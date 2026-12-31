@@ -45,6 +45,7 @@ final class NodeCastClient {
             int code=connection.getResponseCode();
             cookies.put(uri,connection.getHeaderFields());
             if(code<200||code>=300)throw new IOException("Server returned HTTP "+code);
+            if(code==204)return new JSONObject();
             try(InputStream in=connection.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[8192];int n;
                 while((n=in.read(buffer))!=-1){if(out.size()+n>8*1024*1024)throw new IOException("Response too large");out.write(buffer,0,n);}
