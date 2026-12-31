@@ -120,3 +120,14 @@ assert.equal(variants.sharedEpg(preferenceRows[2].sourceChannel,preferenceRows.m
 assert.equal(variants.sharedEpg(preferenceRows[2].sourceChannel,preferenceRows.map(r=>r.sourceChannel),c=>c.id==='1'?{...programme,title:'Different'}:{...programme,description:''}).description,'');
 assert.equal(variants.preferences(storage)[variants.key(preferenceRows[2].sourceChannel)],'2');
 console.log('Alternative stream and shared EPG tests passed.');
+
+const manualRows = [{sourceChannel:{...makeRow('Station HD').sourceChannel,id:'manual-a'}},{sourceChannel:{...makeRow('Station Alternate').sourceChannel,id:'manual-b'}}];
+assert.equal(variants.setRule(manualRows[1].sourceChannel,manualRows[0].sourceChannel,storage),true);
+assert.equal(variants.group(manualRows,{},variants.rules(storage)).length,1);
+assert.equal(variants.group(manualRows.map(r=>({sourceChannel:{...r.sourceChannel}})),{},variants.rules(storage)).length,1);
+assert.equal(variants.setRule(manualRows[1].sourceChannel,null,storage),true);
+assert.equal(variants.group(manualRows,{},variants.rules(storage)).length,2);
+assert.equal(variants.setRule(manualRows[1].sourceChannel,{...manualRows[0].sourceChannel,sourceId:99},storage),false);
+variants.clearRule(manualRows[1].sourceChannel,storage);
+assert.equal(variants.rules(storage)[variants.recordId(manualRows[1].sourceChannel)],undefined);
+console.log('Manual grouping persistence tests passed.');
