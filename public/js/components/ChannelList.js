@@ -15,6 +15,7 @@ class ChannelList {
         this.contextMenu = document.getElementById('context-menu');
 
         this.channels = [];
+        document.getElementById('live-group-variants')?.addEventListener('change', () => this.render());
         this.groups = [];
         this.hiddenItems = new Set(); // Set<"type:sourceId:itemId">
         this.collapsedGroups = new Set(); // Track collapsed groups
