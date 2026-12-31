@@ -1211,7 +1211,8 @@ class VideoPlayer {
         const next = ChannelVariants.alternatives(channel, catalogue, this.variantAttempted)[0];
         if (!next) { this.recordVariantFallback('no_alternative'); return; }
         this.variantAttempted.add(String(next.id));
-        this.variantFallbackPending = true;
+        const pending = {};
+        this.variantFallbackPending = pending;
         this.recordVariantFallback('requested');
         try {
             await list.playChannelRecord(next, { variantFallback: true, throwOnError: true, fallbackGuard: eligible });
@@ -1220,7 +1221,7 @@ class VideoPlayer {
             this.recordVariantFallback('failed');
             console.warn('[Player] Alternative stream failed');
         } finally {
-            this.variantFallbackPending = false;
+            if (this.variantFallbackPending === pending) this.variantFallbackPending = null;
         }
     }
 
@@ -1237,7 +1238,11 @@ class VideoPlayer {
         variantFallback = false,
         hevcDirectAttempted = false
     } = {}) {
-        if (!variantFallback) { this.variantFallbackKey = null; this.variantAttempted = new Set(); }
+        if (!variantFallback) {
+            this.variantFallbackKey = null;
+            this.variantAttempted = new Set();
+            this.variantFallbackPending = null;
+        }
         this.finishBrowserPlayback('browser_replaced');
         this.timeshiftControls?.stop();
         const playId = ++this._playId;
