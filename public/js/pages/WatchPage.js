@@ -280,14 +280,16 @@ class WatchPage {
             this.scheduleSelectedSubtitleRestore();
         });
         this.video?.addEventListener('playing', () => {
+            this.sendTraktEvent('start');
             this.recordBrowserPlaybackStarted(this._diagnosticPlayId);
         });
         this.video?.addEventListener('seeked', () => this.scheduleSelectedSubtitleRestore());
         this.video?.addEventListener('pause', () => {
+            if (!this.startupRecovery?.switching) this.sendTraktEvent('pause');
             if (!this.startupRecovery?.switching && !this.video.error && this.video.currentTime > 0.5) this.cancelStartupRecovery();
             this.onPause();
         });
-        this.video?.addEventListener('ended', () => this.onEnded());
+        this.video?.addEventListener('ended', () => {this.sendTraktEvent('stop');this.onEnded();});
         this.video?.addEventListener('error', (e) => {
             this.onError(e);
             this.reportBrowserPlaybackEvent('browser_playback_failed', 'media_error', this._diagnosticPlayId);
@@ -3241,6 +3243,13 @@ class WatchPage {
         }
     }
 
+    sendTraktEvent(action){
+        const c=this.content,duration=this.getPlaybackDuration();
+        if(!c||!['movie','series'].includes(c.type)||!(duration>0))return;
+        const progress=Math.max(0,Math.min(100,this.getCurrentPlaybackTime()/duration*100));
+        void window.API.request('POST','/trakt/event',{action,progress,item:{type:c.type==='movie'?'movie':'episode',title:c.title,year:c.year,season:this.currentSeason,episode:this.currentEpisode}}).catch(()=>{});
+    }
+
     async saveProgress({ allowPaused = false, progressOverride = null } = {}) {
         if (!this.content || !this.video || (!allowPaused && this.video.paused)) return;
 
@@ -3265,7 +3274,8 @@ class WatchPage {
                 // Series-specific fields for next episode functionality
                 seriesId: this.content.seriesId || null,
                 currentSeason: this.currentSeason || null,
-                currentEpisode: this.currentEpisode || null
+                currentEpisode: this.currentEpisode || null,
+                year: this.content.year
             };
 
             await window.API.request('POST', '/history', {
