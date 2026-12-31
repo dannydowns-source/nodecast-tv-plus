@@ -32,6 +32,8 @@ public final class MainActivity extends Activity {
     private TextView programmeDetails;
     private String source,cursor;
     private boolean busy,closed;
+    private String profile,activeVod,activeTitle;
+    private final Runnable checkpoint=new Runnable(){public void run(){savePosition();handler.postDelayed(this,10000);}};
     private final Runnable heartbeat=new Runnable(){public void run(){
         if(closed)return;
         work(()->{if(lease!=null)client.request("GET",lease.getString("statusUrl"),null);});
@@ -64,13 +66,14 @@ public final class MainActivity extends Activity {
             work(()->{
                 NodeCastClient next=new NodeCastClient(url,pin);next.login(name,secret);
                 JSONArray sources=next.sources();client=next;
-                ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",pin).apply();showBrowser(sources);});
+                ui(()->{getPreferences(0).edit().putString("server",url).putString("fingerprint",pin).apply();profile=Uri.encode(url)+"|"+Uri.encode(pin.replace(":","").replace(" ","").toUpperCase(Locale.ROOT))+"|"+Uri.encode(name);showBrowser(sources);});
             });
         });server.requestFocus();
     }
     private void showBrowser(JSONArray sources){
         root.removeAllViews();root.addView(status);status.setText("Select a source or favourite");
         LinearLayout controls=new LinearLayout(this);root.addView(controls);
+        button(controls,"Continue watching",()->continueWatching());
         button(controls,"Recordings",()->loadRecordings());
         button(controls,"Favourites",()->work(()->{JSONArray rows=client.favorites();ui(()->showRows(rows,null,true,false));}));
         ScrollView scroll=new ScrollView(this);list=new LinearLayout(this);list.setOrientation(1);scroll.addView(list);
@@ -117,7 +120,7 @@ public final class MainActivity extends Activity {
                 for(int i=0;i<rows.length();i++){
                     JSONObject row=rows.optJSONObject(i);if(row==null)continue;
                     String id=row.optString(series?"series_id":"stream_id");
-                    button(list,row.optString("name"),()->{if(series)episodes(sid,id,category);else playVod(sid,"movie",id,null);});
+                    button(list,row.optString("name"),()->{if(series)episodes(sid,id,category);else playVod(sid,"movie",id,null,row.optString("name"));});
                 }
                 list.getChildAt(0).requestFocus();
             });
@@ -136,21 +139,50 @@ public final class MainActivity extends Activity {
                     JSONArray rows=seasons.optJSONArray(season);if(rows==null)continue;
                     for(int i=0;i<rows.length();i++){
                         JSONObject row=rows.optJSONObject(i);if(row==null)continue;
-                        button(list,"S"+season+" E"+row.optString("episode_num")+" "+row.optString("title"),()->playVod(sid,"series",row.optString("id"),seriesId));
+                        button(list,"S"+season+" E"+row.optString("episode_num")+" "+row.optString("title"),()->playVod(sid,"series",row.optString("id"),seriesId,row.optString("title")));
                     }
                 }
                 list.getChildAt(0).requestFocus();
             });
         });
     }
-    private void playVod(String sid,String kind,String id,String seriesId){
+    private void playVod(String sid,String kind,String id,String seriesId,String title){
         work(()->{
             detach();
             String path="api/proxy/native-vod/"+Uri.encode(sid)+"/"+kind+"/"+Uri.encode(id);
             if(seriesId!=null)path+="?seriesId="+Uri.encode(seriesId);
-            playSession(new JSONObject().put("playlistUrl",path).put("vod",true),null,id,false);
+            playSession(new JSONObject().put("playlistUrl",path).put("vod",true).put("title",title),null,id,false);
         });
     }
+    private android.content.SharedPreferences history(){return getSharedPreferences("vod-history",MODE_PRIVATE);}
+    private void savePosition(){
+        if(activeVod==null||player==null||player.getPlaybackState()==androidx.media3.common.Player.STATE_IDLE)return;
+        long position=player.getCurrentPosition(),duration=player.getDuration();
+        if(duration<=0)return;
+        String key=profile+"|"+activeVod;
+        if(player.getPlaybackState()==androidx.media3.common.Player.STATE_ENDED||duration-position<30000){history().edit().remove(key).apply();return;}
+        if(position<5000)return;
+        try{history().edit().putString(key,new JSONObject().put("position",position).put("title",activeTitle).put("updated",System.currentTimeMillis()).toString()).apply();}catch(JSONException ignored){}
+    }
+    private void continueWatching(){
+        savePosition();list.removeAllViews();status.setText("Continue watching");
+        String prefix=profile+"|";
+        ArrayList<Map.Entry<String,?>> entries=new ArrayList<>(history().getAll().entrySet());
+        entries.sort((a,b)->Long.compare(updated(b.getValue()),updated(a.getValue())));
+        for(Map.Entry<String,?> entry:entries){
+            if(!entry.getKey().startsWith(prefix))continue;
+            String path=entry.getKey().substring(prefix.length());
+            if(!path.matches("api/proxy/native-vod/[0-9]+/(movie|series)/[0-9]+(\\?seriesId=[0-9]+)?"))continue;
+            try{
+                JSONObject row=new JSONObject(String.valueOf(entry.getValue()));
+                button(list,row.optString("title")+" — "+row.optLong("position")/60000+" min",()->work(()->{
+                    detach();playSession(new JSONObject().put("playlistUrl",path).put("vod",true).put("title",row.optString("title")),null,row.optString("title"),false);
+                }));
+            }catch(JSONException ignored){}
+        }
+        if(list.getChildCount()>0)list.getChildAt(0).requestFocus();
+    }
+    private long updated(Object value){try{return new JSONObject(String.valueOf(value)).optLong("updated");}catch(Exception e){return 0;}}
     private void loadRecordings(){
         work(()->{
             JSONArray rows=(JSONArray)client.request("GET","api/recordings",null);
@@ -251,7 +283,10 @@ public final class MainActivity extends Activity {
         java.net.URI uri=client.resolve(session.getString("playlistUrl"));
         ui(()->{
                 tunedSource=sid;tunedItem=item;
+                savePosition();handler.removeCallbacks(checkpoint);
                 if(player!=null)player.release();
+                activeVod=session.optBoolean("vod")?session.optString("playlistUrl"):null;
+                activeTitle=session.optString("title",item);
                 OkHttpClient transport=client.mediaTransport()
                     .addInterceptor(chain->{
                         try{
@@ -264,6 +299,10 @@ public final class MainActivity extends Activity {
                 player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
                 video.setPlayer(player);
                 player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(uri.toString())).setMimeType(session.optBoolean("vod")?null:session.optBoolean("recording")?"video/mp2t":"application/x-mpegURL").build());
+                if(activeVod!=null){
+                    try{long position=new JSONObject(history().getString(profile+"|"+activeVod,"{}")).optLong("position");if(position>0)player.seekTo(position);}catch(JSONException ignored){}
+                    handler.postDelayed(checkpoint,10000);
+                }
                 player.prepare();player.play();video.requestFocus();status.setText((archive?"Replay: ":"Playing ")+item);
                 handler.removeCallbacks(heartbeat);handler.postDelayed(heartbeat,30000);
         });
@@ -273,7 +312,7 @@ public final class MainActivity extends Activity {
         if(old!=null){if(old.has("stopUrl"))client.request("POST",old.getString("stopUrl"),null);else client.request("POST",old.getString("detachUrl"),new JSONObject().put("viewerLeaseId",old.getString("viewerLeaseId")));}
     }
     @Override protected void onStop(){
-        handler.removeCallbacks(heartbeat);
+        handler.removeCallbacks(heartbeat);handler.removeCallbacks(checkpoint);savePosition();
         if(player!=null){video.setPlayer(null);player.release();player=null;}
         worker.execute(()->{try{detach();}catch(Exception ignored){}});
         super.onStop();
