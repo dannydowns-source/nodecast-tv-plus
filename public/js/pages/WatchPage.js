@@ -291,6 +291,7 @@ class WatchPage {
         this.video?.addEventListener('error', (e) => {
             this.onError(e);
             this.reportBrowserPlaybackEvent('browser_playback_failed', 'media_error', this._diagnosticPlayId);
+            this.recoverDirectMediaError();
         });
         this.video?.addEventListener('waiting', () => this.showLoading());
         this.video?.addEventListener('canplay', () => {
@@ -1180,8 +1181,16 @@ class WatchPage {
         state.timer = setTimeout(() => void this.recoverStartup(state), stage === 0 ? 10000 : 45000);
     }
 
+    recoverDirectMediaError() {
+        const state = this.startupRecovery;
+        if (!state || state.stage !== 0 || state.switching || state.playId !== this._diagnosticPlayId) return;
+        if (![2,3,4].includes(this.video?.error?.code)) return;
+        clearTimeout(state.timer);
+        void this.recoverStartup(state);
+    }
+
     async recoverStartup(state) {
-        if (this.startupRecovery !== state || this._diagnosticPlayId !== state.playId) return;
+        if (this.startupRecovery !== state || this._diagnosticPlayId !== state.playId || state.switching) return;
         if (Math.abs((Number(this.video.currentTime)||0)-state.start) > 0.5 && !this.video.error) {
             this.cancelStartupRecovery();
             return;
@@ -1196,6 +1205,8 @@ class WatchPage {
         const next = state.stage + 1;
         const offset = Math.max(0, this.getCurrentPlaybackTime(), Number(this.resumeTime)||0);
         const active = () => this.startupRecovery === state && this._diagnosticPlayId === state.playId;
+        state.switching = true;
+        clearTimeout(state.timer);
         try {
             await this.stopTranscodeSession();
             if (!active()) return;
@@ -1221,6 +1232,7 @@ class WatchPage {
             this.armStartupRecovery(state.url,state.playId,next);
         } catch (error) {
             if (!active()) return;
+            state.switching = false;
             state.stage = next;
             state.failure = error?.status ? 'Transcode HTTP '+error.status : 'Session startup failed';
             void this.recoverStartup(state);
