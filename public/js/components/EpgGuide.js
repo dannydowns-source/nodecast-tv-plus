@@ -994,12 +994,11 @@ class EpgGuide {
     initProgrammePanel() {
         const panel = document.createElement('section');
         panel.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:16px;background:var(--bg-secondary,#182230);border-radius:8px;margin-bottom:12px';
-        panel.innerHTML = '<div><h2 id="epg-selected-title"></h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden style="width:100%;accent-color:#a49aff"></progress></div><div><button type="button" class="btn btn-secondary" id="epg-tune-selected" disabled>Watch channel</button><button type="button" class="btn btn-secondary" id="epg-record-selected" disabled>Record now</button><button type="button" id="epg-replay" disabled>Watch replay</button><label>Archive offset (minutes) <input id="epg-offset" type="number" min="-1440" max="1440" value="0"></label><label>Archive days (0 = provider) <input id="epg-days" type="number" min="0" max="30" value="0"></label><p role="status" id="epg-selected-status"></p></div>';
+        panel.innerHTML = '<div><h2 id="epg-selected-title"></h2><p id="epg-selected-time"></p><p id="epg-selected-description"></p><progress id="epg-selected-progress" max="100" value="0" aria-label="Programme progress" hidden style="width:100%;accent-color:#a49aff"></progress></div><div><div id="epg-version-actions"></div><p role="status" id="epg-selected-status"></p></div>';
         panel.hidden = true;
         panel.style.display = 'none';
         this.container.before(panel);
         this.programmePanel = panel;
-        for(const id of ['epg-offset','epg-days']) {const input=panel.querySelector('#'+id);try{input.value=localStorage.getItem(id)||'0';input.addEventListener('change',()=>localStorage.setItem(id,input.value));}catch{}}
     }
     selectProgramme(prog, row) {
         const panel = this.programmePanel;
@@ -1043,43 +1042,14 @@ class EpgGuide {
                 select.value = '';
             };
             select.disabled = !airing;
-            panel.querySelector('#epg-tune-selected').after(select);
+            panel.querySelector('#epg-version-actions').append(select);
         }
         panel.querySelector('#epg-manage-variants')?.remove();
         const manage = document.createElement('button');
         manage.id = 'epg-manage-variants'; manage.textContent = 'Manage grouping';
         manage.onclick = () => ChannelVariants.manage(channel, this.allMatchedChannels.map(row=>row.sourceChannel), ()=>this.render());
-        panel.querySelector('#epg-tune-selected').after(manage);
-        const tune = panel.querySelector('#epg-tune-selected');
-        tune.disabled = false;
-        tune.onclick = () => this.playChannel(channel.id, channel.sourceId);
-        const replay=panel.querySelector('#epg-replay');
-        replay.disabled=!(stop<=now && this.archiveDays(channel) && start>=now-this.archiveDays(channel)*86400000);
-        replay.onclick=async()=>{
-            const archiveRequest = { startAt: start, endAt: stop, offsetMinutes: Number(panel.querySelector('#epg-offset').value) };
-            const days = Number(panel.querySelector('#epg-days').value);
-            if (days > 0) archiveRequest.days = days;
-            try {
-                window.app.navigateTo('live');
-                await window.app.player.play({
-                    ...channel, name: data.title + ' (Replay)', type: 'archive', archiveRequest
-                }, null, { throwOnError: true });
-            } catch { status.textContent = 'Replay could not start'; }
-        };
-        const record = panel.querySelector('#epg-record-selected');
-        record.textContent = start > now ? 'Schedule recording' : 'Record now';
-        record.disabled = !(stop > now && channel.streamId != null);
-        record.onclick = async () => {
-            record.disabled = true;
-            try {
-                const response = await fetch(NodeCastUrl.resolve('/api/recordings/'+(start>Date.now()?'schedule':'start')), {
-                    method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-                    body:JSON.stringify({sourceId:channel.sourceId,itemId:String(channel.streamId),title:data.title,startAt:start,endAt:stop,durationSeconds:Math.max(1,Math.ceil((stop-Date.now())/1000))})
-                });
-                if (!response.ok) throw new Error('Recording request failed');
-                status.textContent = start>Date.now()?'Recording scheduled':'Recording requested';
-            } catch(error) { status.textContent = error.message; record.disabled = false; }
-        };
+        panel.querySelector('#epg-version-actions').append(manage);
+
     }
 
     showProgramDetails(data) {
