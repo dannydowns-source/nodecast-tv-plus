@@ -503,6 +503,27 @@ router.get('/m3u/:sourceId', async (req, res) => {
 });
 
 // EPG
+// Bounded programme lookup for native clients, without returning provider URLs.
+router.get('/native-guide/:sourceId/:itemId', async (req,res)=>{
+    try {
+        const source=await sources.getById(req.params.sourceId);
+        if(!source?.enabled || source.contentVisibility?.live===false) return res.status(404).end();
+        const channel=catalogueService.getLiveChannel(source.id,req.params.itemId);
+        if(!channel) return res.status(404).end();
+        const id=channel.epg_channel_id;
+        if(!id) return res.json({programmes:[]});
+        const {getDb}=require('../db/sqlite');
+        const configured=await sources.getAll();
+        const allowed=configured.filter(s=>s.enabled&&(s.type==='epg'||String(s.id)===String(source.id))).map(s=>s.id);
+        if(!allowed.length)return res.json({programmes:[]});
+        const now=Date.now();
+        const rows=getDb().prepare(`SELECT start_time AS start, end_time AS stop,title,description FROM epg_programs
+            WHERE source_id IN (${allowed.map(()=>'?').join(',')}) AND channel_id=? AND end_time>? AND start_time<?
+            GROUP BY start_time,end_time,title ORDER BY start_time LIMIT 200`).all(...allowed,id,now-86400000,now+86400000);
+        res.set('Cache-Control','no-store').json({programmes:rows});
+    }catch{res.status(500).json({error:'Guide unavailable'});}
+});
+
 router.get('/epg/:sourceId', async (req, res) => {
     try {
         res.json(epgGuideData.getFullGuide(req.params.sourceId));
