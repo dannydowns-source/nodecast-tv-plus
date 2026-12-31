@@ -308,6 +308,7 @@ app.use('/api/subtitle', require('./routes/subtitle'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/history', require('./routes/history'));
 app.use('/api/trakt', require('./routes/trakt'));
+app.use('/api/opensubtitles', require('./routes/openSubtitles'));
 
 // Version endpoint
 app.get('/api/version', (req, res) => {
