@@ -308,6 +308,9 @@ class SeriesPage {
         batch.forEach(series => {
             const card = document.createElement('div');
             card.className = 'series-card';
+            card.tabIndex = 0;
+            card.setAttribute('data-remote-card','');
+            card.setAttribute('aria-label', String(series.name || 'Open details'));
             card.dataset.seriesId = series.series_id;
             card.dataset.sourceId = series.sourceId;
 
