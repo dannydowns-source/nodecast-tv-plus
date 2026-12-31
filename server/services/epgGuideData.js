@@ -4,7 +4,7 @@ const GUIDE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_PROGRAMME_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const NOW_PLAYING_SQL = `
-    SELECT channel_id AS channelId, start_time, end_time, title
+    SELECT channel_id AS channelId, start_time, end_time, title, description
     FROM epg_programs
     WHERE source_id = ?
       AND start_time >= ?
@@ -67,7 +67,8 @@ function getNowPlaying(sourceIdValue, now = Date.now()) {
         channelId: row.channelId,
         start: row.start_time,
         stop: row.end_time,
-        title: row.title
+        title: row.title,
+        description: row.description || ''
     }));
     const storedChannels = getStoredChannels(db, sourceId);
 
