@@ -1065,6 +1065,17 @@
 
           <!-- Manage Content Tab -->
           <div id="tab-content" class="tab-content">
+            <section id="tmdb-settings" class="settings-section">
+              <h3>TMDB Metadata</h3>
+              <p class="hint">Optional cast photographs and episode details from TMDB. Playback does not require this service.</p>
+              <label><input type="checkbox" id="tmdb-enabled"> Enable TMDB enrichment</label>
+              <label for="tmdb-token">API Read Access Token</label>
+              <input type="password" id="tmdb-token" autocomplete="off" placeholder="Paste API Read Access Token">
+              <button class="btn btn-secondary" id="tmdb-test">Test connection</button>
+              <button class="btn btn-primary" id="tmdb-save">Save settings</button>
+              <p id="tmdb-status" role="status"></p>
+              <p class="hint">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+            </section>
             <div class="content-browser">
               <div class="content-browser-header">
                 <div class="content-type-toggle">
@@ -1815,7 +1826,7 @@
   <script src="js/pages/SeriesPage.js?v=9"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=18"></script>
+  <script src="js/pages/Settings.js?v=19"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
