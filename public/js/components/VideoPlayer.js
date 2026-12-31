@@ -1121,6 +1121,25 @@ class VideoPlayer {
     /**
      * Play a channel
      */
+    async tryAlternativeStream(channel, playId) {
+        if (this._playId !== playId || this.currentChannel !== channel || channel.type === 'archive' || this.qualityChanging) return;
+        if (!document.getElementById('live-auto-variant-fallback')?.checked) return;
+        const list = window.app?.channelList;
+        if (!list || !window.ChannelVariants) return;
+        const catalogue = (list.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
+        const key = ChannelVariants.key(channel);
+        if (this.variantFallbackKey !== key) { this.variantFallbackKey = key; this.variantAttempted = new Set(); }
+        this.variantAttempted.add(String(channel.id));
+        const next = ChannelVariants.alternatives(channel, catalogue, this.variantAttempted)[0];
+        if (!next) return;
+        this.variantAttempted.add(String(next.id));
+        try {
+            await list.playChannelRecord(next, { variantFallback: true, throwOnError: true });
+        } catch (error) {
+            console.warn('[Player] Alternative stream failed:', error.message);
+        }
+    }
+
     async play(channel, streamUrl, {
         preserveQuality = false,
         skipProbe = false,
@@ -1130,8 +1149,10 @@ class VideoPlayer {
         xtreamFormatFallbackAttempted = false,
         xtreamFallbackFormat = null,
         startupPlayback = false,
-        timeshift = false
+        timeshift = false,
+        variantFallback = false
     } = {}) {
+        if (!variantFallback) { this.variantFallbackKey = null; this.variantAttempted = new Set(); }
         this.finishBrowserPlayback('browser_replaced');
         this.timeshiftControls?.stop();
         const playId = ++this._playId;
@@ -1627,6 +1648,7 @@ class VideoPlayer {
                             if (this.audioRecovery.requestMediaError(data, Hls.ErrorTypes.MEDIA_ERROR)) return;
                             this.reportBrowserPlaybackEvent('browser_playback_failed', 'hls_failed', playId);
                             console.error('Fatal HLS error:', data);
+                            if (!timeshift) void this.tryAlternativeStream(channel, playId);
                         }
                     } else {
                         this.audioRecovery.requestMediaError(data, Hls.ErrorTypes.MEDIA_ERROR);
@@ -1975,7 +1997,11 @@ class VideoPlayer {
         }
         try {
             const epgGuide = window.app?.epgGuide;
-            const currentProgram = epgGuide?.getCurrentProgram(channel.tvgId, channel.name);
+            const list = window.app?.channelList;
+            const lookup = c => epgGuide?.getCurrentProgram(c.tvgId, c.name);
+            const catalogue = (list?.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
+            const currentProgram = window.ChannelVariants && catalogue.length
+                ? ChannelVariants.sharedEpg(channel, catalogue, lookup) : lookup(channel);
 
             // Once the complete guide has been opened, reuse its indexed window
             // for both current and upcoming programme information.
