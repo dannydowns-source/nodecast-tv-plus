@@ -74,11 +74,18 @@ jobs:
           $env:PATH=$media+';'+$env:PATH
           $hashFile=Get-ChildItem candidate-evidence -Recurse -Filter binaries.sha256 | Select-Object -First 1
           if (!$hashFile) { throw 'Missing build hashes' }
-          foreach ($line in (Get-Content $hashFile.FullName)) {
+          $entries=@(Get-Content $hashFile.FullName)
+          if ($entries.Count -ne 2) { throw 'Expected exactly two binary hashes' }
+          $seen=@{}
+          foreach ($line in $entries) {
             if ($line -notmatch '^([a-f0-9]{64})  (ffmpeg|ffprobe)\.exe$') {throw 'Invalid build hash entry'}
-            $file=Join-Path $media ($Matches[2]+'.exe')
+            $name=$Matches[2].ToLowerInvariant()
+            if ($seen.ContainsKey($name)) { throw "Duplicate binary hash: $name" }
+            $seen[$name]=$true
+            $file=Join-Path $media ($name+'.exe')
             if ((Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant() -ne $Matches[1]) {throw 'Candidate hash mismatch'}
           }
+          if (!$seen.ContainsKey('ffmpeg') -or !$seen.ContainsKey('ffprobe')) { throw 'Incomplete binary hash manifest' }
           foreach ($name in @('ffmpeg','ffprobe')) {
             $exe=(Get-Command ($name+'.exe') -ErrorAction Stop).Source
             if ($exe -ne (Join-Path $media ($name+'.exe'))) {throw "Unexpected executable: $exe"}
