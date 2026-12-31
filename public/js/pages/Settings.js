@@ -774,12 +774,33 @@ class SettingsPage {
                 ? await API.settings.checkForUpdates()
                 : await API.settings.getAbout();
             this.renderAboutInformation(status);
+            this.bindUpdateStaging(status.enhanced);
         } catch {
             this.renderAboutInformation({ state: 'unavailable' });
         } finally {
             checkButton.disabled = false;
             checkButton.textContent = originalText;
         }
+    }
+
+    bindUpdateStaging(release){
+        const start=document.getElementById('about-stage-update'),cancel=document.getElementById('about-cancel-update'),label=document.getElementById('about-staging-progress');
+        if(!start||!cancel||!label)return;
+        clearTimeout(this.stagingTimer);
+        const refresh=async()=>{
+            try{
+                const s=await API.request('/settings/about/staging');
+                label.textContent=s.state==='verified'?'Checksum verified; publisher authenticity unverified. Installation disabled.':s.state+' · '+Math.round((s.bytes||0)/1048576*10)/10+' MB';
+                const busy=['checking','downloading','cancelling','verified'].includes(s.state);
+                start.disabled=busy||release?.state!=='update-available';
+                cancel.disabled=!['checking','downloading','verified'].includes(s.state);
+                cancel.onclick=async()=>{try{await API.request('/settings/about/staging/cancel',{method:'POST',body:JSON.stringify({id:s.id})});await refresh();}catch{label.textContent='Cancellation unavailable';}};
+                clearTimeout(this.stagingTimer);
+                if(['checking','downloading','cancelling'].includes(s.state))this.stagingTimer=setTimeout(refresh,1500);
+            }catch{label.textContent='Staging status unavailable';start.disabled=true;cancel.disabled=true;}
+        };
+        start.onclick=async()=>{if(!window.confirm('Prepare this update? Installation remains disabled.'))return;start.disabled=true;try{await API.request('/settings/about/staging',{method:'POST',body:JSON.stringify({build:release.build,confirm:true})});await refresh();}catch{label.textContent='Unable to prepare update';}};
+        void refresh();
     }
 
     renderAboutInformation(status = {}) {
