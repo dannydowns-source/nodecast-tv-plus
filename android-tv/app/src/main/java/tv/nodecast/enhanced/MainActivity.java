@@ -140,12 +140,13 @@ public final class MainActivity extends Activity {
                 for(int i=0;i<rows.length();i++){
                     JSONObject row=rows.optJSONObject(i);if(row==null)continue;
                     long start=row.optLong("start"),end=row.optLong("stop");
+                    boolean replayAvailable=row.optBoolean("replayAvailable");
                     String title=row.optString("title"),description=row.optString("description","");
                     String detail=format.format(new Date(start))+" – "+format.format(new Date(end))+"  "+title+"\n"+description;
-                    Button b=button(guide,(end<=System.currentTimeMillis()?"Replay: ":"")+format.format(new Date(start))+" "+title,()->{
+                    Button b=button(guide,(replayAvailable?"Replay: ":"")+format.format(new Date(start))+" "+title,()->{
                         programmeDetails.setText(detail);
-                        if(end<=System.currentTimeMillis())replay(sid,item,start,end);
-                        else if(start<=System.currentTimeMillis())tune(sid,item);
+                        if(replayAvailable)replay(sid,item,start,end);
+                        else if(start<=System.currentTimeMillis()&&end>System.currentTimeMillis())tune(sid,item);
                     });
                     b.setOnFocusChangeListener((v,focused)->{if(focused)programmeDetails.setText(detail);});
                 }
