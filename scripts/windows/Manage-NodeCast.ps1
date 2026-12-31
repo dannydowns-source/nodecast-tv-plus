@@ -39,7 +39,7 @@ $menu.Items.Add('Android connection details').add_Click({
  $sha=[Security.Cryptography.SHA256]::Create()
  try{$pin=[BitConverter]::ToString($sha.ComputeHash($cert.RawData)).Replace('-','')}finally{$sha.Dispose()}
  $addresses=Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq 'Preferred'} | ForEach-Object {"https://$($_.IPAddress):$($config.port)"}
- $details="Server addresses:`r`n"+($addresses -join "`r`n")+"`r`n`r`nCertificate fingerprint:`r`n"+$pin
+ $details="Server addresses:`r`n"+($addresses -join "`r`n")+"`r`n`r`nPairing code:`r`n"+$pin.Substring(0,20)+"`r`n`r`nCertificate fingerprint:`r`n"+$pin
  [System.Windows.Forms.Clipboard]::SetText($details)
  [System.Windows.Forms.MessageBox]::Show($details,'Android connection details (copied)')
  }finally{$cert.Dispose()}
