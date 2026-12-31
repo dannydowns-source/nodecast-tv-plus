@@ -9,5 +9,8 @@ if($config.host -ne '127.0.0.1' -and (!$config.tlsCert -or !$config.tlsKey)){thr
 $env:NODECAST_TLS_CERT=$config.tlsCert
 $env:NODECAST_TLS_KEY=$config.tlsKey
 Set-Location -LiteralPath $config.app
-& $config.node (Join-Path $config.app 'server/index.js')
+# Keep the last startup output outside the replaceable application directory.
+$log=Join-Path $root 'server-startup.log'
+$ErrorActionPreference='Continue'
+& $config.node (Join-Path $config.app 'server/index.js') 2>&1 | Tee-Object -FilePath $log
 exit $LASTEXITCODE

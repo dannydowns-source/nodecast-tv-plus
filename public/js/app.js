@@ -481,7 +481,7 @@ document.addEventListener('DOMContentLoaded', () => {
         .then(res => res.json())
         .then(data => {
             const badge = document.getElementById('version-badge');
-            if (badge && data.version) badge.textContent = `v${data.version}`;
+            if (badge && data.version) badge.textContent = data.build ? `v${data.version} · ${data.build}` : `v${data.version}`;
         })
         .catch(() => { });
 });

@@ -8,6 +8,38 @@ $stage=Join-Path $root ('stage-'+[guid]::NewGuid())
 $old=Join-Path $root ('rollback-'+[guid]::NewGuid())
 $task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if(!(Test-Path $app)){throw 'Existing installation required.'}
+if([IO.Path]::GetFullPath($config.app) -ne [IO.Path]::GetFullPath($app)){throw 'Existing configuration points to a different app directory. Upgrade cancelled.'}
+if(!(Test-Path -LiteralPath $config.data -PathType Container)){throw 'Existing data directory is missing. Upgrade cancelled.'}
+if(!(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)){throw 'NodeCast scheduled task is missing. Upgrade cancelled.'}
+function Wait-NodeCastStopped {
+ $deadline=[DateTime]::UtcNow.AddSeconds(30)
+ do {
+  $running=(Get-ScheduledTask -TaskName $task).State -eq 'Running'
+  $listener=Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue
+  if(!$running -and !$listener){return}
+  Start-Sleep -Milliseconds 500
+ } while([DateTime]::UtcNow -lt $deadline)
+ throw "NodeCast port $($config.port) is still in use. Close any manually started NodeCast server and retry."
+}
+function Wait-NodeCastHealthy([string]$ExpectedBuild) {
+ $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ # The placeholder preserves argv positions on Windows PowerShell 5.1.
+ $certArg=if($config.tlsCert){$config.tlsCert}else{'-'}
+ $deadline=[DateTime]::UtcNow.AddMinutes(5)
+ do {
+  # Native stderr on Windows PowerShell 5.1 must not abort retry handling.
+  $ErrorActionPreference='Continue'
+  try { & $config.node $probe ([string]$config.port) $certArg $ExpectedBuild; $probeExit=$LASTEXITCODE }
+  finally { $ErrorActionPreference='Stop' }
+  if($probeExit -eq 0){return}
+  Start-Sleep -Seconds 2
+  $info=Get-ScheduledTaskInfo -TaskName $task
+  if((Get-ScheduledTask -TaskName $task).State -ne 'Running' -and $info.LastTaskResult -ne 0 -and $info.LastTaskResult -ne 267009){
+   throw "NodeCast task exited (result $($info.LastTaskResult)). Check $root\server-startup.log."
+  }
+ } while([DateTime]::UtcNow -lt $deadline)
+ throw "Upgraded server did not become healthy. Check $root\server-startup.log."
+}
 New-Item -ItemType Directory $stage | Out-Null
 foreach($name in @('server','public','scripts','package.json','package-lock.json')){
  Copy-Item -LiteralPath (Join-Path $source $name) -Destination $stage -Recurse
@@ -21,7 +53,10 @@ try {
  & $config.node -e "const p=require('ffmpeg-static');if(!p)process.exit(1);process.exit(require('child_process').spawnSync(p,['-version']).status===0?0:1)"
  if($LASTEXITCODE -ne 0){throw 'FFmpeg check failed.'}
 }finally{Pop-Location}
+$expectedBuild=(Get-Content -Raw (Join-Path $stage 'public/enhanced-build.json') | ConvertFrom-Json).build
+if(!$expectedBuild){throw 'Build identifier missing from staged application.'}
 Stop-ScheduledTask -TaskName $task
+try{Wait-NodeCastStopped}catch{Start-ScheduledTask -TaskName $task;throw}
 Set-Location $root
 $backup=Join-Path $root ('data-backup-'+[guid]::NewGuid())
 try{
@@ -31,22 +66,17 @@ try{
  Move-Item -LiteralPath $app -Destination $old
  Move-Item -LiteralPath $stage -Destination $app
  Start-ScheduledTask -TaskName $task
- $ready=$false
- for($i=0;$i -lt 30;$i++){
-  Start-Sleep -Seconds 2
-  try{
-   $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
-   $argsList=@($probe,[string]$config.port)
-   if($config.tlsCert){$argsList+=$config.tlsCert}
-   & $config.node @argsList
-   if($LASTEXITCODE -eq 0){$ready=$true;break}
-  }catch{}
- }
- if(!$ready){throw 'Upgraded server did not respond.'}
- Write-Host "Upgrade complete. Previous application: $old; data backup: $backup"
+ Wait-NodeCastHealthy $expectedBuild
+ Write-Host "Upgrade complete. Build: $expectedBuild; previous application: $old; data backup: $backup"
 }catch{
+ $failure=$_
  Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
  if(Test-Path $old){
+  # Never restore a live database over a running process.
+  Wait-NodeCastStopped
+  if(Test-Path (Join-Path $root 'server-startup.log')){
+   Copy-Item (Join-Path $root 'server-startup.log') (Join-Path $root ('failed-startup-'+[guid]::NewGuid()+'.log')) -ErrorAction SilentlyContinue
+  }
   if(Test-Path $app){Move-Item -LiteralPath $app -Destination (Join-Path $root ('failed-'+[guid]::NewGuid()))}
   Move-Item -LiteralPath $old -Destination $app
   # Preserve migrated data separately; restore the pre-upgrade snapshot.
@@ -54,5 +84,5 @@ try{
   Copy-Item -LiteralPath $backup -Destination $config.data -Recurse
  }
  Start-ScheduledTask -TaskName $task
- throw
+ throw $failure
 }

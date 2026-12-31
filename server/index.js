@@ -310,7 +310,9 @@ app.use('/api/history', require('./routes/history'));
 
 // Version endpoint
 app.get('/api/version', (req, res) => {
-    res.json({ version: packageVersion });
+    let build;
+    try { build = require('../public/enhanced-build.json').build; } catch { /* source build without a marker */ }
+    res.set('Cache-Control', 'no-store').json(build ? { version: packageVersion, build } : { version: packageVersion });
 });
 
 // SPA fallback - serve index.html for all non-API routes

@@ -9,6 +9,14 @@ try {
  $log=Join-Path $logDir ('install-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')+'.log')
  Start-Transcript -Path $log -ErrorAction Stop | Out-Null
  $transcribing=$true
+ $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+ if(Test-Path (Join-Path $root 'app')){
+  if(!(Test-Path (Join-Path $root 'config.json'))){throw 'Existing application has no configuration file. Preserve the installation and contact support.'}
+  if([System.Windows.Forms.MessageBox]::Show('Update your existing NodeCast Enhanced installation? Playback will stop temporarily. Your settings and data will be backed up.','NodeCast upgrade','YesNo') -ne 'Yes'){return}
+  & (Join-Path $PSScriptRoot 'Upgrade-NodeCast.ps1')
+  [System.Windows.Forms.MessageBox]::Show("Upgrade finished. Server health verified. Reopen NodeCast and refresh the browser.`n`nLog: $log",'NodeCast Setup') | Out-Null
+  return
+ }
  if([System.Windows.Forms.MessageBox]::Show('Install NodeCast Enhanced for your Windows account?','NodeCast Setup','YesNo') -ne 'Yes'){return}
  if(!(Get-Command node.exe -ErrorAction SilentlyContinue)){
   if([System.Windows.Forms.MessageBox]::Show('Node.js is missing. Install Node.js LTS using Windows Package Manager?','Dependency setup','YesNo') -ne 'Yes'){return}

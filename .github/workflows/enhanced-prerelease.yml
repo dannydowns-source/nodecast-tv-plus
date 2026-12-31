@@ -30,6 +30,7 @@ jobs:
           ffprobe -version
       - run: npm test
       - run: npm run test:timeshift
+      - run: node scripts/windows/health-probe-test.js
   android:
     runs-on: ubuntu-latest
     steps:
@@ -51,9 +52,26 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --omit=dev
+      - run: node scripts/health-check-test.js
+      - name: Validate Windows PowerShell scripts
+        shell: powershell
+        run: |
+          Get-ChildItem scripts/windows/*.ps1 | ForEach-Object {
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
       - run: choco install innosetup --yes --no-progress
       - shell: pwsh
         run: |
+          @{build=$env:GITHUB_SHA.Substring(0,12)} | ConvertTo-Json -Compress | Set-Content -Encoding ascii public/enhanced-build.json
+          node scripts/windows/health-probe-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
