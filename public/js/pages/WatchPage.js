@@ -865,6 +865,7 @@ class WatchPage {
         qualitySourceInfo = null,
         forceDirectFallback = false
     } = {}) {
+        this.cancelStartupRecovery();
         // Store the URL for copy functionality
         this.currentUrl = url;
         this.playbackProbeController?.abort();
@@ -1120,7 +1121,9 @@ class WatchPage {
             this.assertPlaybackRequestCurrent(diagnosticPlayId);
             this.reportBrowserPlaybackPath('forced_remux', diagnosticPlayId);
             this.video.src = finalUrl;
+            this.armStartupRecovery(url, diagnosticPlayId, 0);
             this.video.play().catch(e => {
+                if (e.name === 'NotAllowedError' || e.name === 'AbortError') this.cancelStartupRecovery(diagnosticPlayId);
                 this.reportBrowserPlaybackFailure(e, diagnosticPlayId);
                 if (e.name !== 'AbortError') console.error('[WatchPage] Autoplay error:', e);
             });
@@ -1155,6 +1158,61 @@ class WatchPage {
         this.setVolumeFromStorage();
         if (this.qualityCapWarning) {
             this.updateTranscodeStatus('warning', this.qualityCapWarning);
+        }
+    }
+
+    cancelStartupRecovery(playId) {
+        if (playId !== undefined && this.startupRecovery?.playId !== playId) return;
+        clearTimeout(this.startupRecovery?.timer);
+        this.startupRecovery = null;
+    }
+
+    armStartupRecovery(url, playId, stage) {
+        this.cancelStartupRecovery();
+        if (!['movie','series'].includes(this.contentType) || this._diagnosticPlayId !== playId) return;
+        const state = {url, playId, stage, start: Number(this.video.currentTime)||0};
+        this.startupRecovery = state;
+        state.timer = setTimeout(() => void this.recoverStartup(state), 10000);
+    }
+
+    async recoverStartup(state) {
+        if (this.startupRecovery !== state || this._diagnosticPlayId !== state.playId) return;
+        if (Math.abs((Number(this.video.currentTime)||0)-state.start) > 0.5 && !this.video.error) {
+            this.cancelStartupRecovery();
+            return;
+        }
+        if (state.stage >= 2) {
+            this.cancelStartupRecovery();
+            this.updateTranscodeStatus('warning','Playback could not start · Try again');
+            this.hideLoading();
+            return;
+        }
+        const next = state.stage + 1;
+        const offset = Math.max(0, this.getCurrentPlaybackTime(), Number(this.resumeTime)||0);
+        const active = () => this.startupRecovery === state && this._diagnosticPlayId === state.playId;
+        try {
+            await this.stopTranscodeSession();
+            if (!active()) return;
+            this.hls?.destroy();
+            this.hls = null;
+            this.video.pause();
+            this.video.removeAttribute('src');
+            this.video.load();
+            this.showLoading();
+            this.updateTranscodeStatus('transcoding',next===1?'Recovering · Compatible HLS':'Recovering · Video transcode');
+            const playlist = await this.startTranscodeSession(state.url,{
+                videoMode:next===1?'copy':'encode', forceAudioTranscode:true, seekOffset:offset
+            },state.playId);
+            if (!active()) {
+                if (this._diagnosticPlayId === state.playId) await this.stopTranscodeSession();
+                return;
+            }
+            this.playHls(playlist,{playId:state.playId});
+            this.armStartupRecovery(state.url,state.playId,next);
+        } catch (error) {
+            if (!active()) return;
+            state.stage = next;
+            void this.recoverStartup(state);
         }
     }
 
@@ -1377,6 +1435,7 @@ class WatchPage {
     }
 
     stop({ saveHistory = true } = {}) {
+        this.cancelStartupRecovery();
         this.playbackProbeController?.abort();
         this.playbackProbeController = null;
         this.audioRecovery?.dispose();
@@ -1432,6 +1491,7 @@ class WatchPage {
     // === Playback Controls ===
 
     togglePlay() {
+        this.cancelStartupRecovery();
         if (this.audioRecovery?.togglePendingPlayback()) return;
         if (this.video.paused) {
             this.video.play().catch(console.error);
