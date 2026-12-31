@@ -11,8 +11,14 @@ try {
   $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
  }
  $lan=[System.Windows.Forms.MessageBox]::Show('Enable access from Android TV and other devices on your private LAN? Requires administrator privileges.','Network setup','YesNo') -eq 'Yes'
+ if($lan -and !(Get-Command pwsh.exe -ErrorAction SilentlyContinue)){
+  if([System.Windows.Forms.MessageBox]::Show('Install PowerShell 7 for secure LAN access?','Dependency setup','YesNo') -ne 'Yes'){return}
+  & (Get-Command winget.exe -ErrorAction Stop).Source install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements
+  if($LASTEXITCODE -ne 0){throw 'PowerShell installation failed.'}
+  $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
+ }
  & (Join-Path $PSScriptRoot 'Install-NodeCast.ps1') -EnableLan:$lan
- [System.Windows.Forms.MessageBox]::Show('Installation finished. Open NodeCast at http://localhost:3000.','NodeCast Setup')
+ [System.Windows.Forms.MessageBox]::Show('Installation finished. Use the NodeCast tray menu to open the server and view pairing details.','NodeCast Setup')
 } catch {
  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'Installation failed')
  exit 1
