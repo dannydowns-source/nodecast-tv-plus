@@ -87,6 +87,10 @@ class EpgGuide {
         if (groupingToggle) groupingToggle.checked = this.groupVariants;
         document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; localStorage.setItem('nodecast.guideGrouping', String(this.groupVariants)); this.render(); });
         this.searchInput = document.getElementById('epg-search');
+        if (this.searchInput) {
+            this.searchInput.placeholder = 'Search channels or programmes';
+            this.searchInput.setAttribute('aria-label', 'Search channels or programmes in the current guide window');
+        }
 
         this.channels = [];
         this.programmes = [];
@@ -173,6 +177,8 @@ class EpgGuide {
         // Search input
         if (this.searchInput) {
             this.searchInput.addEventListener('input', this.debounce(() => {
+                if (this.scrollContainer) this.scrollContainer.scrollTop = 0;
+                this.selection = null;
                 this.render();
             }, 300));
         }
@@ -491,6 +497,7 @@ class EpgGuide {
      */
     updateFilteredChannels() {
         const searchTerm = this.searchInput ? this.searchInput.value.toLowerCase().trim() : '';
+        const searchStart = this.guideStart();
 
         const matched = this.allMatchedChannels.filter(m => {
             const ch = m.sourceChannel;
@@ -498,7 +505,11 @@ class EpgGuide {
             if (this.selectedGroup === 'Favorites' && !this.favorites.has(`${ch.sourceId}:${ch.id}`)) return false;
             if (this.selectedGroup && !['Favorites', 'All'].includes(this.selectedGroup)
                 && (ch.groupTitle || 'Uncategorized') !== this.selectedGroup) return false;
-            return !searchTerm || (ch.name || '').toLowerCase().includes(searchTerm);
+            return !searchTerm || String(ch.name || '').toLowerCase().includes(searchTerm)
+                || Boolean(m.epgChannel && this.getProgrammesForChannel(m.epgChannel.id).some(p =>
+                    Date.parse(p.start) < searchStart + EpgGuide.WINDOW_MINUTES * 60000
+                    && Date.parse(p.stop) > searchStart
+                    && [p.title, p.description].some(value => String(value || '').toLowerCase().includes(searchTerm))));
         });
         this.filteredChannels = this.groupVariants ? ChannelVariants.group(matched) : matched;
     }
