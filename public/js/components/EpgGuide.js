@@ -13,6 +13,8 @@ class EpgGuide {
         this.groupSelect = document.getElementById('epg-group-select');
         this.sourceSelect = document.getElementById('epg-source-select');
         this.selectedSource = '';
+        this.groupVariants = false;
+        document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; this.render(); });
         this.searchInput = document.getElementById('epg-search');
 
         this.channels = [];
@@ -368,7 +370,7 @@ class EpgGuide {
     updateFilteredChannels() {
         const searchTerm = this.searchInput ? this.searchInput.value.toLowerCase().trim() : '';
 
-        this.filteredChannels = this.allMatchedChannels.filter(m => {
+        const matched = this.allMatchedChannels.filter(m => {
             const ch = m.sourceChannel;
             if (this.selectedSource && String(ch.sourceId) !== this.selectedSource) return false;
             if (this.selectedGroup === 'Favorites' && !this.favorites.has(`${ch.sourceId}:${ch.id}`)) return false;
@@ -376,6 +378,7 @@ class EpgGuide {
                 && (ch.groupTitle || 'Uncategorized') !== this.selectedGroup) return false;
             return !searchTerm || (ch.name || '').toLowerCase().includes(searchTerm);
         });
+        this.filteredChannels = this.groupVariants ? ChannelVariants.group(matched) : matched;
     }
 
     /**
@@ -1019,6 +1022,21 @@ class EpgGuide {
         if (airing) {
             progress.value = 100 * (now - start) / (stop - start);
             status.textContent = 'On now · ' + Math.ceil((stop - now) / 60000) + ' min remaining';
+        }
+        panel.querySelector('#epg-variant-select')?.remove();
+        const variants = this.filteredChannels[Number(row.dataset.index)]?.variants || [];
+        if (variants.length > 1) {
+            const select = document.createElement('select');
+            select.id = 'epg-variant-select';
+            select.setAttribute('aria-label', 'Other Versions');
+            select.add(new Option('Other Versions', ''));
+            variants.forEach((variant, index) => select.add(new Option(variant.name, String(index))));
+            select.onchange = () => {
+                if (select.value !== '' && airing) window.app?.pages?.guide?.playPreview(variants[Number(select.value)]);
+                select.value = '';
+            };
+            select.disabled = !airing;
+            panel.querySelector('#epg-tune-selected').after(select);
         }
         const tune = panel.querySelector('#epg-tune-selected');
         tune.disabled = false;
