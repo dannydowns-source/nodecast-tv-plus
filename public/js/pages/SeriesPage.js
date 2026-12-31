@@ -374,11 +374,7 @@ class SeriesPage {
         this.detailsPlot.textContent = meta.description;
         this.detailsPoster.src = NodeCastUrl.image(meta.poster);
         this.detailsPanel.querySelector('.extended-series-metadata')?.remove();
-        const panel = document.createElement('div'); panel.className = 'extended-series-metadata';
-        if (meta.backdrop) { const img=document.createElement('img'); img.src=NodeCastUrl.image(meta.backdrop); img.alt='Series backdrop'; img.style.cssText='max-width:100%;max-height:220px;object-fit:contain'; img.onerror=()=>img.remove(); panel.append(img); }
-        for (const [label,value] of [['Original title',meta.originalTitle],['Genres',meta.genres],['Cast',meta.cast],['Directors',meta.directors],['Countries',meta.countries],['First aired',meta.firstAirDate || meta.releaseDate],['Last aired',meta.endDate],['Status',meta.status],['Viewer rating',meta.rating],['Parental rating',meta.parentalRating]]) {
-            const line=document.createElement('p'); line.textContent=label+': '+(value === '' ? 'Not supplied' : value); panel.append(line);
-        }
+        const panel = MovieMetadata.renderDetails(meta, {series:true}); panel.className = 'extended-series-metadata';
         this.detailsPlot.after(panel);
     }
 
