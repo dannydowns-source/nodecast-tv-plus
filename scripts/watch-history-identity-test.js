@@ -336,7 +336,29 @@ async function run() {
         assert.equal(find(history, { id: 500, type: 'movie', sourceId: 9001 }).progress, 333);
         assert.ok(!readStoredIds(dataDirectory).includes('1:500'));
 
-        console.log('Watch-history identity regression tests passed.');
+        const WatchProgress=require('../public/js/components/WatchProgress');
+        global.API={request:async(method,url,body)=>{
+            const response=await fetch(baseUrl+'/api'+url,{method,headers:adminAfterRewrite,...(body?{body:JSON.stringify(body)}:{})});
+            assert.equal(response.status,200);return response.json();
+        }};
+        const identity={id:'manual-test',type:'episode',sourceId:9001,parentId:'season-test'};
+        let map=await WatchProgress.load();
+        await WatchProgress.toggle(map,identity,{title:'Manual test'});
+        map=await WatchProgress.load();
+        const key=WatchProgress.key(9001,'episode','manual-test');
+        assert.equal(WatchProgress.watched(map.get(key)),true);
+        await WatchProgress.toggle(map,identity,{});
+        assert.equal((await WatchProgress.load()).has(key),false);
+        const page=async offset=>(await fetch(baseUrl+'/api/history?limit=3&offset='+offset,{headers:adminAfterRewrite})).json();
+        const first=await page(0),second=await page(3);
+        assert.equal(first.length,3);assert.equal(second.length,3);
+        assert.equal(new Set([...first,...second].map(r=>r.id)).size,6);
+        assert.equal((await fetch(baseUrl+'/api/history?limit=101',{headers:adminAfterRewrite})).status,400);
+        assert.equal((await fetch(baseUrl+'/api/history?offset=401',{headers:adminAfterRewrite})).status,400);
+        assert.equal(WatchProgress.resume({progress:40,duration:100}),40);
+        assert.equal(WatchProgress.resume({progress:90,duration:100}),0);
+        delete global.API;
+        console.log('Watch-history identity, manual persistence and pagination regression tests passed.');
     } catch (error) {
         console.error(output);
         throw error;
