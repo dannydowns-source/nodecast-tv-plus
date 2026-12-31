@@ -6622,3 +6622,7 @@ body.mfa-onboarding-active .mobile-menu-toggle {
 #home-content .horizontal-scroll { scroll-snap-type: x proximity; }
 #home-content .dashboard-card { scroll-snap-align: start; }
 #home-content .recommendation-reason { min-height: 1.5rem; }
+
+/* Visible keyboard and TV remote focus. */
+:where(button,a[href],input,select,textarea,[tabindex]):focus-visible { outline: 3px solid var(--color-accent, #68b5ff); outline-offset: 3px; }
+dialog :focus-visible { outline-offset: 2px; }
