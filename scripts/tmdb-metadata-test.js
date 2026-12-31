@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nodecast-tmdb-'));
+process.env.NODECAST_DATA_DIR=dir;
+delete process.env.TMDB_READ_TOKEN;
+const settings=require('../server/services/tmdbSettings');
+const tmdb=require('../server/services/tmdbMetadata');
+(async()=>{
+ assert.deepEqual(tmdb.titleParts('AMZ - Stargate SG-1 (1997) (CA)'),{title:'Stargate SG-1',year:'1997'});
+ assert.equal(tmdb.matchResult([{name:'Show',first_air_date:'1997-01-01'},{name:'Show',first_air_date:'2000-01-01'}],'Show','1997','tv').first_air_date,'1997-01-01');
+ assert.equal(tmdb.matchResult([{name:'Show'},{name:'Show'}],'Show','','tv'),null);
+ assert.equal(await tmdb.enrich('tv','Show','1997'),null);
+ assert.deepEqual(settings.save({enabled:true,token:'test-token'}),{enabled:true,configured:true});
+ let calls=0;
+ global.fetch=async(url,opts)=>{calls++;assert.equal(opts.headers.Authorization,'Bearer test-token');const p=new URL(url).pathname;return {ok:true,json:async()=>p.includes('/search/')?{results:[{id:42,name:'Show',first_air_date:'1997-01-01'}]}:p.includes('/season/')?{episodes:[{episode_number:1,overview:'Pilot synopsis',still_path:'/pilot.jpg'}]}:{id:42,name:'Show',credits:{cast:[{name:'Actor',character:'Hero',profile_path:'/actor.jpg'}]}}};};
+ const result=await tmdb.enrich('tv','Show','1997',1);
+ assert.equal(result.castMembers[0].photo,'https://image.tmdb.org/t/p/w185/actor.jpg');
+ assert.equal(result.castMembers[0].role,'Hero');
+ assert.equal(result.episodes[0].description,'Pilot synopsis');
+ assert.equal(result.episodes[0].poster,'https://image.tmdb.org/t/p/w500/pilot.jpg');
+ const count=calls;await tmdb.enrich('tv','Show','1997',1);assert.equal(calls,count);
+ settings.save({enabled:false});assert.equal(await tmdb.enrich('tv','Show','1997'),null);
+ const context=vm.createContext({window:{}});vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/js/components/MovieMetadata.js'),'utf8'),context);
+ const meta={title:'Show',description:'Provider synopsis'};assert.equal(context.window.MovieMetadata.merge(meta,null),meta);assert.equal(context.window.MovieMetadata.merge(meta,{description:'Other',castMembers:result.castMembers}).description,'Provider synopsis');
+ console.log('TMDB matching, credentials, cast, episodes, caching and fallback passed');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(dir,{recursive:true,force:true}));
