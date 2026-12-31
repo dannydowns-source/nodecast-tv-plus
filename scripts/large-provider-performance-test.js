@@ -138,7 +138,7 @@ function seedLargeCatalogue(dataDirectory, now) {
             now - 60 * 1000,
             now + 10 * 60 * 1000,
             'Overlap winner',
-            'This description must not appear in the lightweight response.'
+            'Description for the currently airing overlap winner.'
         );
 
         // Providers occasionally publish unusually long events. Keep one within
@@ -188,7 +188,9 @@ function seedLargeCatalogue(dataDirectory, now) {
         nowData.programmes.find(programme => programme.channelId === 'large-0000').title,
         'Overlap winner'
     );
-    assert.ok(nowData.programmes.every(programme => !Object.hasOwn(programme, 'description')));
+    assert.ok(nowData.programmes.every(programme => typeof programme.description === 'string'));
+    assert.equal(nowData.programmes.find(programme => programme.channelId === 'large-0000').description,
+        'Description for the currently airing overlap winner.');
     assert.ok(fullData.programmes.length >= channelCount * programmesPerChannel);
     assert.ok(fullData.programmes.some(programme =>
         programme.channelId === 'long-event'
