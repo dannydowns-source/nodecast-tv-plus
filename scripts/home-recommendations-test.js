@@ -161,3 +161,11 @@ const {recommend}=require('../server/services/homeRecommendations');
  assert.equal(canRestore(null),false);
  }finally{if(previous===undefined)delete global.getComputedStyle;else global.getComputedStyle=previous;}
 }
+
+{
+ const assert=require('node:assert/strict'), V=require('../public/js/components/VodVariants');
+ const a={sourceId:1,stream_id:1,name:'4K-AMZ - Ministry of Love (2026)'},b={sourceId:1,stream_id:2,name:'AMZ - Ministry of Love (2026)'};
+ assert.equal(V.group([a,b],'movie',{enabled:true}).length,1);
+ assert.equal(V.group([a,{...b,name:'NF - Ministry of Love (2026)'}],'movie',{enabled:true}).length,2);
+ assert.equal(V.group([a,{...b,sourceId:2}],'movie',{enabled:true}).length,2);
+}
