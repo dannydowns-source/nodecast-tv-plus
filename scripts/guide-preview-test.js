@@ -131,3 +131,24 @@ assert.equal(variants.setRule(manualRows[1].sourceChannel,{...manualRows[0].sour
 variants.clearRule(manualRows[1].sourceChannel,storage);
 assert.equal(variants.rules(storage)[variants.recordId(manualRows[1].sourceChannel)],undefined);
 console.log('Manual grouping persistence tests passed.');
+
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/MovieMetadata.js'), 'utf8'), context);
+const metadata = context.window.MovieMetadata.normalize({name:'Catalogue title',stream_icon:'poster.jpg',rating:'7'}, {info:{name:'Display title',o_name:'Original title',plot:'Synopsis',cast:'Actor A, Actor B',director:'Director A',genre:'Drama',country:'Canada',releasedate:'2025-01-02',rating:'8.5',mpaa_rating:'PG',backdrop_path:['backdrop.jpg'],duration:'01:30:00'}});
+assert.equal(metadata.title,'Display title');
+assert.equal(metadata.originalTitle,'Original title');
+assert.equal(metadata.description,'Synopsis');
+assert.equal(metadata.poster,'poster.jpg');
+assert.equal(metadata.backdrop,'backdrop.jpg');
+assert.equal(metadata.cast,'Actor A, Actor B');
+assert.equal(metadata.directors,'Director A');
+assert.equal(metadata.genres,'Drama');
+assert.equal(metadata.countries,'Canada');
+assert.equal(metadata.releaseDate,'2025-01-02');
+assert.equal(metadata.rating,'8.5');
+assert.equal(metadata.parentalRating,'PG');
+const sparseMovie = context.window.MovieMetadata.normalize({name:'Sparse',rating:0},null);
+assert.equal(sparseMovie.title,'Sparse');
+assert.equal(sparseMovie.rating,0);
+assert.equal(sparseMovie.cast,'');
+assert.equal(sparseMovie.parentalRating,'');
+console.log('Movie metadata tests passed.');
