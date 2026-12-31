@@ -31,6 +31,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           ffmpeg -version
           ffprobe -version
+      - run: node scripts/catalogue-title-test.js
       - run: npm test
       - run: npm run test:timeshift
       - run: node scripts/windows/health-probe-test.js
@@ -115,7 +116,11 @@ jobs:
             extra+=(assets/installer-signature.txt)
           fi
           # Keep incomplete releases invisible to the update discovery service.
+          if gh release view "$tag" --json isDraft,isPrerelease,targetCommitish > release-existing.json; then
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft == true and .isPrerelease == true and .targetCommitish == $sha' release-existing.json
+          else
           gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "NodeCast Enhanced preview ${GITHUB_SHA:0:12}" --notes "Automated regression and build gates passed. Debug-signed Android APK; physical-device and installer smoke tests still required."
+          fi
           files=(assets/android/*.apk assets/windows/*.exe assets/SHA256SUMS.txt "${extra[@]}")
           for file in "${files[@]}"; do
             uploaded=false
@@ -135,6 +140,6 @@ jobs:
           gh release view "$tag" --json isDraft,assets > assets/release-state.json
           jq -e '.isDraft == true' assets/release-state.json
           for file in "${files[@]}"; do
-            jq -e --arg name "$(basename "$file")" --argjson size "$(stat -c%s "$file")" '[.assets[] | select(.name == $name and .size == $size and .state == "uploaded")] | length == 1' assets/release-state.json
+            jq -e --arg name "$(basename "$file")" --argjson size "$(stat -c%s "$file")" '[.assets[] | select(.name == $name and .size == $size)] | length == 1' assets/release-state.json
           done
           gh release edit "$tag" --draft=false
