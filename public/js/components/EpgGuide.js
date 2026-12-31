@@ -1291,6 +1291,46 @@ class EpgGuide {
         const offsetMinutes=window.CatchupPolicy.zoneOffset(override.zone||'UTC',start);
         return window.app?.pages?.guide?.playArchive(channel,{startAt:start,endAt:end,offsetMinutes,days:this.archiveDays(channel),manualDays:override.days},title);
     }
+    // Local reminders deliberately never tune a channel or open a provider connection.
+    readReminders(now = Date.now()) {
+        try {
+            const rows = JSON.parse(this.readGuidePreference('nodecast.guideReminders') || '[]');
+            return Array.isArray(rows) ? rows.filter(r => r && typeof r.key === 'string'
+                && Number.isFinite(r.start) && Number.isFinite(r.stop) && r.stop > now).slice(0, 100) : [];
+        } catch { return []; }
+    }
+
+    reminderKey(channel, start) {
+        return JSON.stringify([String(channel.sourceId), String(channel.id), start]);
+    }
+
+    toggleReminder(channel, start, stop, title, now = Date.now()) {
+        const rows = this.readReminders(now);
+        const key = this.reminderKey(channel, start);
+        const index = rows.findIndex(r => r.key === key);
+        if (index >= 0) rows.splice(index, 1);
+        else {
+            if (!Number.isFinite(start) || !Number.isFinite(stop) || start <= now || stop <= start || rows.length >= 100) return null;
+            rows.push({key, start, stop, title: String(title || 'Programme').slice(0, 200), channel: String(channel.name || '').slice(0, 200), notified: false});
+        }
+        try { localStorage.setItem('nodecast.guideReminders', JSON.stringify(rows)); }
+        catch { return null; }
+        return index < 0;
+    }
+
+    checkReminders(now = Date.now()) {
+        const rows = this.readReminders(now);
+        const due = rows.filter(r => !r.notified && r.start <= now);
+        if (!due.length) return;
+        const notice = this.reminderNotice;
+        if (!notice) return;
+        for (const r of due) r.notified = true;
+        try { localStorage.setItem('nodecast.guideReminders', JSON.stringify(rows)); }
+        catch { return; }
+        notice.textContent = due.map(r => r.title + ' is on now · ' + r.channel).join(' | ');
+        notice.hidden = false;
+    }
+
     initProgrammePanel() {
         const panel = document.createElement('section');
         panel.className = 'epg-programme-panel';
@@ -1298,6 +1338,13 @@ class EpgGuide {
         panel.hidden = true;
         (this.container.closest('.epg-guide-body') || this.container).before(panel);
         this.programmePanel = panel;
+        const notice = document.createElement('p');
+        notice.setAttribute('role', 'status');
+        notice.hidden = true;
+        (this.container.closest('.epg-guide-body') || this.container).before(notice);
+        this.reminderNotice = notice;
+        setInterval(() => this.checkReminders(), 15000);
+        this.checkReminders();
     }
     selectEmptyChannel(row) {
         const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
@@ -1365,6 +1412,15 @@ class EpgGuide {
             };
             select.disabled = !airing;
             panel.querySelector('#epg-version-actions').append(select);
+        }
+        panel.querySelector('#epg-reminder')?.remove();
+        if (Number.isFinite(start) && Number.isFinite(stop) && start > now && stop > start) {
+            const reminder = document.createElement('button');
+            reminder.id = 'epg-reminder'; reminder.className = 'btn btn-ghost';
+            const update = active => { reminder.textContent = active ? 'Cancel reminder' : 'Remind me'; reminder.setAttribute('aria-pressed', String(active)); };
+            update(this.readReminders().some(r => r.key === this.reminderKey(channel, start)));
+            reminder.onclick = () => { const active = this.toggleReminder(channel, start, stop, data.title); if (active === null) status.textContent = 'Reminder could not be saved'; else update(active); };
+            panel.querySelector('#epg-version-actions').append(reminder);
         }
         panel.querySelector('#epg-replay')?.remove();
         panel.querySelector('#epg-catchup-settings')?.remove();
