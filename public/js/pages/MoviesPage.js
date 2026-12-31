@@ -385,7 +385,10 @@ class MoviesPage {
         try {
             const response = await API.request('GET', '/proxy/xtream/'+encodeURIComponent(movie.sourceId)+'/vod_info?vod_id='+encodeURIComponent(movie.stream_id));
             if (!dialog.open) return;
-            render(MovieMetadata.normalize(movie,response)); status.textContent='';
+            const meta=MovieMetadata.normalize(movie,response);
+            render(meta); status.textContent='';
+            const extra=await MovieMetadata.enrich(meta,'movie');
+            if(dialog.open && extra)render(MovieMetadata.merge(meta,extra));
         } catch { if(dialog.open) status.textContent='Detailed provider metadata unavailable. Showing catalogue information.'; }
     }
 
