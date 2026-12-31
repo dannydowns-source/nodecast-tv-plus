@@ -1032,7 +1032,11 @@ class EpgGuide {
             select.add(new Option('Other Versions', ''));
             variants.forEach((variant, index) => select.add(new Option(variant.name, String(index))));
             select.onchange = () => {
-                if (select.value !== '' && airing) window.app?.pages?.guide?.playPreview(variants[Number(select.value)]);
+                if (select.value !== '' && airing) {
+                    const variant = variants[Number(select.value)];
+                    ChannelVariants.remember(variant);
+                    window.app?.pages?.guide?.playPreview(variant);
+                }
                 select.value = '';
             };
             select.disabled = !airing;
