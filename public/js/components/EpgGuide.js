@@ -691,9 +691,17 @@ class EpgGuide {
             prog.tabIndex = 0;
             const select = () => this.selectProgramme(prog, row);
             prog.addEventListener('focus', select);
-            prog.addEventListener('click', select);
+            const activate = () => {
+                select();
+                const now = Date.now();
+                if (Date.parse(prog.dataset.start) <= now && now < Date.parse(prog.dataset.stop)) {
+                    const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
+                    if (channel) window.app?.pages?.guide?.playPreview(channel);
+                }
+            };
+            prog.addEventListener('click', activate);
             prog.addEventListener('keydown', e => {
-                if (e.key === 'Enter') { e.preventDefault(); select(); }
+                if (e.key === 'Enter') { e.preventDefault(); activate(); }
                 if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                     e.preventDefault();
                     const cells = [...row.querySelectorAll('.epg-program[data-start]')];
