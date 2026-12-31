@@ -49,6 +49,48 @@ jobs:
           name: controlled-corresponding-source-candidate
           path: controlled/source/
           if-no-files-found: error
+  source-integrity:
+    needs: compile
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: candidate-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - name: Verify source archive inventory and hashes (not licensing approval)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t manifests < <(find candidate-evidence -type f -name source.sha256)
+          [[ ${#manifests[@]} -eq 1 ]]
+          manifest="$(realpath "${manifests[0]}")"
+          cd candidate-source
+          python3 - "$manifest" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          root = pathlib.Path('.')
+          pins = json.loads((root / 'controlled-media-sources.json').read_text())
+          expected = {'controlled-media-sources.json', 'build-controlled-media.sh', 'toolchain.cmake', 'x265.patch'}
+          for name in ('ffmpeg', 'x264', 'x265'):
+              commit = pins['sources'][name]['commit']
+              assert re.fullmatch(r'[a-f0-9]{40}', commit)
+              expected.add(f'{name}-{commit}.tar.gz')
+          seen = set()
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              match = re.fullmatch(r'([a-f0-9]{64})  ([A-Za-z0-9_.-]+)', line)
+              assert match, 'Invalid source manifest entry'
+              digest, name = match.groups()
+              assert name in expected and name not in seen, 'Unexpected or duplicate source entry'
+              file = root / name
+              assert file.is_file() and not file.is_symlink()
+              assert hashlib.sha256(file.read_bytes()).hexdigest() == digest, name
+              seen.add(name)
+          assert seen == expected == {p.name for p in root.iterdir()}, 'Incomplete source inventory'
+          print('Source inventory and hashes verified; licensing review still required.')
+          PY
   windows-test:
     needs: compile
     runs-on: windows-latest
