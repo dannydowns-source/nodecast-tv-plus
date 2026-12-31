@@ -332,7 +332,7 @@ class SeriesPage {
                     </button>
                 </div>
                 <div class="series-card-info">
-                    <div class="series-title">${escapeHtml(series.name)}</div>
+                    <div class="series-title" title="${escapeHtml(series.name)}">${escapeHtml(MovieMetadata.displayTitle(series.name))}</div>
                     <div class="series-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
