@@ -13,8 +13,10 @@ class EpgGuide {
         this.groupSelect = document.getElementById('epg-group-select');
         this.sourceSelect = document.getElementById('epg-source-select');
         this.selectedSource = '';
-        this.groupVariants = false;
-        document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; this.render(); });
+        this.groupVariants = localStorage.getItem('nodecast.guideGrouping') === 'true';
+        const groupingToggle = document.getElementById('epg-group-variants');
+        if (groupingToggle) groupingToggle.checked = this.groupVariants;
+        document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; localStorage.setItem('nodecast.guideGrouping', String(this.groupVariants)); this.render(); });
         this.searchInput = document.getElementById('epg-search');
 
         this.channels = [];
@@ -1042,6 +1044,11 @@ class EpgGuide {
             select.disabled = !airing;
             panel.querySelector('#epg-tune-selected').after(select);
         }
+        panel.querySelector('#epg-manage-variants')?.remove();
+        const manage = document.createElement('button');
+        manage.id = 'epg-manage-variants'; manage.textContent = 'Manage grouping';
+        manage.onclick = () => ChannelVariants.manage(channel, this.allMatchedChannels.map(row=>row.sourceChannel), ()=>this.render());
+        panel.querySelector('#epg-tune-selected').after(manage);
         const tune = panel.querySelector('#epg-tune-selected');
         tune.disabled = false;
         tune.onclick = () => this.playChannel(channel.id, channel.sourceId);
