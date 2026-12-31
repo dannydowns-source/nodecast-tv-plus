@@ -446,6 +446,7 @@ class EpgGuide {
 
 
         if (playableChannels.length === 0) {
+            this.detachGuideScroll();
             this._guideResizeObserver?.disconnect();
             this.programmePanel.hidden = !window.app?.pages?.guide?.preview;
             this.container.innerHTML = `
@@ -517,6 +518,7 @@ class EpgGuide {
         const oldFocus = this.container.contains(document.activeElement);
         const oldSelection = this.selection;
         const oldScrollTop = this.scrollContainer?.scrollTop || 0;
+        this.detachGuideScroll();
         const oldScrollLeft = this.scrollContainer?.scrollLeft || 0;
         const sameWindow = this.renderedOffset === this.timeOffset;
 
@@ -566,20 +568,21 @@ class EpgGuide {
         this._lastVisibleStart = -1;
         this._lastVisibleEnd = -1;
 
-        // Remove old scroll handler if exists
-        if (this._scrollHandler) {
-            this.scrollContainer?.removeEventListener('scroll', this._scrollHandler);
-        }
-        if (this._hScrollHandler) {
-            this.scrollContainer?.removeEventListener('scroll', this._hScrollHandler);
-        }
+
 
         // Get reference to time slots container for horizontal scroll sync
         this.timeSlotsContainer = this.container.querySelector('.epg-time-slots');
 
         // Set up scroll handler for virtual scrolling (debounced for performance)
-        this._scrollHandler = this.debounce(() => this.updateVisibleRows(), 16); // ~60fps
-        this.scrollContainer.addEventListener('scroll', this._scrollHandler);
+        const viewport = this.scrollContainer;
+        this._scrollHandler = () => {
+            if (this._guideScrollFrame != null) return;
+            this._guideScrollFrame = requestAnimationFrame(() => {
+                this._guideScrollFrame = null;
+                if (this.scrollContainer === viewport) this.updateVisibleRows();
+            });
+        };
+        viewport.addEventListener('scroll', this._scrollHandler, { passive: true });
         if (typeof ResizeObserver !== 'undefined') {
             this._guideResizeObserver = new ResizeObserver(() => this.updateVisibleRows());
             this._guideResizeObserver.observe(this.scrollContainer);
@@ -626,6 +629,15 @@ class EpgGuide {
      * Sync header corner width with actual sidebar width
      * This handles cases where CSS variables are overridden on mobile
      */
+    detachGuideScroll() {
+        if (this._scrollHandler) this.scrollContainer?.removeEventListener('scroll', this._scrollHandler);
+        if (this._hScrollHandler) this.scrollContainer?.removeEventListener('scroll', this._hScrollHandler);
+        if (this._guideScrollFrame != null) cancelAnimationFrame(this._guideScrollFrame);
+        this._guideScrollFrame = null;
+        this._scrollHandler = null;
+        this._hScrollHandler = null;
+    }
+
     syncHeaderCornerWidth() {
         const sidebar = this.container.querySelector('.epg-channel-info');
         const headerCorner = this.container.querySelector('.epg-header-corner');
