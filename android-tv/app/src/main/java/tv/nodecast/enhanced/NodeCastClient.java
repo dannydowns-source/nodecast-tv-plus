@@ -8,11 +8,35 @@ import org.json.*;
 final class NodeCastClient {
     private final URI base;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
-    NodeCastClient(String address) throws Exception {
+    private final javax.net.ssl.X509TrustManager trust;
+    private final javax.net.ssl.SSLSocketFactory sockets;
+    NodeCastClient(String address,String fingerprint) throws Exception {
+        String pin=fingerprint.replace(":","").replace(" ","").trim();
+        if(!pin.matches("[0-9a-fA-F]{64}"))throw new IOException("Enter the Windows certificate SHA-256 fingerprint.");
+        final byte[] expected=new byte[32];
+        for(int i=0;i<32;i++)expected[i]=(byte)Integer.parseInt(pin.substring(i*2,i*2+2),16);
+        trust=new javax.net.ssl.X509TrustManager(){
+            public java.security.cert.X509Certificate[] getAcceptedIssuers(){return new java.security.cert.X509Certificate[0];}
+            public void checkClientTrusted(java.security.cert.X509Certificate[] chain,String type)throws java.security.cert.CertificateException{throw new java.security.cert.CertificateException("Client certificates unsupported");}
+            public void checkServerTrusted(java.security.cert.X509Certificate[] chain,String type)throws java.security.cert.CertificateException{
+                try{
+                    if(chain==null||chain.length==0)throw new java.security.cert.CertificateException("Missing server certificate");
+                    chain[0].checkValidity();
+                    byte[] actual=java.security.MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
+                    if(!java.security.MessageDigest.isEqual(expected,actual))throw new java.security.cert.CertificateException("Server fingerprint mismatch");
+                }catch(java.security.GeneralSecurityException e){throw new java.security.cert.CertificateException(e);}
+            }
+        };
+        javax.net.ssl.SSLContext context=javax.net.ssl.SSLContext.getInstance("TLS");
+        context.init(null,new javax.net.ssl.TrustManager[]{trust},null);
+        sockets=context.getSocketFactory();
         base = new URI(address.trim().replaceAll("/+$","") + "/");
         if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost()==null ||
             base.getUserInfo()!=null || base.getQuery()!=null || base.getFragment()!=null)
             throw new IOException("An HTTPS server address is required.");
+    }
+    okhttp3.OkHttpClient.Builder mediaTransport(){
+        return new okhttp3.OkHttpClient.Builder().sslSocketFactory(sockets,trust).followRedirects(false).followSslRedirects(false);
     }
     URI resolve(String path) throws Exception {
         URI uri=base.resolve(path);
@@ -30,6 +54,7 @@ final class NodeCastClient {
         URI uri=resolve(path);
         HttpURLConnection connection=(HttpURLConnection)uri.toURL().openConnection();
         try {
+            ((javax.net.ssl.HttpsURLConnection)connection).setSSLSocketFactory(sockets);
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(10000);connection.setReadTimeout(15000);
             connection.setRequestMethod(method);
