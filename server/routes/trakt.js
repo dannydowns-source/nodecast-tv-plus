@@ -10,4 +10,7 @@ router.get('/',handle(accounts.status));
 router.post('/connect',handle(accounts.begin));
 router.post('/poll',handle(accounts.poll));
 router.delete('/',handle(accounts.disconnect));
+const sync=require('../services/traktSync').createSync(accounts);
+router.put('/sync',async(req,res)=>{try{res.json(await accounts.setSync(req.user.id,req.body?.enabled));}catch{res.status(409).json({error:'Sync setting unavailable'});}});
+router.post('/event',async(req,res)=>{try{res.json(await sync.send(req.user.id,req.body?.item,req.body?.action,req.body?.progress));}catch{res.json({synced:false});}});
 module.exports=router;
