@@ -119,6 +119,8 @@ async function testArtworkAuthorization(){
 }
 
 async function testStartupRecovery(){
+ const source=fs.readFileSync(path.join(__dirname,'../public/js/pages/WatchPage.js'),'utf8');
+ assert.match(source,/reportBrowserPlaybackPath\(looksLikeHls \? 'native_hls' : 'direct_media', diagnosticPlayId\);\s*this.video.src = finalUrl;\s*this.armStartupRecovery\(url, diagnosticPlayId, 0\);/);
  const ctx=vm.createContext({window:{},setTimeout:()=>1,clearTimeout:()=>{}});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/js/pages/WatchPage.js'),'utf8')+'\nthis.TestWatch=WatchPage;',ctx);
  const p=Object.create(ctx.TestWatch.prototype);
