@@ -2,10 +2,10 @@ class ChannelVariants {
     static identity(name) {
         let base = String(name || '').trim();
         const tags = [];
-        const prefix = /^(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080P|720P|2160P)\s*[-|:]\s*/i;
+        const prefix = /^(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080[PI]|720P|2160P|480[PI]|576[PI])\s*[-|:]\s*/i;
         let leading;
         while ((leading = base.match(prefix))) { tags.push(leading[1].toUpperCase()); base = base.slice(leading[0].length).trim(); }
-        const suffix = /(?:\s+|\s*[-|]\s*|\s*\[|\s*\()(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080P|720P|2160P)(?:\]|\))?$/i;
+        const suffix = /(?:\s+|\s*[-|]\s*|\s*\[|\s*\()(4K|UHD|FHD|HD|SD|RAW|HEVC|H\.?265|H\.?264|1080[PI]|720P|2160P|480[PI]|576[PI])(?:\]|\))?$/i;
         let match;
         while ((match = base.match(suffix))) {
             tags.push(match[1].toUpperCase());
@@ -18,7 +18,7 @@ class ChannelVariants {
     }
     static recordId(c) { return JSON.stringify([String(c.sourceId), String(c.id)]); }
     static setRule(channel, target, storage = window.localStorage) {
-        if (target && String(channel.sourceId) !== String(target.sourceId)) return false;
+        if (target && (String(channel.sourceId) !== String(target.sourceId) || String(channel.id) === String(target.id) || (channel.tvgId && target.tvgId && String(channel.tvgId) !== String(target.tvgId)))) return false;
         const rules = this.rules(storage);
         rules[this.recordId(channel)] = target ? {merge: this.baseKey(target)} : {separate:true};
         try { storage.setItem('nodecast.variantRules', JSON.stringify(rules)); return true; } catch { return false; }
@@ -67,7 +67,8 @@ class ChannelVariants {
         if (own && String(own.description || '').trim()) return own;
         for (const variant of this.alternatives(channel, catalogue)) {
             const candidate = lookup(variant);
-            if (candidate && (!own || (String(candidate.title) === String(own.title) && +new Date(candidate.start) === +new Date(own.start) && +new Date(candidate.stop) === +new Date(own.stop))) && String(candidate.description || '').trim()) return candidate;
+            if (candidate && !own) return candidate;
+            if (candidate && (String(candidate.title) === String(own.title) && +new Date(candidate.start) === +new Date(own.start) && +new Date(candidate.stop) === +new Date(own.stop)) && String(candidate.description || '').trim()) return candidate;
         }
         return own;
     }
@@ -87,8 +88,9 @@ class ChannelVariants {
             if (items.length < 2 || !items[0].identity.base || (!manual && !items.some(x=>x.identity.tags.length))) continue;
             const signatures = new Set(items.map(x=>x.identity.tags.join('|')));
             if (!manual && signatures.size !== items.length) continue;
-            const epgIds = new Set(items.flatMap(x=>[x.row.sourceChannel.tvgId, x.row.epgChannel?.id]).filter(Boolean).map(String));
-            if (epgIds.size > 1) continue;
+            const providerIds = new Set(items.map(x=>x.row.sourceChannel.tvgId).filter(Boolean).map(String));
+            const matchedIds = new Set(items.map(x=>x.row.epgChannel?.id).filter(Boolean).map(String));
+            if (providerIds.size > 1 || matchedIds.size > 1) continue;
             const preferred = preferences[this.key(items[0].row.sourceChannel, rules)];
             const primary = items.find(x=>String(x.row.sourceChannel.id) === preferred) || items.find(x=>!x.identity.tags.length) || items[0];
             representatives.set(primary.row, {...primary.row, variants: items.map(x=>x.row.sourceChannel)});
