@@ -15,6 +15,7 @@ class TimeshiftControls {
         this.ready = false;
         this.status = null;
         this.cancelWarmup = null;
+        this.startGeneration = 0;
         elements.toggle.addEventListener('click', event => {
             event.stopPropagation();
             if (!player.currentChannel || !player.sourceUrl) return;
@@ -43,7 +44,9 @@ class TimeshiftControls {
     }
 
     async start(channel, onFailure, options = {}) {
-        await this.stopForHandoff();
+        const generation = ++this.startGeneration;
+        await this.stopForHandoff(false);
+        if (generation !== this.startGeneration) return null;
         let settle;
         let timeout;
         let settled = false;
@@ -91,7 +94,8 @@ class TimeshiftControls {
         return url;
     }
 
-    async stopForHandoff() {
+    async stopForHandoff(invalidate = true) {
+        if (invalidate) ++this.startGeneration;
         const client = this.client;
         if (client) {
             this.client = null;
@@ -106,6 +110,7 @@ class TimeshiftControls {
     }
 
     stop() {
+        ++this.startGeneration;
         const client = this.client;
         this.client = null;
         this.cancelWarmup?.();

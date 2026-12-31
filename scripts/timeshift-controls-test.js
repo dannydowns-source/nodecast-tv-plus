@@ -32,12 +32,14 @@ async function main() {
                     update({ state: 'warming_up' });
                 },
                 getPlaylistUrl: () => '/lease/playlist',
-                close: async () => { closed++; }
+                close: async () => { closed++; },
+                closeForHandoff: async () => { closed++; return true; }
             };
         }
     });
     assert.equal(elements.toggle.disabled, false);
     const starting = controls.start(channel, () => failed++);
+    await new Promise(setImmediate);
     update({ state: 'live', segmentCount: 2 });
     assert.equal(controls.ready, false);
     update({ state: 'live', segmentCount: 3, bufferDurationMs: 12000 });
@@ -85,14 +87,16 @@ async function main() {
     const canceled = controls.start(channel, () => failed++);
     controls.stop();
     assert.equal(await canceled, null);
-    assert.equal(closed, 2);
+    assert.equal(closed, 1, 'Canceled initialization must not create a client.');
     player.getLiveBufferSeconds = () => 10;
     const faster = controls.start(channel, () => failed++);
+    await new Promise(setImmediate);
     update({ state: 'live', segmentCount: 4, bufferDurationMs: 16000 });
     assert.equal(await faster, '/lease/playlist');
     controls.stop();
     player.getLiveBufferSeconds = () => 30;
     const safer = controls.start(channel, () => failed++);
+    await new Promise(setImmediate);
     update({ state: 'live', segmentCount: 8, bufferDurationMs: 32000 });
     assert.equal(controls.ready, false);
     update({ state: 'live', segmentCount: 9, bufferDurationMs: 36000 });
