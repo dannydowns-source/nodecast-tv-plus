@@ -9,7 +9,9 @@ $data=Join-Path $root 'data'
 $task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $node=(Get-Command node.exe -ErrorAction Stop).Source
 $npm=(Get-Command npm.cmd -ErrorAction Stop).Source
-$major=[int](& $node -p 'process.versions.node.split(".")[0]')
+$nodeVersion=(& $node --version)
+if($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v(\d+)\.\d+\.\d+'){throw 'Unable to determine Node.js version.'}
+$major=[int]$Matches[1]
 if($major -lt 20){throw 'Install Node.js 22 LTS or newer before continuing.'}
 if($EnableLan){
  if(!(Get-Command pwsh.exe -ErrorAction SilentlyContinue)){throw 'Install PowerShell 7.2 or newer for secure LAN setup.'}
