@@ -1,0 +1,4 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {recommend}=require('../server/services/homeRecommendations');
+(async()=>{const movie=title=>({type:'movie',title,year:2020});const data={Watched:{id:1,genres:[{id:7}],credits:{cast:[{id:8}]}},Alias:{id:1},Similar:{id:2,genres:[{id:7}],credits:{cast:[{id:8}]}},Duplicate:{id:2},Popular:{id:3,vote_average:9,vote_count:1000}};const candidates=['Watched','Alias','Popular','Similar','Duplicate','Unknown'].map(movie);const result=await recommend([{...movie('Watched'),completed:true}],candidates,{lookup:async(t,n)=>data[n]});assert.deepEqual(result.map(r=>r.index),[3,2,5]);assert.equal(result[0].reason,'Matches your genres');const fallback=await recommend([movie('Watched')],candidates,{lookup:async()=>null});assert.equal(fallback.some(r=>r.index===0),false);assert.equal(fallback.length,5);console.log('Home recommendation tests passed');})().catch(e=>{console.error(e);process.exitCode=1;});
