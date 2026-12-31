@@ -16,6 +16,12 @@ class WatchProgress {
         const p=this.percent(row);
         return '<span class="watch-progress-label">'+(this.watched(row)?'✓ Watched':p?p+'% watched':'Unwatched')+'</span><progress class="watch-progress-bar" max="100" value="'+p+'"></progress>';
     }
+    static async importBatch(map,items){
+        const result=await API.request('POST','/trakt/import/match',{items:items.map(x=>x.item)});
+        let count=0;
+        for(const i of result.matches||[]){const x=items[i];if(!x)continue;const key=this.key(x.identity.sourceId,x.identity.type,x.identity.id);if(map.has(key))continue;const row={progress:0,duration:0,data:{...x.item,manualWatched:true,importedFromTrakt:true}};await API.request('POST','/history',{...x.identity,...row});map.set(key,row);count++;}
+        return count;
+    }
     static async toggle(map,identity,data){
         const key=this.key(identity.sourceId,identity.type,identity.id),old=map.get(key);
         if(this.watched(old)){
