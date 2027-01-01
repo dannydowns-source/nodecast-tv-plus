@@ -18,28 +18,12 @@ function sourceScope(sources,source,category){
 }
 function mount(type,container,host){
     if(!container||!host)return;
-    const controls=document.createElement('div');
-    controls.className='vod-layout-control';
-    controls.setAttribute('role','group');
-    controls.setAttribute('aria-label',type==='movie'?'Movie layout':'Series layout');
-    let storage;
-    try { storage=root.localStorage; } catch {}
-    let current=read(type,storage);
-    const buttons=layouts.map(mode=>{
-        const button=document.createElement('button');
-        button.type='button';button.className='btn btn-secondary';
-        button.dataset.vodLayout=mode;
-        button.textContent=mode==='poster'?'Posters':'List';
-        controls.append(button);
-        button.onclick=()=>{ current=mode;write(type,mode,storage);apply(); };
-        return button;
-    });
-    function apply(){
-        container.classList.toggle('vod-list-layout',current==='list');
-        for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.vodLayout===current));
-    }
-    apply();host.append(controls);
-    return controls;
+    // Build 296.3 is poster-only. Leave the legacy preference API readable for
+    // migrations, but never restore the removed list presentation here.
+    container.classList.remove('vod-list-layout');
+    host.querySelectorAll('.vod-layout-control').forEach(el=>el.remove());
+    try { write(type,'poster',root.localStorage); } catch {}
+
 }
 function setSeason(group,expanded){
     group.classList.toggle('collapsed',!expanded);

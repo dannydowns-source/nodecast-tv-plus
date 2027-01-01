@@ -270,7 +270,7 @@ class SeriesPage {
             return;
         }
 
-        VodVariants.controls(this.searchInput?.parentElement,'series',()=>this.filterAndRender());
+        VodVariants.controls(this.searchInput?.closest('.series-controls')?.querySelector('.vod-group-host'),'series',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
         this.filteredSeries=VodVariants.group(this.seriesList,'series').filter(item=>{
@@ -386,7 +386,8 @@ class SeriesPage {
     renderSeriesMetadata(series, response, extra) {
         const meta = MovieMetadata.merge(SeriesMetadata.series(series,response),extra);
         this.detailsTitle.textContent = meta.title;
-        this.detailsPlot.textContent = meta.description;
+        this.detailsPlot.textContent = meta.description || '';
+        this.detailsPlot.hidden = !meta.description;
         MovieMetadata.setArtwork(this.detailsPoster,meta.poster,meta.posterFallback);
         this.detailsPanel.querySelector('.extended-series-metadata')?.remove();
         const panel = MovieMetadata.renderDetails(meta, {series:true}); panel.className = 'extended-series-metadata';
@@ -408,6 +409,7 @@ class SeriesPage {
         this.returnCard=activeCard?{source:activeCard.dataset.sourceId,id:activeCard.dataset.seriesId}:null;
         this.currentSeries = series;
         this.currentSeriesInfo = null;
+        const summary=this.detailsPanel.querySelector('#series-progress-summary');if(summary)summary.textContent='';
         this.refreshResume=null;
         const request = this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
 
@@ -595,6 +597,7 @@ class SeriesPage {
     updateSeasonWatchedCounts(){
         const map=this.watchProgress||new Map(),series=this.currentSeries;
         if(!series)return;
+        let total=0,watched=0;
         this.seasonsContainer.querySelectorAll('.season-group').forEach(group=>{
             const rows=[...group.querySelectorAll('.episode-item')];let count=0;
             for(const row of rows){const season=group.dataset.season,ep=this.currentSeriesInfo?.episodes?.[season]?.[Number(row.dataset.episodeIndex)];if(!ep)continue;
@@ -602,7 +605,9 @@ class SeriesPage {
                 row.querySelector('.watch-progress').innerHTML=WatchProgress.render(progress);if(WatchProgress.watched(progress))count++;
             }
             group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';
+            total+=rows.length;watched+=count;
         });
+        const summary=this.detailsPanel.querySelector('#series-progress-summary');if(summary)summary.textContent=total?watched+' of '+total+' episodes watched':'';
         this.refreshResume?.();
     }
     async playEpisode(episodeEl) {

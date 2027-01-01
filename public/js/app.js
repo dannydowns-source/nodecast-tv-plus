@@ -442,8 +442,9 @@ class App {
         window.location.replace(NodeCastUrl.resolve('/login.html?signed_out=1'));
     }
 
-    navigateTo(pageName, replaceHistory = false) {
-        pageName = this.resolveNavigationTarget(pageName);
+    navigateTo(pageName, replaceHistory = false, options = {}) {
+        const guidePlayback=options.guidePlayback===true&&this.currentPage==='guide'&&pageName==='live';
+        if(!guidePlayback)pageName = this.resolveNavigationTarget(pageName);
         if(!this.pages[pageName])return;
 
         // Don't navigate if already on this page
@@ -480,7 +481,7 @@ class App {
 
         if(NodeCastWorkspace.PAGES.includes(this.currentPage)&&this.currentPage!==pageName)this.previousBrowsePage=this.currentPage;
         this.currentPage = pageName;
-        if(NodeCastWorkspace.PAGES.includes(pageName))this.workspace?.update({lastPage:pageName});
+        if(NodeCastWorkspace.PAGES.includes(pageName)&&this.navigationSettings.visibleTabs[pageName]!==false)this.workspace?.update({lastPage:pageName});
 
         if (this.pages[pageName]?.show) {
             this.pages[pageName].show();

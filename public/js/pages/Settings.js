@@ -380,6 +380,7 @@ class SettingsPage {
             try {
                 const updatedSettings = await API.settings.update({ navigation });
                 this.app.player.settings.navigation = updatedSettings.navigation;
+                if(navigation.landingPage!==this.app.navigationSettings.landingPage)this.app.workspace?.update({resumeLast:false});
                 this.app.setNavigationSettings(updatedSettings.navigation);
                 this.renderInterfaceSettings(updatedSettings.navigation);
                 showStatus('Interface settings saved.');
@@ -1385,10 +1386,10 @@ class SettingsPage {
         disconnect.onclick=run(async()=>{await API.request('DELETE','/trakt');await refresh();});
         get('configure').onclick=async()=>{
             get('configure').disabled=true;try{
-                await API.request('PUT','/trakt/configuration',{clientId:get('client-id').value.trim(),clientSecret:get('client-secret').value.trim(),redirectUri:get('redirect-uri')?.value.trim()||''});
+                await API.request('PUT','/trakt/configuration',{clientId:get('client-id').value.trim()});
                 get('config-status').textContent='Application credentials saved. Select Connect Trakt.';await refresh();
             }catch(e){get('config-status').textContent=e.message||'Unable to save Trakt credentials';}
-            finally{get('client-id').value=get('client-secret').value='';get('configure').disabled=false;}
+            finally{get('client-id').value='';get('configure').disabled=false;}
         };
         displayCode(null);
         try{await refresh();}catch{connect.disabled=disconnect.disabled=poll.disabled=true;if(pkce)pkce.disabled=true;status.textContent='Trakt unavailable';}

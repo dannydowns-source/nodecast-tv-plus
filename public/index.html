@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="css/guide.css?v=1">
   <link rel="stylesheet" href="css/multiview.css?v=1">
   <link rel="stylesheet" href="css/live-refinement.css?v=1">
+  <link rel="stylesheet" href="css/refinement-2963.css?v=1">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="stylesheet" href="css/recording-playback.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -375,24 +376,24 @@
           <h2>TV Guide</h2>
           <button type="button" id="guide-categories-toggle" class="btn btn-ghost" aria-expanded="false" aria-controls="guide-category-sidebar">Categories</button>
           <div class="guide-controls" aria-label="Guide filters">
-            <label><input type="checkbox" id="epg-group-variants"> Group channel versions</label>
-            <select id="epg-source-select" class="source-select" aria-label="IPTV source">
+            <label class="guide-filter" for="epg-source-select">Source<select id="epg-source-select" class="source-select" aria-label="IPTV source">
               <option value="">All Sources</option>
-            </select>
-            <select aria-label="Channel group" id="epg-group-select" class="source-select">
+            </select></label>
+            <label class="guide-filter" id="guide-group-filter" for="epg-group-select">Group<select aria-label="Channel group" id="epg-group-select" class="source-select">
               <option value="">All Groups</option>
-            </select>
-            <select id="guide-theme" aria-label="TV Guide theme" class="source-select">
+            </select></label>
+            <label class="guide-filter" for="guide-theme">Theme<select id="guide-theme" aria-label="TV Guide theme" class="source-select">
               <option value="system">App theme</option>
               <option value="midnight">Midnight</option>
               <option value="slate">Slate</option>
               <option value="contrast">High contrast</option>
-            </select>
+            </select></label>
             <div class="search-wrapper">
               <input type="text" id="epg-search" placeholder="Search channels..." class="search-input">
               <button type="button" class="search-clear" title="Clear search">&times;</button>
             </div>
           </div>
+          <button type="button" id="guide-settings-open" class="btn btn-secondary">TV Guide Settings</button>
           <div class="guide-date-controls" aria-label="Guide date navigation">
             <button id="guide-prev-day" class="btn btn-ghost" aria-label="Previous day">−1 day</button>
             <button id="guide-today" class="btn btn-ghost">Today</button>
@@ -405,6 +406,7 @@
         <div class="epg-guide-body">
           <aside id="guide-category-sidebar" class="epg-category-sidebar" aria-label="Channel categories" hidden>
             <label for="guide-category-list">Categories</label>
+            <label class="guide-grouping-label"><input type="checkbox" id="epg-group-variants"> Group Channel Versions</label>
             <select id="guide-category-list" size="12" aria-label="Channel category">
               <option value="">All Groups</option>
             </select>
@@ -421,20 +423,21 @@
       <!-- Movies Page -->
       <div id="page-movies" class="page">
         <div class="movies-header">
-          <h2>Movies</h2>
+          <button type="button" class="btn btn-secondary" id="movies-manage-categories">Manage Categories</button>
           <div class="movies-controls">
-            <select id="movies-source-select" class="source-select">
+            <div class="vod-source-stack">
+            <select id="movies-source-select" aria-label="Source" class="source-select">
               <option value="">All Sources</option>
             </select>
-            <button type="button" class="btn btn-secondary" id="movies-manage-categories">Manage categories</button>
-            <select id="movies-category-select" class="source-select">
+            <select id="movies-category-select" aria-label="Category" class="source-select">
               <option value="">All Categories</option>
             </select>
+            </div>
+            <div class="vod-group-host"></div>
             <div class="search-wrapper">
               <input type="text" id="movies-search" placeholder="Search movies..." class="search-input">
               <button type="button" class="search-clear" title="Clear search">&times;</button>
             </div>
-            <button id="movies-trakt-import" class="btn btn-secondary">Import Trakt watched movies (first 500)</button>
             <button id="movies-favorites-btn" class="btn btn-icon btn-ghost" title="Show Favorites Only">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
                 <path
@@ -453,15 +456,17 @@
       <!-- Series Page -->
       <div id="page-series" class="page">
         <div class="series-header">
-          <h2>Series</h2>
+          <button type="button" class="btn btn-secondary" id="series-manage-categories">Manage Categories</button>
           <div class="series-controls">
-            <select id="series-source-select" class="source-select">
+            <div class="vod-source-stack">
+            <select id="series-source-select" aria-label="Source" class="source-select">
               <option value="">All Sources</option>
             </select>
-            <button type="button" class="btn btn-secondary" id="series-manage-categories">Manage categories</button>
-            <select id="series-category-select" class="source-select">
+            <select id="series-category-select" aria-label="Category" class="source-select">
               <option value="">All Categories</option>
             </select>
+            </div>
+            <div class="vod-group-host"></div>
             <div class="search-wrapper">
               <input type="text" id="series-search" placeholder="Search series..." class="search-input">
               <button type="button" class="search-clear" title="Clear search">&times;</button>
@@ -491,7 +496,7 @@
                 <p id="series-plot"></p>
               </div>
             </div>
-            <div id="series-seasons" class="series-seasons"></div>
+            <h3 class="series-episodes-heading">Seasons and episodes</h3><div id="series-progress-summary" role="status"></div><div id="series-seasons" class="series-seasons"></div>
           </div>
         </div>
       </div>
@@ -525,7 +530,7 @@
           <div id="tab-sources" class="tab-content active">
             <div class="source-section">
               <div class="section-header">
-                <h3>Xtream Connections</h3>
+                <h3>Xtream Codes</h3>
                 <button class="btn btn-primary" id="add-xtream">+ Add Xtream</button>
               </div>
               <div id="xtream-list" class="source-list"></div>
@@ -1152,11 +1157,13 @@
 
           <!-- Manage Content Tab -->
           <div id="tab-content" class="tab-content">
-            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><p class="hint">Optional subtitle service. Server API configuration is required before connecting your account.</p><div id="os-config" hidden><label>OpenSubtitles application API key <input id="os-api-key" type="password" autocomplete="off"></label><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">Get an API key</a> <button class="btn" id="os-configure">Save API key</button><p id="os-config-status"></p></div><input id="os-user" aria-label="OpenSubtitles username" autocomplete="username" placeholder="Username"><input id="os-password" aria-label="OpenSubtitles password" type="password" autocomplete="current-password" placeholder="Password"><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><label><input type="checkbox" onchange="localStorage.setItem('nodecast-os-auto',String(this.checked))" id="os-auto"> Automatically download matching subtitles (uses quota)</label><button id="os-login" class="btn" disabled>Connect</button><button id="os-save" class="btn" disabled>Save languages</button><button id="os-disconnect" class="btn" disabled>Disconnect</button><p role="status"></p></section>
+            <section id="os-settings" class="settings-section"><h3>OpenSubtitles</h3><p class="hint">Optional subtitle service. Server API configuration is required before connecting your account.</p><div id="os-config" hidden><label>OpenSubtitles application API key <input id="os-api-key" type="password" autocomplete="off"></label><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">Get an API key</a> <button class="btn" id="os-configure">Save API key</button><p id="os-config-status"></p></div><div class="os-credentials-grid"><label>Username<input id="os-user" autocomplete="username" placeholder="Username"></label><label>Password<input id="os-password" type="password" autocomplete="current-password" placeholder="Password"></label></div><label>Preferred languages <input id="os-languages" value="en" placeholder="en,fr"></label><label><input type="checkbox" onchange="localStorage.setItem('nodecast-os-auto',String(this.checked))" id="os-auto"> Automatically download matching subtitles (uses quota)</label><button id="os-login" class="btn" disabled>Connect</button><button id="os-save" class="btn" disabled>Save languages</button><button id="os-disconnect" class="btn" disabled>Disconnect</button><p role="status"></p></section>
             <section id="trakt-settings" class="settings-section">
               <h3>Trakt Account</h3>
+              <button type="button" id="movies-trakt-import" class="btn btn-secondary">Import Trakt watched movies (first 500)</button>
+              <p id="movies-trakt-import-status" role="status"></p>
               <p class="hint">Connect your personal Trakt account. Synchronization is optional and disabled by default. Configure a Trakt application Client ID first. A Client Secret is not required for new applications.</p>
-              <div id="trakt-config" hidden><label>Trakt application client ID <input id="trakt-client-id" autocomplete="off"></label><label>Legacy Client Secret (optional) <input id="trakt-client-secret" type="password" autocomplete="off" placeholder="Leave blank if not issued"></label><label>PKCE HTTPS callback (optional) <input id="trakt-redirect-uri" type="url" autocomplete="off" placeholder="https://your-server.example/api/trakt/callback"></label><p class="hint">For browser PKCE, register the exact HTTPS callback for this NodeCast server in your Trakt application and sign into NodeCast at that address. For TV device codes, enable device authorization instead; no callback is required.</p><a href="https://app.trakt.tv/settings/apps" target="_blank" rel="noopener noreferrer">Manage Trakt API applications</a> <button class="btn" id="trakt-configure">Save application credentials</button><p id="trakt-config-status"></p></div>
+              <div id="trakt-config" hidden><label>Trakt application client ID <input id="trakt-client-id" autocomplete="off"></label><p class="hint">For TV device codes, enable device authorization in your Trakt application. Previously configured browser authorization remains available.</p><a href="https://app.trakt.tv/settings/apps" target="_blank" rel="noopener noreferrer">Manage Trakt API applications</a> <button class="btn" id="trakt-configure">Save application credentials</button><p id="trakt-config-status"></p></div>
               <p id="trakt-code" hidden></p>
               <a id="trakt-activate" hidden target="_blank" rel="noopener noreferrer">Open Trakt activation</a>
               <label><input type="checkbox" id="trakt-sync" disabled> Enable Trakt synchronization</label>
@@ -1925,22 +1932,22 @@
   <script src="js/components/SourceManager.js?v=11"></script>
   <script src="js/components/ChannelVariants.js?v=6"></script>
   <script src="js/components/CatchupPolicy.js?v=1"></script>
-  <script src="js/components/EpgGuide.js?v=15"></script>
-  <script src="js/components/VodBrowse.js?v=1"></script>
-  <script src="js/components/WorkspacePreferences.js?v=1"></script>
+  <script src="js/components/EpgGuide.js?v=16"></script>
+  <script src="js/components/VodBrowse.js?v=2"></script>
+  <script src="js/components/WorkspacePreferences.js?v=2"></script>
   <script src="js/pages/HomePage.js?v=11"></script>
   <script src="js/pages/LivePage.js?v=4"></script>
-  <script src="js/pages/Guide.js?v=5"></script>
+  <script src="js/pages/Guide.js?v=6"></script>
   <script src="js/components/CategoryPreferences.js?v=1"></script>
   <script src="js/components/MovieMetadata.js?v=8"></script>
   <script src="js/components/WatchProgress.js?v=5"></script>
-    <script src="js/components/VodVariants.js?v=3"></script>
-    <script src="js/pages/MoviesPage.js?v=22"></script>
+    <script src="js/components/VodVariants.js?v=4"></script>
+    <script src="js/pages/MoviesPage.js?v=23"></script>
   <script src="js/components/SeriesMetadata.js?v=3"></script>
-  <script src="js/pages/SeriesPage.js?v=19"></script>
+  <script src="js/pages/SeriesPage.js?v=20"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=28"></script>
+  <script src="js/pages/Settings.js?v=29"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
@@ -1971,7 +1978,7 @@
   <script src="js/components/PlayerChrome.js?v=2"></script>
   <script src="js/components/RemoteNavigation.js?v=12"></script>
   <script src="js/components/Multiview.js?v=1"></script>
-  <script src="js/app.js?v=18"></script>
+  <script src="js/app.js?v=19"></script>
 </body>
 
 </html>

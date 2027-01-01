@@ -39,6 +39,7 @@ function startup({hash,nav,workspace,mfa,autoPlay}){
  const visible=PAGES.filter(page=>allowed(page,nav));
  const fallback=allowed(nav?.landingPage,nav)?nav.landingPage:(visible[0]||'home');
  if(allowed(hash,nav)||['settings','account'].includes(hash))return{page:hash,autoPlay:hash==='live'&&autoPlay===true};
+ if(fallback==='guide'&&nav?.landingPage==='guide')return{page:'guide',autoPlay:false};
  if(autoPlay===true&&allowed('live',nav))return{page:'live',autoPlay:true};
  if(workspace?.resumeLast!==false&&allowed(workspace?.lastPage,nav))return{page:workspace.lastPage,autoPlay:false};
  return{page:fallback,autoPlay:false};

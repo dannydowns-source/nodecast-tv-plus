@@ -31,6 +31,8 @@ class MoviesPage {
 
     init() {
         VodBrowse.mount('movie',this.container,this.searchInput?.closest('.movies-controls'));
+        const importButton=document.getElementById('movies-trakt-import');
+        if(importButton)importButton.onclick=()=>this.importTraktWatchedMovies(importButton);
         document.getElementById('movies-manage-categories')?.addEventListener('click', async () => {
             await this.loadCategories();
             this.categoryPreferences.open(this.manageableCategories || [], this.sources, async () => {
@@ -93,8 +95,29 @@ class MoviesPage {
             await this.loadCategories();
             await this.loadMovies();
         } else {this.filterAndRender();}
-        const button=document.getElementById('movies-trakt-import');
-        if(button)button.onclick=async()=>{button.disabled=true;try{let count=0;for(let i=0;i<Math.min(this.movies.length,500);i+=50){count+=await WatchProgress.importBatch(this.watchProgress,this.movies.slice(i,i+50).map(m=>({identity:{sourceId:m.sourceId,type:'movie',id:m.stream_id},item:{type:'movie',title:m.name,year:m.year}})));}this.filterAndRender();button.textContent='Imported '+count+' movies';}catch{button.textContent='Import unavailable';}finally{button.disabled=false;}};
+    }
+
+    async importTraktWatchedMovies(button) {
+        const status=document.getElementById('movies-trakt-import-status');
+        if(button.disabled)return;button.disabled=true;
+        try {
+            if(status)status.textContent='Checking movie catalogue…';
+            // Import does not depend on visiting Movies or the selected UI filter.
+            const sources=(await API.sources.getAll()).filter(s=>s.type==='xtream'&&s.enabled&&API.sources.isVisibleIn(s,'movies'));
+            const movies=[];
+            for(const source of sources){
+                if(movies.length>=500)break;
+                const [rows,hidden]=await Promise.all([API.proxy.xtream.vodStreams(source.id,null),API.channels.getHidden(source.id)]);
+                const hiddenCategories=new Set((hidden||[]).filter(row=>row.item_type==='vod_category').map(row=>String(row.item_id)));
+                for(const movie of (Array.isArray(rows)?rows:[]).filter(m=>!hiddenCategories.has(String(m.category_id))).slice(0,500-movies.length))movies.push({...movie,sourceId:source.id});
+            }
+            const map=await WatchProgress.load();let count=0;
+            for(let i=0;i<movies.length;i+=50){count+=await WatchProgress.importBatch(map,movies.slice(i,i+50).map(m=>({identity:{sourceId:m.sourceId,type:'movie',id:m.stream_id},item:{type:'movie',title:m.name,year:m.year}})));}
+            this.watchProgress=map;
+            if(this.app.currentPage==='movies')this.filterAndRender();
+            if(status)status.textContent='Imported '+count+' movies (checked '+movies.length+').';
+        }catch{if(status)status.textContent='Import unavailable. Previously imported history is retained.';}
+        finally{button.disabled=false;}
     }
 
     hide() {
@@ -260,7 +283,7 @@ class MoviesPage {
             return;
         }
 
-        VodVariants.controls(this.searchInput?.parentElement,'movie',()=>this.filterAndRender());
+        VodVariants.controls(this.searchInput?.closest('.movies-controls')?.querySelector('.vod-group-host'),'movie',()=>this.filterAndRender());
         const searchTerm = this.searchInput?.value?.toLowerCase() || '';
 
         this.filteredMovies=VodVariants.group(this.movies,'movie').filter(item=>{
@@ -322,6 +345,9 @@ class MoviesPage {
             const rating = movie.rating ? `${Icons.star} ${escapeHtml(movie.rating)}` : '';
 
             const isFav = VodVariants.isFavorite(movie,'movie',this.favoriteIds);
+            const progress=WatchProgress.shared(this.watchProgress,VodVariants.movieIdentities(movie));
+            const watched=WatchProgress.watched(progress),percent=WatchProgress.percent(progress);
+            const watchLabel=watched?'Watched':percent?percent+'% watched':'Unwatched';
 
             card.innerHTML = `
                 <div class="movie-poster">
@@ -330,6 +356,7 @@ class MoviesPage {
                     <div class="movie-play-overlay">
                         <span class="play-icon">${Icons.play}</span>
                     </div>
+                    <button type="button" class="watch-toggle poster-watch-toggle" aria-label="${watched?'Mark unwatched':'Mark watched'}" aria-pressed="${watched}">${watchLabel}</button>
                     <button class="favorite-btn ${isFav ? 'active' : ''}" type="button" aria-label="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-pressed="${isFav}" title="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}">
                         <span class="fav-icon">${isFav ? Icons.favorite : Icons.favoriteOutline}</span>
                     </button>
@@ -338,8 +365,7 @@ class MoviesPage {
                     <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
                     <div class="movie-title" title="${escapeHtml(movie.name)}">${escapeHtml(MovieMetadata.displayTitle(movie.name))}</div>
                     <p class="vod-list-description">${escapeHtml(String(movie.plot || movie.description || '').slice(0,350))}</p>
-                    <div class="watch-progress">${WatchProgress.render(WatchProgress.shared(this.watchProgress,VodVariants.movieIdentities(movie)))}</div>
-                    <button type="button" class="watch-toggle btn btn-secondary">Toggle watched</button>
+                    ${percent>0&&percent<90?`<progress class="watch-progress-bar" max="100" value="${percent}" aria-label="Movie watch progress"></progress>`:''}
                     <div class="movie-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
@@ -396,7 +422,8 @@ class MoviesPage {
         const render = metadata => content.replaceChildren(MovieMetadata.renderDetails(metadata));
         let meta=MovieMetadata.normalize(movie);
         render(meta);
-        dialog.append(content,status,play,close);
+        const actions=document.createElement('div');actions.className='movie-details-actions';actions.append(play,close);
+        dialog.append(actions,content,status);
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog); dialog.showModal();
         try {

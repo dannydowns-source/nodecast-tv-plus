@@ -14,7 +14,7 @@ const read=name=>fs.readFileSync(path.join(dir,name),'utf8');
  const movie=index.slice(index.indexOf('<div id="page-movies"'),index.indexOf('<!-- Settings Page -->'));
  // Render real catalogue markup and CSS, with deterministic provider and history fixtures.
  await page.route('http://nodecast.test/**',route=>{
-    if(route.request().url()==='http://nodecast.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>'+read('css/main.css')+'\n'+read('css/vod-browse.css')+'\n.page.active{height:100vh}</style></head><body><div id="page-home" class="page"></div>'+movie+'</body></html>'});
+    if(route.request().url()==='http://nodecast.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>'+read('css/main.css')+'\n'+read('css/vod-browse.css')+'\n'+read('css/refinement-2963.css')+'\n'+read('css/home-refinement.css')+'\n.page.active{height:100vh}</style></head><body><div id="page-home" class="page"></div>'+movie+'</body></html>'});
     return route.fulfill({status:404,body:''});
  });
  await page.goto('http://nodecast.test/');
@@ -31,16 +31,17 @@ const read=name=>fs.readFileSync(path.join(dir,name),'utf8');
  window.activate=id=>{document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='page-'+id));app.currentPage=id;};
  window.app={currentPage:'movies',pages:{watch:{playVariants:async()=>{}}},navigateTo:activate};`});
  for(const name of ['js/htmlEscape.js','js/components/WatchProgress.js','js/components/VodVariants.js','js/components/MovieMetadata.js','js/components/SeriesMetadata.js','js/components/VodBrowse.js','js/components/WorkspacePreferences.js','js/pages/MoviesPage.js','js/pages/SeriesPage.js','js/pages/HomePage.js','js/components/RemoteNavigation.js'])await page.addScriptTag({path:path.join(dir,name)});
- await page.evaluate(async()=>{MovieMetadata.enrich=async()=>null;window.movies=new MoviesPage(app);window.series=new SeriesPage(app);activate('movies');await movies.show();});
+ await page.evaluate(async()=>{localStorage.setItem('nodecast-browse-layout-movie','list');localStorage.setItem('nodecast-browse-layout-series','list');MovieMetadata.enrich=async()=>null;window.movies=new MoviesPage(app);window.series=new SeriesPage(app);activate('movies');await movies.show();});
  await page.locator('#movies-grid .movie-card').first().waitFor();
  assert.equal(await page.locator('#movies-grid .movie-card').count(),2);
- await page.locator('#page-movies [data-vod-layout="list"]').click();
- assert.equal(await page.locator('#movies-grid').evaluate(el=>el.classList.contains('vod-list-layout')),true);
+ assert.equal(await page.locator('#page-movies [data-vod-layout="list"]').count(),0);
+ assert.equal(await page.locator('#movies-grid').evaluate(el=>el.classList.contains('vod-list-layout')),false);
+ assert.equal(await page.locator('#movies-grid .poster-watch-toggle').first().textContent(),'Unwatched');
  for(const width of [1440,1024,768,390]){
   await page.setViewportSize({width,height:800});
   const box=await page.locator('#movies-grid .movie-card').first().boundingBox();
   const parent=await page.locator('#movies-grid').boundingBox();
-  assert.ok(box.width>0&&box.x>=parent.x-1&&box.x+box.width<=parent.x+parent.width+1,'list card overflow '+width);
+  assert.ok(box.width>0&&box.x>=parent.x-1&&box.x+box.width<=parent.x+parent.width+1,'poster card overflow '+width);
  }
  await page.locator('#movies-category-select').selectOption('2:7');
  await page.waitForFunction(()=>!movies.isLoading&&movies.filteredMovies.length===1);
@@ -48,8 +49,7 @@ const read=name=>fs.readFileSync(path.join(dir,name),'utf8');
  assert.deepEqual(await page.evaluate(()=>calls.at(-1)),['movie',2,'7']);
  await page.evaluate(async()=>{activate('series');await series.show()});
  assert.equal(await page.locator('#series-grid').evaluate(el=>el.classList.contains('vod-list-layout')),false);
- await page.locator('#page-series [data-vod-layout="list"]').click();
- assert.equal(await page.locator('#series-grid').evaluate(el=>el.classList.contains('vod-list-layout')),true);
+ assert.equal(await page.locator('#page-series [data-vod-layout="list"]').count(),0);
  await page.locator('#series-category-select').selectOption('1:7');
  await page.waitForFunction(()=>!series.isLoading&&series.filteredSeries.length===1);
  assert.deepEqual(await page.evaluate(()=>calls.at(-1)),['series',1,'7']);
@@ -65,12 +65,13 @@ const read=name=>fs.readFileSync(path.join(dir,name),'utf8');
  await resume.click();assert.equal(await page.evaluate(()=>played),'102');
  await page.locator('.series-back-btn').click();
  assert.equal(await page.evaluate(()=>document.activeElement.dataset.seriesId),'12');
- assert.equal(await page.evaluate(()=>VodBrowse.read('movie',localStorage)),'list');
- assert.equal(await page.evaluate(()=>VodBrowse.read('series',localStorage)),'list');
+ assert.equal(await page.evaluate(()=>VodBrowse.read('movie',localStorage)),'poster');
+ assert.equal(await page.evaluate(()=>VodBrowse.read('series',localStorage)),'poster');
  // exact-index binding for records sharing a provider ID; actual home renderer.
  await page.evaluate(async()=>{activate('home');window.home=new HomePage(app);home.renderLayout();window.chosen=null;home.playItem=item=>{window.chosen=item.source_id;};home.renderHistory([{source_id:1,item_type:'movie',item_id:11,data:{title:'One'},progress:5,duration:10},{source_id:2,item_type:'movie',item_id:11,data:{title:'Two'},progress:5,duration:10}]);});
  await page.locator('#continue-watching-list .dashboard-card').nth(1).focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>chosen),2);
  assert.deepEqual(errors,[]);
- console.log('VOD browser: four viewport layouts, isolated preferences, provider categories, remote season focus, resume and history identity passed.');
+ console.log('VOD browser: four viewport poster layouts, migrated preferences, provider categories, remote season focus, resume and history identity passed.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
+

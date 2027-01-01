@@ -117,8 +117,8 @@ class VodVariants {
     static controls(container,type,refresh) {
         if(!container||container.querySelector('[data-vod-grouping]'))return;
         const wrap=document.createElement('div');wrap.className='vod-group-settings';wrap.dataset.vodGrouping=type;
-        const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=!!this.read(type).enabled;label.append(input,' Group duplicate versions');
-        const fallbackLabel=document.createElement('label'),fallback=document.createElement('input');fallback.type='checkbox';fallback.checked=!!this.read(type).fallback;fallback.disabled=!input.checked;fallbackLabel.append(fallback,' Try another version if playback fails');
+        const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=!!this.read(type).enabled;label.append(input,' Group Duplicate Versions');
+        const fallbackLabel=document.createElement('label'),fallback=document.createElement('input');fallback.type='checkbox';fallback.checked=!!this.read(type).fallback;fallback.disabled=!input.checked;fallbackLabel.append(fallback,' Try Another Version if Playback Fails');
         wrap.append(label,fallbackLabel);container.prepend(wrap);
         input.onchange=()=>{const r=this.read(type);r.enabled=input.checked;this.save(type,r);fallback.disabled=!input.checked;refresh();};
         fallback.onchange=()=>{const r=this.read(type);r.fallback=fallback.checked;this.save(type,r);};
@@ -135,7 +135,7 @@ class VodVariants {
             separate.onclick=()=>{this.separate(x,type,r);this.save(type,r);dialog.close();refresh();};
         }
         const candidates=this.candidates(item,all,type,r),search=document.createElement('input'),select=document.createElement('select'),merge=document.createElement('button');
-        search.type='search';search.placeholder='Find a version to merge';search.setAttribute('aria-label','Find a version to merge');select.setAttribute('aria-label','Version to merge');merge.textContent='Merge selected version';
+        search.type='search';search.placeholder='';search.setAttribute('aria-label','Find a version to merge');select.setAttribute('aria-label','Version to merge');merge.textContent='Merge selected version';
         const populate=()=>{select.replaceChildren();for(const x of candidates.filter(x=>String(x.name).toLowerCase().includes(search.value.toLowerCase())).slice(0,100)){const o=document.createElement('option');o.value=this.key(x,type);o.textContent=x.name;select.append(o);}merge.disabled=!select.options.length;};
         search.oninput=populate;populate();
         merge.onclick=()=>{const other=candidates.find(x=>this.key(x,type)===select.value);if(!other||!confirm('Group these titles as versions of the same '+type+'?'))return;if(this.mergeGroups(item,other,type,r)){this.save(type,r);dialog.close();refresh();}};

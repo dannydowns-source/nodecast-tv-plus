@@ -43,6 +43,7 @@ class EpgGuide {
         this.categorySidebar.hidden = !expanded;
         this.categoryToggle.setAttribute('aria-expanded', String(Boolean(expanded)));
         if (this.groupSelect) this.groupSelect.hidden = Boolean(expanded);
+        const filter = document.getElementById('guide-group-filter'); if(filter)filter.hidden=Boolean(expanded);
         this.saveGuidePreference('nodecast.guideCategoriesExpanded', String(Boolean(expanded)));
         if (rerender && this.fullEpgLoaded) this.render();
     }
@@ -82,10 +83,13 @@ class EpgGuide {
         this.categoryList = document.getElementById('guide-category-list');
         this.themeSelect = document.getElementById('guide-theme');
         this.selectedSource = '';
-        this.groupVariants = localStorage.getItem('nodecast.guideGrouping') === 'true';
+        this.groupVariants = this.readGuidePreference('nodecast.guideGrouping') === 'true';
+        this.showChannelNumbers = this.readGuidePreference('nodecast.guideChannelNumbers') !== 'false';
+        if (this.guidePage) this.guidePage.dataset.channelNumbers=String(this.showChannelNumbers);
+        document.getElementById('guide-settings-open')?.addEventListener('click',()=>this.openGuideSettings());
         const groupingToggle = document.getElementById('epg-group-variants');
         if (groupingToggle) groupingToggle.checked = this.groupVariants;
-        document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; localStorage.setItem('nodecast.guideGrouping', String(this.groupVariants)); this.render(); });
+        document.getElementById('epg-group-variants')?.addEventListener('change', event => { this.groupVariants = event.target.checked; this.saveGuidePreference('nodecast.guideGrouping', String(this.groupVariants)); this.render(); });
         this.searchInput = document.getElementById('epg-search');
         if (this.searchInput) {
             this.searchInput.placeholder = 'Search channels or programmes';
@@ -195,6 +199,7 @@ class EpgGuide {
         });
 
         document.querySelector('.guide-header')?.addEventListener('keydown', e => {
+            if(e.key==='Select'&&e.target.matches('button:not([disabled])')){e.preventDefault();if(!e.repeat)e.target.click();return;}
             if (e.key !== 'ArrowDown' || !e.target.matches('button')) return;
             if (!this.filteredChannels.length) return;
             e.preventDefault();
@@ -209,6 +214,7 @@ class EpgGuide {
                 .filter(el => !el.closest('details:not([open])') || el.tagName === 'SUMMARY');
             const index = controls.indexOf(e.target);
             if (index < 0 || e.target.tagName === 'SELECT') return;
+            if(e.key==='Select'&&e.target.tagName==='BUTTON'){e.preventDefault();if(!e.repeat)e.target.click();return;}
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault(); controls[index+(e.key==='ArrowLeft'?-1:1)]?.focus();
             }
@@ -547,6 +553,7 @@ class EpgGuide {
         if (playableChannels.length === 0) {
             this.detachGuideScroll();
             this._guideResizeObserver?.disconnect();
+            this.settingsChannel=null;
             this.programmePanel.hidden = !window.app?.pages?.guide?.preview;
             this.container.innerHTML = `
                 <div class="empty-state">
@@ -876,13 +883,12 @@ class EpgGuide {
                 select();
                 const now = Date.now();
                 if (Date.parse(prog.dataset.start) <= now && now < Date.parse(prog.dataset.stop)) {
-                    const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
-                    if (channel) window.app?.pages?.guide?.activateChannel(channel);
+                    this.programmePanel?.querySelector('#epg-watch-now')?.focus();
                 }
             };
             prog.addEventListener('click', activate);
             prog.addEventListener('keydown', e => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (['Enter',' ','Select'].includes(e.key)) {
                     e.preventDefault(); if (e.repeat) return; activate();
                     if (Date.parse(prog.dataset.stop) <= Date.now()) this.programmePanel?.querySelector('#epg-replay')?.focus();
                     return;
@@ -921,7 +927,7 @@ class EpgGuide {
                     if (next < 0) this.focusProgrammeActions();
                     else if (next < this.filteredChannels.length) this.focusGuideRow(next, this.selection?.time || this.startTime.getTime());
                 }
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) this.activateRowChannel(row); }
+                if (['Enter',' ','Select'].includes(e.key)) { e.preventDefault(); if (!e.repeat) this.activateRowChannel(row); }
             });
             info.addEventListener?.('focus', () => {
                 if (!row.querySelector('.epg-program[data-start]')) this.selectEmptyChannel(row);
@@ -979,7 +985,7 @@ class EpgGuide {
     }
 
     focusProgrammeActions() {
-        const target = this.programmePanel?.querySelector('#epg-replay') || this.programmePanel?.querySelector('#epg-more-actions summary') || this.programmePanel?.querySelector('#epg-catchup-settings') || this.programmePanel?.querySelector('.epg-preview-expand');
+        const target = this.programmePanel?.querySelector('#epg-watch-now, #epg-replay, #epg-reminder, .epg-preview-expand') || document.getElementById('guide-settings-open');
         (target || document.getElementById('guide-today'))?.focus();
     }
 
@@ -1221,6 +1227,7 @@ class EpgGuide {
         } else {
             this.dateDisplay.textContent = date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
         }
+        this.dateDisplay.textContent += ' · ' + date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
     }
 
     /**
@@ -1364,10 +1371,7 @@ class EpgGuide {
         panel.querySelector('#epg-selected-description').textContent='';
         panel.querySelector('#epg-selected-progress').hidden=true;
         panel.querySelector('#epg-version-actions').replaceChildren();
-        const settings=document.createElement('button');
-        settings.id='epg-catchup-settings';settings.className='btn btn-ghost';settings.textContent='Catch-up settings';
-        settings.onclick=()=>this.configureArchive(channel);
-        panel.querySelector('#epg-version-actions').append(settings);
+        this.settingsChannel=channel;
     }
 
     selectProgramme(prog, row) {
@@ -1376,6 +1380,7 @@ class EpgGuide {
         const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
         if (!channel) return;
         panel.hidden = false;
+        this.settingsChannel=channel;
         const data = prog.dataset;
         const start = Date.parse(data.start), stop = Date.parse(data.stop);
         const now = Date.now();
@@ -1397,7 +1402,14 @@ class EpgGuide {
             progress.value = 100 * (now - start) / (stop - start);
             status.textContent = 'On now · ' + Math.ceil((stop - now) / 60000) + ' min remaining';
         }
-        panel.querySelector('#epg-variant-select')?.remove();
+        panel.querySelector('#epg-version-actions').replaceChildren();
+        if (airing) {
+            const watch=document.createElement('button'); watch.id='epg-watch-now'; watch.type='button'; watch.className='btn btn-primary'; watch.textContent='Watch';
+            watch.onclick=()=>window.app?.pages?.guide?.activateChannel(channel);
+            const record=document.createElement('button'); record.id='epg-record-now'; record.type='button'; record.className='btn btn-secondary'; record.textContent='Record';
+            record.onclick=async()=>{record.disabled=true;try{status.textContent='Preparing shared DVR recording…';await window.app.pages.guide.recordProgramme(channel,start,stop,data.title);status.textContent='Recording started';}catch(err){status.textContent=err.message||'Unable to start recording';}finally{record.disabled=false;}};
+            panel.querySelector('#epg-version-actions').append(watch,record);
+        }
         const variants = this.filteredChannels[Number(row.dataset.index)]?.variants || [];
         if (variants.length > 1) {
             const select = document.createElement('select');
@@ -1427,19 +1439,20 @@ class EpgGuide {
             panel.querySelector('#epg-version-actions').append(reminder);
         }
         panel.querySelector('#epg-replay')?.remove();
-        panel.querySelector('#epg-catchup-settings')?.remove();
-        if(replay){const watch=document.createElement('button');watch.id='epg-replay';watch.className='btn btn-primary';watch.textContent='Watch catch-up';watch.onclick=()=>{this.playArchive(channel,start,stop,data.title)?.catch(()=>{status.textContent='Replay unavailable from provider';});};panel.querySelector('#epg-version-actions').append(watch);}
-        panel.querySelector('#epg-more-actions')?.remove();
-        const more = document.createElement('details'); more.id='epg-more-actions';
-        const summary = document.createElement('summary'); summary.textContent='Channel options'; more.append(summary);
-        const settings=document.createElement('button');settings.id='epg-catchup-settings';settings.textContent='Catch-up settings';settings.className='btn btn-ghost';settings.onclick=()=>{more.open=false;this.configureArchive(channel);};more.append(settings);
-        panel.querySelector('#epg-manage-variants')?.remove();
-        const manage = document.createElement('button');
-        manage.id = 'epg-manage-variants'; manage.textContent = 'Manage grouping';
-        manage.className='btn btn-ghost';
-        manage.onclick = () => {more.open=false;ChannelVariants.manage(channel, this.allMatchedChannels.map(row=>row.sourceChannel), ()=>this.render());};
-        more.append(manage); panel.querySelector('#epg-version-actions').append(more);
+        if(replay){const watch=document.createElement('button');watch.id='epg-replay';watch.className='btn btn-primary';watch.textContent='Play Catch-up';watch.onclick=()=>{this.playArchive(channel,start,stop,data.title)?.catch(()=>{status.textContent='Replay unavailable from provider';});};panel.querySelector('#epg-version-actions').append(watch);}
+    }
 
+    openGuideSettings() {
+        const dlg=document.createElement('dialog');dlg.className='guide-settings-dialog';
+        const heading=document.createElement('h2');heading.textContent='TV Guide Settings';
+        const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=this.showChannelNumbers!==false;label.append(check,' Show channel numbers');
+        check.onchange=()=>{this.showChannelNumbers=check.checked;this.guidePage.dataset.channelNumbers=String(check.checked);this.saveGuidePreference('nodecast.guideChannelNumbers',String(check.checked));};
+        const channel=this.settingsChannel;const group=document.createElement('h3');group.textContent='Channel options';
+        const note=document.createElement('p');note.textContent=channel?.name||'Select a channel or programme to configure channel options.';
+        const button=(title,action)=>{const b=document.createElement('button');b.type='button';b.className='btn btn-secondary';b.textContent=title;b.disabled=!channel;b.onclick=()=>{dlg.close();action();};return b;};
+        const close=document.createElement('button');close.type='button';close.className='btn btn-primary';close.textContent='Close';close.onclick=()=>dlg.close();
+        dlg.append(heading,label,group,note,button('Catch-up Settings',()=>this.configureArchive(channel)),button('Manage Grouping',()=>ChannelVariants.manage(channel,(this.allMatchedChannels||[]).map(row=>row.sourceChannel),()=>this.render())),close);
+        dlg.addEventListener('close',()=>dlg.remove(),{once:true});document.body.append(dlg);dlg.showModal();
     }
 
     showProgramDetails(data) {
@@ -1479,7 +1492,7 @@ class EpgGuide {
             if (channel) {
                 // Guide records need not be present in the bounded sidebar.
                 // Navigate first so catalogue loading does not wait for playback.
-                window.app.navigateTo('live');
+                window.app.navigateTo('live',false,{guidePlayback:true});
                 try {
                     await window.app.channelList.playChannelRecord(channel);
                 } catch (err) {

@@ -57,7 +57,7 @@ class GuidePage {
     openFullscreen() {
         // navigateTo restores the same video node synchronously via hide().
         // Use the existing player fullscreen API within this user gesture.
-        this.app.navigateTo('live');
+        this.app.navigateTo('live',false,{guidePlayback:true});
         if (this.app.currentPage === 'live') this.app.player?.toggleFullscreen?.();
     }
 
@@ -72,6 +72,32 @@ class GuidePage {
             console.error('[TV Guide] Preview playback failed:', error);
             return false;
         }
+    }
+
+    async recordProgramme(channel,start,stop,title) {
+        if (!(start<=Date.now() && Date.now()<stop)) throw Error('Programme is no longer on now.');
+        if(this.recordPending)throw Error('A recording request is already running.');
+        this.recordPending=true;
+        const player=this.app.player;
+        const matches=()=>{const c=player.currentChannel;return c&&c.type!=='archive'&&String(c.sourceId)===String(channel.sourceId)&&String(c.id)===String(channel.id);};
+        try {
+            if(!matches() && !await this.playPreview(channel))throw Error('Unable to start viewing this channel.');
+            this.mountPreview(true);
+            // Wait for the existing shared DVR lease; never open a second provider stream.
+            const deadline=Date.now()+45000;
+            while(Date.now()<deadline && this.app.currentPage==='guide' && matches()){
+                if(Date.now()>=stop)throw Error('Programme has ended.');
+                const capture=player.timeshiftControls?.client?.getStatus();
+                if(capture?.captureId&&capture.viewerLeaseId&&capture.segmentCount>0){
+                    if(!player.recordingLibrary)throw Error('Recording library unavailable.');
+                    const result=await player.recordingLibrary.api('/start-shared','POST',{captureId:capture.captureId,viewerLeaseId:capture.viewerLeaseId,durationSeconds:Math.min(14400,Math.max(1,Math.ceil((stop-Date.now())/1000))),title:title||channel.name||'Live TV'});
+                    if(this.app.currentPage==='guide'&&matches())this.app.navigateTo('live',false,{guidePlayback:true});
+                    return result;
+                }
+                await new Promise(resolve=>setTimeout(resolve,500));
+            }
+            throw Error('Shared DVR is unavailable; no separate provider connection was opened.');
+        }finally{this.recordPending=false;}
     }
 
     async playArchive(channel,archiveRequest,title) {

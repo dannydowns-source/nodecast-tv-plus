@@ -1,0 +1,37 @@
+/* Build 296.3 compact Guide/VOD/settings. Theme-aware, no playback styling. */
+#page-guide .guide-header { flex-wrap:wrap; gap:8px; }
+#page-guide .guide-controls { flex:1 1 400px; min-width:0; flex-wrap:wrap; gap:8px; align-items:flex-end; }
+#page-guide .guide-filter { display:flex; flex-direction:column; gap:3px; font-size:.78rem; min-width:0; color:var(--color-text-primary); }
+#page-guide .guide-filter[hidden] { display:none; }
+#page-guide .guide-filter .source-select { width:clamp(90px,11vw,150px); min-width:0; max-width:100%; }
+#page-guide .guide-controls .search-wrapper { flex:1 1 175px; min-width:125px; width:auto; }
+#page-guide .guide-date { color:#fff; background:#303b4e; font-size:1rem; font-weight:700; padding:5px 9px; border-radius:5px; white-space:normal; }
+#page-guide[data-channel-numbers=false] .epg-channel-number { display:none; }
+#page-guide .guide-grouping-label { display:flex; align-items:flex-start; gap:6px; white-space:normal; font-size:.8rem; margin:8px 0; }
+.guide-settings-dialog { color:var(--color-text-primary); background:var(--color-bg-secondary); padding:20px; width:min(440px,90vw); max-height:85vh; overflow:auto; border:1px solid var(--color-border); border-radius:12px; }
+.guide-settings-dialog > * { margin-bottom:12px; }
+.guide-settings-dialog button { display:block; width:100%; }
+#page-movies .movies-header,#page-series .series-header { flex-wrap:wrap; gap:10px; align-items:flex-start; }
+#page-movies .movies-controls,#page-series .series-controls { flex:1 1 500px; min-width:0; gap:12px; flex-wrap:wrap; align-items:center; }
+.vod-source-stack { display:flex; flex-direction:column; gap:6px; flex:0 1 150px; min-width:100px; }
+#page-movies .vod-source-stack .source-select,#page-series .vod-source-stack .source-select { width:100%; min-width:0; }
+.vod-group-host { flex:0 1 225px; min-width:0; }
+.vod-group-host .vod-group-settings label { align-items:flex-start; font-size:.85rem; }
+.vod-group-host .vod-group-settings input { flex:0 0 auto; margin-top:2px; }
+#page-movies .movies-controls .search-wrapper,#page-series .series-controls .search-wrapper { flex:1 1 250px; min-width:150px; width:auto; }
+#page-movies .movie-card:hover,#page-movies .movie-card:focus-within,#page-series .series-card:hover,#page-series .series-card:focus-within { outline:3px solid #2b8cff; outline-offset:2px; box-shadow:0 0 12px #2360b5; }
+#page-movies .poster-watch-toggle { position:absolute; bottom:7px; left:7px; z-index:4; color:#fff; background:#15263c; border:1px solid #9fbbe1; border-radius:5px; padding:5px 7px; font-size:.72rem; cursor:pointer; }
+#page-movies .poster-watch-toggle[aria-pressed=true] { background:#155836; }
+#page-movies .poster-watch-toggle:hover,#page-series .vod-versions:hover,#page-series .vod-versions:focus-visible { background:#1d5da8; color:#fff; }
+#page-series .series-card-info .vod-versions { display:block; margin:8px auto 0; max-width:100%; }
+.movie-details-actions { display:flex; gap:8px; justify-content:flex-end; margin-bottom:15px; flex-wrap:wrap; }
+#series-progress-summary:not(:empty) { padding:8px 0; font-weight:600; color:var(--color-text-primary); }
+#page-settings .source-section,#page-settings .settings-section { border:1px solid var(--color-border); border-radius:10px; padding:clamp(12px,2vw,22px); margin-bottom:16px; background:var(--color-bg-secondary); }
+#page-settings :is(.source-section,.settings-section) h3 { color:var(--color-text-bright); font-weight:750; font-size:1.12rem; padding-bottom:8px; border-bottom:1px solid var(--color-border); margin-bottom:12px; }
+#page-settings :is(.setting-label,.form-group>label,legend) { color:var(--color-text-primary); font-weight:600; }
+#page-settings :is(.hint,.setting-hint,.preference-requirement,.preference-scope-note) { color:var(--color-text-secondary); opacity:1; }
+#page-settings .source-section .section-header h3 { border:0; padding:0; margin:0; }
+#os-settings .os-credentials-grid { flex:1 0 100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#os-settings .os-credentials-grid label { display:grid; gap:5px; min-width:0; }
+#os-settings .os-credentials-grid input { width:100%; min-width:0; box-sizing:border-box; }
+@media(max-width:550px) { #os-settings .os-credentials-grid { grid-template-columns:1fr; } #page-guide .guide-controls,#page-movies .movies-controls,#page-series .series-controls {flex-basis:100%;} }

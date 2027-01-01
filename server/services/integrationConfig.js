@@ -16,7 +16,10 @@ function createConfig(provider,{directory=process.env.NODECAST_DATA_DIR||path.jo
   const previous=read(), next={...previous};
   for(const k of keys){
    const optional=provider==='trakt'&&['clientSecret','redirectUri'].includes(k);
-   const raw=input?.[k]??(optional?'':undefined);
+   // Client ID-only updates must not erase existing legacy/PKCE settings.
+   // An explicit empty string still supports deliberate removal via the API.
+   if(optional&&!Object.prototype.hasOwnProperty.call(input||{},k))continue;
+   const raw=input?.[k];
    if(typeof raw!=='string'||raw.length>512)throw Object.assign(Error('Invalid application credentials'),{status:400});
    const value=raw.trim();
    if(k==='redirectUri'){
