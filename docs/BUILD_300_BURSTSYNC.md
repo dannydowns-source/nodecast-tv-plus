@@ -41,8 +41,13 @@ without exposing credentials; the server must derive them, not trust clients.
 
 Timestamp inventory counts only validated locally playable intervals. Overlaps
 merge, gaps remain explicit, evictions subtract coverage and historical coverage
-is bounded to 120 minutes. Storage must separately enforce byte limits, segment
-lifecycle and permissions; this inventory is not storage. StreamPilot picks the
+is bounded to 120 minutes. The private local storage component enforces byte and segment quotas, explicit eviction,
+atomic publication and SHA-256 integrity for every committed segment. Local FFprobe
+checks MPEG-TS duration and a first video keyframe. The adapter must still establish
+absolute programme timestamps independently; FFprobe alone cannot do that. The
+store exposes a finite diagnostic HLS snapshot of contiguous committed segments,
+not a continuous/live sliding playlist. Disk storage and eviction are exercised
+through the session orchestration seam using real synthetic test media. StreamPilot picks the
 earliest missing range on the least protected channel and never schedules past
 the verified replay edge. BufferGuard protects playback and requests fallback
 rather than silently skipping a gap. An internal session orchestrator rechecks
@@ -66,9 +71,9 @@ must remain intact.
 | 300.02 | Single-connection enforcement | Account/session guard tested; global integration and crash recovery pending |
 | 300.03 | StreamPilot | Initial scheduling model tested |
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
-| 300.05 | Timestamp inventory | In-memory exact interval index tested; disk integration pending |
+| 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
 | 300.06 | Gap Recovery | Partial range repair and gap detection tested; actual media retrieval pending |
-| 300.07 | Continuous dual playback | Pending real local media pipeline and browser integration |
+| 300.07 | Continuous dual playback | Synthetic real-media storage and finite HLS snapshots tested; live sliding playlist and browser integration pending |
 | 300.08 | DriftControl 2.0 | Pure 1.00–1.20x policy tested; ramp, pitch and playback integration pending |
 | 300.09 | SmartStart / InstantPlay | Pending |
 | 300.10 | FocusSync / audio | Pending |
@@ -83,16 +88,21 @@ must remain intact.
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js`. The suite includes a
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js`
+with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
+for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
-replay provider model. It does not prove live media, codec continuity, actual
+replay provider model. Additional tests capture and store distinct generated MPEG-TS media for two
+simulated channels through the session and store, reject invalid/corrupt segments,
+and confirm a peak of one simulated upstream operation. These tests do not prove
+real provider live media, codec continuity, actual
 upstream account behavior, disk throughput, or physical Android/Windows
 acceptance. Real 24-hour stability, zero connection violations, zero missing
 footage (only when supported), <=2 seconds drift and pitch-preserved acceleration
 must be measured with the actual integrated pipeline before acceptance.
 
-Next: build a secure, timestamp-verifiable replay and local-media storage
-adapter; integrate shared account ownership into all existing capture routes;
+Next: build a secure, timestamp-verifiable replay adapter and wire the local-media
+store into it; integrate shared account ownership into all existing capture routes;
 then local HLS for two tiles and media-based integration tests. No user-visible
 BurstSync controls should be enabled until that path is operational. Preserve
 the existing FFmpeg/FFprobe release gate and do not publish a public release.
