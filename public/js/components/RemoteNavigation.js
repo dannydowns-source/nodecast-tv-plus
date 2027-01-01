@@ -35,7 +35,7 @@ function handle(e,doc=document){
  if(!e.defaultPrevented&&!modal&&multiviewFullscreen&&['Escape','BrowserBack','GoBack'].includes(e.key)){
   e.preventDefault();void Promise.resolve(doc.exitFullscreen?.()).catch(()=>{});return;
  }
- if(!e.defaultPrevented&&e.key==='Select'&&playerScope&&focused?.matches?.('button:not(:disabled)')){
+ if(!e.defaultPrevented&&e.key==='Select'&&(playerScope||focused?.closest?.('#page-movies,#page-series'))&&focused?.matches?.('button:not(:disabled)')){
   e.preventDefault();if(!e.repeat)focused.click();return;
  }
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){

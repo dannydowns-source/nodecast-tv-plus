@@ -30,6 +30,7 @@ class MoviesPage {
     }
 
     init() {
+        VodBrowse.mount('movie',this.container,this.searchInput?.closest('.movies-controls'));
         document.getElementById('movies-manage-categories')?.addEventListener('click', async () => {
             await this.loadCategories();
             this.categoryPreferences.open(this.manageableCategories || [], this.sources, async () => {
@@ -39,8 +40,14 @@ class MoviesPage {
         });
         // Source change handler
         this.sourceSelect?.addEventListener('change', async () => {
+            const change=this.sourceChangeId=(this.sourceChangeId||0)+1;
+            this.categorySelect.value='';
+            this.categorySelect.disabled=true;
+            this.moviesLoadId=(this.moviesLoadId||0)+1;
+            this.isLoading=true;
+            this.container.innerHTML='<div class="loading"><div class="loading-spinner"></div></div>';
             await this.loadCategories();
-            await this.loadMovies();
+            if(change===this.sourceChangeId){this.categorySelect.disabled=false;await this.loadMovies();}
         });
 
         // Category change handler
@@ -191,9 +198,7 @@ class MoviesPage {
             const sourceId = this.sourceSelect.value;
             const categoryValue = this.categorySelect.value;
 
-            const sourcesToLoad = sourceId
-                ? this.sources.filter(s => s.id === parseInt(sourceId))
-                : this.sources;
+            const sourcesToLoad = VodBrowse.sourceScope(this.sources,sourceId,categoryValue);
 
             for (const source of sourcesToLoad) {
                 try {
@@ -245,6 +250,7 @@ class MoviesPage {
     }
 
     filterAndRender() {
+        this.observer?.disconnect();
         if (this.isLoading) {
             this.container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
             return;
@@ -283,7 +289,7 @@ class MoviesPage {
         }
 
         // Start observing loader
-        this.observer.observe(loader);
+        if (loader.style.display !== 'none') this.observer.observe(loader);
     }
 
     renderNextBatch() {
@@ -295,7 +301,7 @@ class MoviesPage {
 
         if (batch.length === 0) {
             const loader = this.container.querySelector('.movies-loader');
-            if (loader) loader.style.display = 'none';
+            if (loader) { loader.style.display = 'none'; this.observer?.unobserve(loader); }
             return;
         }
 
@@ -305,6 +311,7 @@ class MoviesPage {
             const card = document.createElement('div');
             card.className = 'movie-card';
             card.tabIndex = 0;
+            card.setAttribute('role','group');
             card.setAttribute('data-remote-card','');
             card.setAttribute('aria-label', String(movie.name || 'Open details'));
             card.dataset.movieId = movie.stream_id;
@@ -323,13 +330,14 @@ class MoviesPage {
                     <div class="movie-play-overlay">
                         <span class="play-icon">${Icons.play}</span>
                     </div>
-                    <button class="favorite-btn ${isFav ? 'active' : ''}" title="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}">
+                    <button class="favorite-btn ${isFav ? 'active' : ''}" type="button" aria-label="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-pressed="${isFav}" title="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}">
                         <span class="fav-icon">${isFav ? Icons.favorite : Icons.favoriteOutline}</span>
                     </button>
                 </div>
                 <div class="movie-info">
                     <button type="button" class="movie-details-btn btn btn-secondary">Details</button>
                     <div class="movie-title" title="${escapeHtml(movie.name)}">${escapeHtml(MovieMetadata.displayTitle(movie.name))}</div>
+                    <p class="vod-list-description">${escapeHtml(String(movie.plot || movie.description || '').slice(0,350))}</p>
                     <div class="watch-progress">${WatchProgress.render(WatchProgress.shared(this.watchProgress,VodVariants.movieIdentities(movie)))}</div>
                     <button type="button" class="watch-toggle btn btn-secondary">Toggle watched</button>
                     <div class="movie-meta">
@@ -373,6 +381,7 @@ class MoviesPage {
         // Hide loader if done
         if (end >= this.filteredMovies.length && loader) {
             loader.style.display = 'none';
+            this.observer?.unobserve(loader);
         }
     }
 

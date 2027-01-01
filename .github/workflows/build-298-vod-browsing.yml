@@ -1,0 +1,51 @@
+name: Build 298 VOD browsing staging validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-298-vod-browsing-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vod-browsing-staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  player:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install runner media tools and Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chromium
+      - run: npm run check
+      - name: Responsive player and remote control browser checks
+        run: node scripts/player-chrome-browser-check.js
+      - name: VOD browsing and navigation regressions
+        run: |
+          node scripts/vod-browse-test.js
+          node scripts/vod-browse-browser-check.js
+      - name: Protected playback and DVR regressions
+        run: |
+          npm run test:player-session
+          npm run test:timeshift
+          npm run test:archive
+          npm run test:subtitle
+          npm run test:live-epg-overlay
+          npm run test:multiview
+          npm run test:guide-preview
+      - name: Existing TV Guide browser regression
+        run: npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: build-298-test-report
+          path: playwright-report/
+          if-no-files-found: ignore
+

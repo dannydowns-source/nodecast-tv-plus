@@ -26,6 +26,7 @@ class SeriesPage {
         this.loadError = null;
         this.observer = null;
         this.hiddenCategoryIds = new Set();
+        this.categoriesLoadId = 0;
         this.currentSeries = null;
         this.favoriteIds = new Set(); // Track favorite series IDs
         this.showFavoritesOnly = false;
@@ -35,6 +36,7 @@ class SeriesPage {
     }
 
     init() {
+        VodBrowse.mount('series',this.container,this.searchInput?.closest('.series-controls'));
         document.getElementById('series-manage-categories')?.addEventListener('click', async () => {
             await this.loadCategories();
             this.categoryPreferences.open(this.manageableCategories || [], this.sources, async () => {
@@ -44,8 +46,14 @@ class SeriesPage {
         });
         // Source change handler
         this.sourceSelect?.addEventListener('change', async () => {
+            const change=this.sourceChangeId=(this.sourceChangeId||0)+1;
+            this.categorySelect.value='';
+            this.categorySelect.disabled=true;
+            this.seriesLoadId=(this.seriesLoadId||0)+1;
+            this.isLoading=true;
+            this.container.innerHTML='<div class="loading"><div class="loading-spinner"></div></div>';
             await this.loadCategories();
-            await this.loadSeries();
+            if(change===this.sourceChangeId){this.categorySelect.disabled=false;await this.loadSeries();}
         });
 
         // Category change handler
@@ -132,10 +140,10 @@ class SeriesPage {
     }
 
     async loadCategories() {
+        const loadId=++this.categoriesLoadId;
         try {
-            this.categories = [];
-            this.hiddenCategoryIds = new Set();
-            this.categorySelect.innerHTML = '<option value="">All Categories</option>';
+            const categories=[];
+            const hiddenCategoryIds=new Set();
 
             const sourceId = this.sourceSelect.value;
             const sourcesToLoad = sourceId
@@ -148,7 +156,7 @@ class SeriesPage {
                     const hiddenItems = await API.channels.getHidden(source.id);
                     hiddenItems.forEach(h => {
                         if (h.item_type === 'series_category') {
-                            this.hiddenCategoryIds.add(`${source.id}:${h.item_id}`);
+                            hiddenCategoryIds.add(`${source.id}:${h.item_id}`);
                         }
                     });
                 } catch (err) {
@@ -162,8 +170,8 @@ class SeriesPage {
                     if (cats && Array.isArray(cats)) {
                         cats.forEach(c => {
                             // Skip hidden categories
-                            if (!this.hiddenCategoryIds.has(`${source.id}:${c.category_id}`)) {
-                                this.categories.push({ ...c, sourceId: source.id });
+                            if (!hiddenCategoryIds.has(`${source.id}:${c.category_id}`)) {
+                                categories.push({ ...c, sourceId: source.id });
                             }
                         });
                     }
@@ -172,8 +180,11 @@ class SeriesPage {
                 }
             }
 
-            this.manageableCategories = this.categories;
-            this.categories = this.categoryPreferences.apply(this.categories, this.hiddenCategoryIds);
+            if(loadId!==this.categoriesLoadId)return;
+            this.hiddenCategoryIds=hiddenCategoryIds;
+            this.manageableCategories=categories;
+            this.categories=this.categoryPreferences.apply(categories,hiddenCategoryIds);
+            this.categorySelect.innerHTML='<option value="">All Categories</option>';
             // Populate dropdown
             this.categories.forEach(c => {
                 const option = document.createElement('option');
@@ -198,9 +209,7 @@ class SeriesPage {
             const sourceId = this.sourceSelect.value;
             const categoryValue = this.categorySelect.value;
 
-            const sourcesToLoad = sourceId
-                ? this.sources.filter(s => s.id === parseInt(sourceId))
-                : this.sources;
+            const sourcesToLoad = VodBrowse.sourceScope(this.sources,sourceId,categoryValue);
 
             for (const source of sourcesToLoad) {
                 try {
@@ -251,6 +260,7 @@ class SeriesPage {
     }
 
     filterAndRender() {
+        this.observer?.disconnect();
         if (this.isLoading) {
             this.container.innerHTML = '<div class="loading"><div class="loading-spinner"></div></div>';
             return;
@@ -289,7 +299,7 @@ class SeriesPage {
         }
 
         // Start observing loader
-        this.observer.observe(loader);
+        if (loader.style.display !== 'none') this.observer.observe(loader);
     }
 
     renderNextBatch() {
@@ -299,7 +309,7 @@ class SeriesPage {
 
         if (batch.length === 0) {
             const loader = this.container.querySelector('.series-loader');
-            if (loader) loader.style.display = 'none';
+            if (loader) { loader.style.display = 'none'; this.observer?.unobserve(loader); }
             return;
         }
 
@@ -309,6 +319,7 @@ class SeriesPage {
             const card = document.createElement('div');
             card.className = 'series-card';
             card.tabIndex = 0;
+            card.setAttribute('role','group');
             card.setAttribute('data-remote-card','');
             card.setAttribute('aria-label', String(series.name || 'Open details'));
             card.dataset.seriesId = series.series_id;
@@ -327,12 +338,13 @@ class SeriesPage {
                     <div class="series-play-overlay">
                         <span class="play-icon">${Icons.play}</span>
                     </div>
-                    <button class="favorite-btn ${isFav ? 'active' : ''}" title="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}">
+                    <button class="favorite-btn ${isFav ? 'active' : ''}" type="button" aria-label="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-pressed="${isFav}" title="${isFav ? 'Remove from Favorites' : 'Add to Favorites'}">
                         <span class="fav-icon">${isFav ? Icons.favorite : Icons.favoriteOutline}</span>
                     </button>
                 </div>
                 <div class="series-card-info">
                     <div class="series-title" title="${escapeHtml(series.name)}">${escapeHtml(MovieMetadata.displayTitle(series.name))}</div>
+                    <p class="vod-list-description">${escapeHtml(String(series.plot || series.description || '').slice(0,350))}</p>
                     <div class="series-meta">
                         ${year ? `<span>${escapeHtml(year)}</span>` : ''}
                         ${rating ? `<span>${rating}</span>` : ''}
@@ -367,6 +379,7 @@ class SeriesPage {
         // Hide loader if done
         if (end >= this.filteredSeries.length && loader) {
             loader.style.display = 'none';
+            this.observer?.unobserve(loader);
         }
     }
 
@@ -391,8 +404,11 @@ class SeriesPage {
             const grouped=VodVariants.group(this.seriesList,'series').find(x=>VodVariants.members(x).some(v=>VodVariants.key(v,'series')===VodVariants.key(series,'series')));
             if(grouped)series=VodVariants.select(grouped,series);
         }
+        const activeCard=document.activeElement?.closest?.('.series-card');
+        this.returnCard=activeCard?{source:activeCard.dataset.sourceId,id:activeCard.dataset.seriesId}:null;
         this.currentSeries = series;
         this.currentSeriesInfo = null;
+        this.refreshResume=null;
         const request = this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
 
         // Show details panel
@@ -400,7 +416,7 @@ class SeriesPage {
         this.detailsPanel.classList.remove('hidden');
         this.detailsPanel.setAttribute('aria-hidden', 'false');
         this.detailsPanel.scrollTop = 0;
-
+        this.detailsPanel.querySelector('.series-back-btn')?.focus({preventScroll:true});
         // Set header info
         this.renderSeriesMetadata(series);
 
@@ -437,11 +453,11 @@ class SeriesPage {
             seasons.forEach(seasonNum => {
                 const episodes = Array.isArray(info.episodes[seasonNum]) ? info.episodes[seasonNum] : [];
                 html += `
-                <div class="season-group" data-season="${escapeHtml(seasonNum)}">
-                    <div class="season-header">
+                <div class="season-group collapsed" data-season="${escapeHtml(seasonNum)}">
+                    <button type="button" class="season-header" aria-expanded="false">
                         <span class="season-expander">${Icons.chevronDown}</span>
                         <span class="season-name">Season ${escapeHtml(seasonNum)} (${escapeHtml(episodes.length)} episodes) <span class="season-watched-count"></span></span>
-                    </div>
+                    </button>
                     <div class="episode-list">
                         ${episodes.map((ep,index) => { const meta = SeriesMetadata.episode(ep,series.name); return `
                             <button type="button" class="episode-item" data-episode-index="${index}" data-episode-id="${escapeHtml(ep.id)}" data-source-id="${escapeHtml(series.sourceId)}" data-container="${escapeHtml(ep.container_extension || 'mp4')}">
@@ -466,11 +482,14 @@ class SeriesPage {
             });
 
             this.seasonsContainer.innerHTML = html;
+            const firstSeason=this.seasonsContainer.querySelector('.season-group');
+            if(firstSeason)VodBrowse.setSeason(firstSeason,true);
 
             // Add click handlers
             this.seasonsContainer.querySelectorAll('.season-header').forEach(header => {
                 header.addEventListener('click', () => {
-                    header.closest('.season-group').classList.toggle('collapsed');
+                    const group=header.closest('.season-group');
+                    VodBrowse.setSeason(group,group.classList.contains('collapsed'));
                 });
             });
 
@@ -489,6 +508,26 @@ class SeriesPage {
                 };
             });
             this.updateSeasonWatchedCounts();
+            const resumeButton=document.createElement('button');
+            resumeButton.type='button';resumeButton.className='btn btn-primary series-resume';
+            resumeButton.textContent='Continue watching';resumeButton.hidden=true;
+            const resumeTarget=()=>VodBrowse.nextEpisode([...this.seasonsContainer.querySelectorAll('.episode-item')],row=>{
+                const season=row.closest('.season-group').dataset.season,episode=info.episodes[season][Number(row.dataset.episodeIndex)];
+                return WatchProgress.percent(watchProgress.get(WatchProgress.key(series.sourceId,'episode',episode.id)));
+            });
+            const refreshResume=()=>{const next=resumeTarget();resumeButton.hidden=!next;};
+            resumeButton.onclick=()=>{
+                const target=resumeTarget();if(!target||this.seriesDetailsRequest!==request)return;
+                VodBrowse.setSeason(target.row.closest('.season-group'),true);
+                this.playEpisode(target.row);
+            };
+            this.seasonsContainer.prepend(resumeButton);
+            refreshResume();
+            const next=resumeTarget();
+            if(next&&firstSeason&&next.row.closest('.season-group')!==firstSeason){
+                VodBrowse.setSeason(firstSeason,false);VodBrowse.setSeason(next.row.closest('.season-group'),true);
+            }
+            this.refreshResume=refreshResume;
             const importButton=document.createElement('button');importButton.className='btn btn-secondary';importButton.textContent='Import Trakt watched episodes';
             this.seasonsContainer.prepend(importButton);
             importButton.onclick=async()=>{importButton.disabled=true;try{const rows=[...this.seasonsContainer.querySelectorAll('.episode-item')];let count=0;for(let i=0;i<Math.min(rows.length,500);i+=50){count+=await WatchProgress.importBatch(watchProgress,rows.slice(i,i+50).map(ep=>({identity:{sourceId:series.sourceId,type:'episode',id:ep.dataset.episodeId,parentId:series.series_id},item:{type:'episode',title:series.name,year:series.year,season:ep.closest('.season-group').dataset.season,episode:ep.querySelector('.episode-number').textContent.replace('E','')}})));}if(this.seriesDetailsRequest!==request)return;this.updateSeasonWatchedCounts();importButton.textContent='Imported '+count+' episodes';}catch{importButton.textContent='Import unavailable';}finally{importButton.disabled=false;}};
@@ -542,7 +581,14 @@ class SeriesPage {
             this.detailsPanel.scrollTop = 0;
         }
         this.container?.classList.remove('hidden');
+        const wasOpen=!!this.currentSeries;
         this.currentSeries = null;
+        this.refreshResume=null;
+        if(wasOpen&&this.returnCard){
+            const key=this.returnCard;
+            [...this.container.querySelectorAll('.series-card')].find(c=>c.dataset.sourceId===key.source&&c.dataset.seriesId===key.id)?.focus({preventScroll:true});
+        }
+        this.returnCard=null;
         this.seriesDetailsRequest = (this.seriesDetailsRequest || 0) + 1;
     }
 
@@ -557,6 +603,7 @@ class SeriesPage {
             }
             group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';
         });
+        this.refreshResume?.();
     }
     async playEpisode(episodeEl) {
         const series=this.currentSeries,info=this.currentSeriesInfo;

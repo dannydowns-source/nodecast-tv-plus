@@ -160,7 +160,7 @@ class HomePage {
             // 1. Load Watch History
             const history = await window.API.request('GET', '/history?limit=100');
             if (history && Array.isArray(history)) {
-                this.renderHistory(history.filter(x=>Number(x.progress)>0&&Number(x.duration)>0&&Number(x.progress)/Number(x.duration)<0.9&&!x.data?.manualWatched));
+                this.renderHistory(history.filter(x=>['movie','episode','series'].includes(x.item_type||x.type)&&Number(x.progress)>0&&Number(x.duration)>0&&Number(x.progress)/Number(x.duration)<0.9&&!x.data?.manualWatched));
                 void this.renderRecommendations(history);
             }
 
@@ -263,6 +263,7 @@ class HomePage {
 
         // Attach click listeners
         list.querySelectorAll('.dashboard-card').forEach(card => {
+            VodBrowse.focusableCard(card,()=>card.click());
             card.addEventListener('click', () => {
                 // A movie and an episode, or items from different sources, can
                 // share a provider ID, so resume the exact history record.
@@ -331,11 +332,11 @@ class HomePage {
             list.innerHTML = movies.map(item => this.createRecentCard(item)).join('');
 
             // Attach listeners
-            list.querySelectorAll('.dashboard-card').forEach(card => {
+            list.querySelectorAll('.dashboard-card').forEach((card,index) => {
+                VodBrowse.focusableCard(card,()=>card.click());
                 card.addEventListener('click', () => {
-                    const id = card.dataset.id;
-                    const item = movies.find(m => m.item_id === id);
-                    if (item) this.playItem(item);
+                    const item=movies[index];
+                    if(item)this.playItem(item);
                 });
             });
 
@@ -360,11 +361,11 @@ class HomePage {
             list.innerHTML = series.map(item => this.createRecentCard(item)).join('');
 
             // Attach listeners
-            list.querySelectorAll('.dashboard-card').forEach(card => {
+            list.querySelectorAll('.dashboard-card').forEach((card,index) => {
+                VodBrowse.focusableCard(card,()=>card.click());
                 card.addEventListener('click', () => {
-                    const id = card.dataset.id;
-                    const item = series.find(s => s.item_id === id);
-                    if (item) this.navigateToSeries(item);
+                    const item=series[index];
+                    if(item)this.navigateToSeries(item);
                 });
             });
 
@@ -376,7 +377,7 @@ class HomePage {
     }
 
     createCard(item, index) {
-        const { data, progress, duration, item_id } = item;
+        const { data = {}, progress, duration, item_id } = item;
         const type = item.item_type || item.type;
         const percent = Math.min(100, Math.round((progress / duration) * 100));
 
@@ -404,7 +405,7 @@ class HomePage {
     }
 
     createRecentCard(item) {
-        const { data, item_id } = item;
+        const { data = {}, item_id } = item;
         const type = item.type || item.item_type;
         const poster = item.stream_icon || data.poster || 'img/poster-placeholder.jpg';
         const posterUrl = NodeCastUrl.image(poster, 'img/poster-placeholder.jpg');
