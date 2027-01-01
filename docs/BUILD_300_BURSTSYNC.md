@@ -1,0 +1,98 @@
+# Build 300 — BurstSync (internal development)
+
+## Accepted baseline
+
+This branch starts at the cumulative Build 296.3 commit
+`e3a9584820e9e3106690d978d5a76340c684e9a3`, which includes Build 299
+and the user-accepted 296–299 development baseline. Preserve all existing
+playback, DVR, recording, subtitle, guide, preferences and installer behavior.
+
+Danny authorized implementation of the complete 18-stage roadmap. This
+checkpoint does **not** enable BurstSync in the application or authorize a
+public release. Existing multiview remains unchanged.
+
+## Design contract
+
+One authorized provider account can have only one upstream media operation.
+Two tiles consume **local** delayed media. The scheduler may retrieve the
+first missing timestamp range for one tile at a time only if the provider
+actually offers authorized, faster-than-real-time, timestamp-verifiable replay.
+No external streams, TV tuner, provider restriction bypass, extra login,
+or invented footage. Real-time-only sources cannot guarantee continuous dual
+playback with one upstream connection; fall back safely. Do not advertise
+zero gaps or a two-second drift guarantee on unverified providers.
+
+Core admission requires three independently validated measurements per channel,
+positive proof of exclusive single-connection availability, matching account and
+channel identities, current authorization, exact range proof, available retention,
+fresh evidence, and at least 20% effective throughput headroom including handoff.
+Mere catchup flags, an EPG icon, elapsed time, or a provider type are insufficient.
+No provider probes may run in parallel with existing media.
+
+The account guard reserves the identity across the entire session and each
+capture holds its slot until the trusted adapter confirms upstream closure.
+Uncertain closure quarantines the slot: **normal live may not resume** until
+closure is confirmed, even when BurstSync is cancelled. This is an in-process
+foundation, not a cross-process or server-wide enforcement claim. Production
+integration must route all upstream paths through the shared account guard
+(or prove all other inputs stopped) and handle crashes/restarts and concurrent
+clients. Canonical account keys must group duplicate sources/credential aliases
+without exposing credentials; the server must derive them, not trust clients.
+
+Timestamp inventory counts only validated locally playable intervals. Overlaps
+merge, gaps remain explicit, evictions subtract coverage and historical coverage
+is bounded to 120 minutes. Storage must separately enforce byte limits, segment
+lifecycle and permissions; this inventory is not storage. StreamPilot picks the
+earliest missing range on the least protected channel and never schedules past
+the verified replay edge. BufferGuard protects playback and requests fallback
+rather than silently skipping a gap. An internal session orchestrator rechecks
+authorization, serializes capture, confirms closure, validates actual stored
+media, and refuses to credit invalid media. Partial valid ranges are recovered
+from the next missing timestamp.
+
+The existing Xtream/M3U replay path is **not** automatically BurstSync-capable.
+Xtream replay URLs round to minute precision, existing archive conversion
+outputs a relative HLS timeline, and neither proves absolute content timestamps.
+A production adapter needs independently verified timestamp/range fidelity and
+confirmed close semantics; it must reject unsupported sources. Server-side
+media authorization, outbound URL security, authentication and release checks
+must remain intact.
+
+## Stage ledger
+
+| Stage | Scope | Checkpoint status |
+|---|---|---|
+| 300.01 | CapabilityIQ | Core admission policy tested; real evidence adapter pending |
+| 300.02 | Single-connection enforcement | Account/session guard tested; global integration and crash recovery pending |
+| 300.03 | StreamPilot | Initial scheduling model tested |
+| 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
+| 300.05 | Timestamp inventory | In-memory exact interval index tested; disk integration pending |
+| 300.06 | Gap Recovery | Partial range repair and gap detection tested; actual media retrieval pending |
+| 300.07 | Continuous dual playback | Pending real local media pipeline and browser integration |
+| 300.08 | DriftControl 2.0 | Pure 1.00–1.20x policy tested; ramp, pitch and playback integration pending |
+| 300.09 | SmartStart / InstantPlay | Pending |
+| 300.10 | FocusSync / audio | Pending |
+| 300.11 | QualityGuard | Pending |
+| 300.12 | FailSafe | Closure quarantine/cancellation tested; production recovery pending |
+| 300.13 | Layouts and presets | Pending |
+| 300.14 | Independent controls | Pending |
+| 300.15 | SmartRecord | Pending |
+| 300.16 | Control Centre | Pending |
+| 300.17 | Extended provider/stability tests | 24-hour simulated model only; real wall-clock and provider tests pending |
+| 300.18 | Windows and Android acceptance | Pending |
+
+## Verification
+
+Run `node --test scripts/burstsync-core-test.js`. The suite includes a
+24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
+replay provider model. It does not prove live media, codec continuity, actual
+upstream account behavior, disk throughput, or physical Android/Windows
+acceptance. Real 24-hour stability, zero connection violations, zero missing
+footage (only when supported), <=2 seconds drift and pitch-preserved acceleration
+must be measured with the actual integrated pipeline before acceptance.
+
+Next: build a secure, timestamp-verifiable replay and local-media storage
+adapter; integrate shared account ownership into all existing capture routes;
+then local HLS for two tiles and media-based integration tests. No user-visible
+BurstSync controls should be enabled until that path is operational. Preserve
+the existing FFmpeg/FFprobe release gate and do not publish a public release.

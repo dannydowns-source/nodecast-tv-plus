@@ -1,0 +1,37 @@
+name: Build 300 BurstSync staging validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-300-burstsync-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  burstsync-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check server/services/burstSyncCore.js
+      - run: node --check server/services/burstSyncSession.js
+      - run: node --test scripts/burstsync-core-test.js
+  baseline-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm test
+      - run: |
+          node scripts/shared-dvr-recorder-test.js
+          node scripts/smartrecord-buffer-test.js
+          node scripts/recording-scheduler-test.js
+          node scripts/recording-playback-test.js
+          node scripts/ui-refinement-batch-test.js
