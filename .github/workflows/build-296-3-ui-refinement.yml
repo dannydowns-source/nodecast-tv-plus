@@ -34,6 +34,17 @@ jobs:
           node scripts/live-refinement-test.js
           node scripts/ui-refinement-batch-test.js
       - run: npm test
+  browser-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Existing guide and player browser regressions
         run: |
           npx playwright install --with-deps chromium
@@ -147,7 +158,7 @@ jobs:
           path: android-media-audit.json
           if-no-files-found: error
   approved-installer:
-    needs: [provenance, regression, windows-controlled-media, android-audit]
+    needs: [provenance, regression, browser-regression, windows-controlled-media, android-audit]
     if: needs.provenance.outputs.ready == 'true'
     runs-on: windows-latest
     timeout-minutes: 45

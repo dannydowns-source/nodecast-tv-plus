@@ -43,7 +43,7 @@ class EpgGuide {
         this.categorySidebar.hidden = !expanded;
         this.categoryToggle.setAttribute('aria-expanded', String(Boolean(expanded)));
         if (this.groupSelect) this.groupSelect.hidden = Boolean(expanded);
-        const filter = document.getElementById('guide-group-filter'); if(filter)filter.hidden=Boolean(expanded);
+        const filter = document.getElementById?.('guide-group-filter'); if(filter)filter.hidden=Boolean(expanded);
         this.saveGuidePreference('nodecast.guideCategoriesExpanded', String(Boolean(expanded)));
         if (rerender && this.fullEpgLoaded) this.render();
     }
@@ -883,7 +883,10 @@ class EpgGuide {
                 select();
                 const now = Date.now();
                 if (Date.parse(prog.dataset.start) <= now && now < Date.parse(prog.dataset.stop)) {
-                    this.programmePanel?.querySelector('#epg-watch-now')?.focus();
+                    // OK still previews the exact channel, then opens fullscreen on a second activation.
+                    // Watch/Record remain explicit actions in the selected programme panel.
+                    const channel = this.filteredChannels[Number(row.dataset.index)]?.sourceChannel;
+                    if (channel) window.app?.pages?.guide?.activateChannel(channel);
                 }
             };
             prog.addEventListener('click', activate);
