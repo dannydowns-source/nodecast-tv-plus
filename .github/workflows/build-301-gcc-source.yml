@@ -1,0 +1,77 @@
+name: Build 301 GCC transitive exact source audit
+on:
+  push:
+    branches: [nodecast-enhanced/build-301-release-compliance-staging]
+    paths:
+      - '.github/scripts/audit-gcc-source.py'
+      - '.github/scripts/test-gcc-source-audit.py'
+      - '.github/workflows/build-301-gcc-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gcc-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test source identity and snapshot selection
+        run: python3 .github/scripts/test-gcc-source-audit.py
+      - name: Prepare exact compiler package set and signed source indexes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sed -i -E 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Types: .*deb-src' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          version=13.2.0-6ubuntu1+26.1
+          sudo apt-get install -y --no-install-recommends \
+            "gcc-mingw-w64-x86-64-posix=$version" \
+            "gcc-mingw-w64-x86-64-posix-runtime=$version" \
+            "g++-mingw-w64-x86-64-posix=$version"
+      - name: Resolve and archive exact GCC source through signed Ubuntu snapshot
+        run: python3 .github/scripts/audit-gcc-source.py gcc-audit
+      - name: Inspect actual source recipe and runtime license texts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t wrapper < <(find gcc-audit/wrapper-source -name '*.dsc' -type f)
+          mapfile -t gcc < <(find gcc-audit/gcc-source -name '*.dsc' -type f)
+          [[ ${#wrapper[@]} -eq 1 && ${#gcc[@]} -eq 1 ]]
+          dpkg-source -x "${wrapper[0]}" "$RUNNER_TEMP/nodecast-cross-wrapper"
+          dpkg-source -x "${gcc[0]}" "$RUNNER_TEMP/nodecast-gcc-source"
+          mkdir -p gcc-audit/recipe/wrapper gcc-audit/recipe/gcc gcc-audit/notices
+          cp "$RUNNER_TEMP/nodecast-cross-wrapper/debian/"{rules,control,copyright} gcc-audit/recipe/wrapper/
+          cp "$RUNNER_TEMP/nodecast-gcc-source/debian/"{rules,control,copyright} gcc-audit/recipe/gcc/
+          # Distinguish the wrapper notices from compiler notices; never overwrite.
+          cp "$RUNNER_TEMP/nodecast-cross-wrapper/debian/copyright" gcc-audit/notices/mingw-wrapper-copyright.txt
+          cp "$RUNNER_TEMP/nodecast-gcc-source/debian/copyright" gcc-audit/notices/gcc-source-package-copyright.txt
+          python3 - "$RUNNER_TEMP/nodecast-gcc-source" <<'PY'
+          import pathlib, sys, tarfile
+          root = pathlib.Path(sys.argv[1])
+          out = pathlib.Path("gcc-audit/notices")
+          required = {"COPYING3", "COPYING.RUNTIME"}
+          for name in required:
+              direct = root / name
+              if direct.is_file():
+                  (out / name).write_bytes(direct.read_bytes())
+          if not all((out / name).is_file() for name in required):
+              archives = sorted(root.glob("gcc-*.tar.*"))
+              if len(archives) != 1:
+                  raise SystemExit("Expected one embedded GCC upstream archive")
+              with tarfile.open(archives[0], "r|*") as archive:
+                  for member in archive:
+                      parts = pathlib.PurePosixPath(member.name).parts
+                      if len(parts) == 2 and parts[-1] in required and member.isfile() and 0 < member.size < 1024 * 1024:
+                          (out / parts[-1]).write_bytes(archive.extractfile(member).read())
+          if not all((out / name).is_file() and (out / name).stat().st_size > 0 for name in required):
+              raise SystemExit("Exact GCC GPL and runtime exception notices missing")
+          PY
+          (cd gcc-audit; find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum) > gcc-audit.sha256
+          mv gcc-audit.sha256 gcc-audit/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gcc-transitive-source-review
+          path: gcc-audit/
+          if-no-files-found: error
