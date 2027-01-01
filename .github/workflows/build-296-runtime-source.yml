@@ -29,6 +29,9 @@ jobs:
           [[ ${#inventories[@]} -eq 1 ]]
           mkdir runtime-source
           awk -F '\t' '$1 ~ /^(gcc-mingw-w64-x86-64-posix-runtime|g\+\+-mingw-w64-x86-64-posix|mingw-w64-x86-64-dev|mingw-w64-common)$/ {print $3 "\t" $4}' "${inventories[0]}" | sort -u > runtime-source/packages.tsv
+          # gcc-mingw-w64 is packaging only; retrieve its actual GCC source dependency.
+          printf 'gcc-13\t13.2.0-6ubuntu1\n' >> runtime-source/packages.tsv
+          sort -u -o runtime-source/packages.tsv runtime-source/packages.tsv
           test -s runtime-source/packages.tsv
           while IFS=$'\t' read -r package version; do
             [[ "$package" =~ ^[a-z0-9.+-]+$ && "$version" =~ ^[a-zA-Z0-9.+:~_-]+$ ]]
