@@ -108,7 +108,7 @@ class ConnectionGuard {
     }
 
     reserveSession(accountKey) {
-        if (!validKey(accountKey) || this.#ordinary.size || this.#slots.has(accountKey) || this.#reservations.has(accountKey))
+        if (!validKey(accountKey) || this.#ordinary.size || this.#slots.size || this.#reservations.size)
             throw fail('connection_busy', 'An upstream operation or session already owns this account.');
         const token = randomUUID();
         this.#reservations.set(accountKey, token);
@@ -130,7 +130,7 @@ class ConnectionGuard {
     async run(accountKey, { capture, confirmClosed, sessionToken }) {
         if (!validKey(accountKey) || typeof capture !== 'function' || typeof confirmClosed !== 'function')
             throw fail('invalid_operation', 'A canonical account and trusted capture/close adapter are required.');
-        if (this.#ordinary.size || this.#slots.has(accountKey) || this.#reservations.get(accountKey) !== sessionToken)
+        if (this.#ordinary.size || this.#slots.size || !sessionToken || this.#reservations.get(accountKey) !== sessionToken)
             throw fail('connection_busy', 'The previous upstream operation is still active or unconfirmed.');
         const slot = { state: 'capturing', operationId: randomUUID() };
         this.#slots.set(accountKey, slot);

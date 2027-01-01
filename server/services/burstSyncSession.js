@@ -1,6 +1,7 @@
 'use strict';
 
 const { assessCapability, ConnectionGuard, TimestampInventory, planBurst } = require('./burstSyncCore');
+const { performance } = require('node:perf_hooks');
 
 /**
  * Internal orchestration seam. No HTTP route or browser input may supply the
@@ -15,13 +16,15 @@ class BurstSyncSession {
     #channels;
     #capability;
     #sessionToken;
+    #clock;
+    #captureRate;
     #pending = false;
     #cancelled = false;
     #reason = 'prefill';
     #state = 'prefill';
-    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now }) {
+    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now, monotonic=()=>performance.now() }) {
         const capability = assessCapability(evidence, now);
-        if (!(guard instanceof ConnectionGuard) || !adapter ||
+        if (!(guard instanceof ConnectionGuard) || !adapter || typeof monotonic!=='function' ||
             ['stillAuthorized','capture','confirmClosed','validateStoredRange'].some(k=>typeof adapter[k] !== 'function') ||
             !capability.supported || !Array.isArray(channelKeys) || channelKeys.length !== 2 ||
             new Set(channelKeys).size !== 2 || channelKeys.some(k=>!capability.channelKeys.includes(k)) ||
@@ -31,6 +34,8 @@ class BurstSyncSession {
         this.#adapter=adapter;
         this.#accountKey=capability.accountKey;
         this.#capability=capability;
+        this.#clock=monotonic;
+        this.#captureRate=capability.rate;
         this.#channels=channelKeys.map(key=>({key,playheadMs:initialPlayheadMs,
             inventory:new TimestampInventory(capability.retentionMs)}));
         this.#sessionToken=guard.reserveSession(this.#accountKey);
@@ -40,6 +45,7 @@ class BurstSyncSession {
         const accountStatus = this.#guard.status(this.#accountKey);
         const connection = accountStatus.state;
         return {state:this.#state,reason:this.#reason,connection,
+            captureRate:this.#captureRate,
             canResumeSingle: !this.#pending && !accountStatus.reserved && connection === 'idle' &&
                 ['fallback','stopped'].includes(this.#state),
             buffers:this.#channels.map(c=>({channelKey:c.key,playheadMs:c.playheadMs,
@@ -53,6 +59,7 @@ class BurstSyncSession {
             this.#channels.some(c=>!refreshed.channelKeys.includes(c.key)) ||
             this.#channels.some(c=>c.inventory.windowMs!==refreshed.retentionMs)) return false;
         this.#capability=refreshed;
+        this.#captureRate=Math.min(this.#captureRate,refreshed.rate);
         return true;
     }
 
@@ -60,6 +67,19 @@ class BurstSyncSession {
         this.#cancelled=true;
         this.#state='stopped';
         this.#reason='requested';
+        this.#releaseIfSafe();
+        return this.report();
+    }
+
+    async recoverClosure() {
+        if(this.#pending || !['fallback','stopped'].includes(this.#state))return this.report();
+        const slot=this.#guard.status(this.#accountKey);
+        if(slot.state==='quarantined'){
+            this.#pending=true;
+            try{ await this.#guard.recover(this.#accountKey,slot.operationId,operationId=>
+                this.#adapter.confirmClosed({accountKey:this.#accountKey,operationId})); }
+            finally{this.#pending=false;}
+        }
         this.#releaseIfSafe();
         return this.report();
     }
@@ -112,7 +132,7 @@ class BurstSyncSession {
         });
         if (this.#cancelled) return;
         if (allowed!==true) return this.#fallback('authorization_changed');
-        const p=planBurst({capability:this.#capability,channels:this.#channels,now,playing});
+        const p=planBurst({capability:{...this.#capability,rate:this.#captureRate},channels:this.#channels,now,playing});
         if (p.action==='single') return this.#fallback(p.reason);
         if (p.action==='ready') {this.#state='ready';this.#reason=p.reason;return;}
         if (p.action==='wait') {
@@ -122,6 +142,8 @@ class BurstSyncSession {
         }
         const request={accountKey:this.#accountKey,channelKey:p.channelKey,
             startMs:p.startMs,endMs:p.endMs};
+        const began=this.#clock();
+        if(!Number.isFinite(began)||began<0)return this.#fallback('capture_clock_invalid');
         const delivery=await this.#guard.run(this.#accountKey,{
             sessionToken:this.#sessionToken,
             capture: operationId=>this.#adapter.capture({...request,operationId}),
@@ -136,7 +158,16 @@ class BurstSyncSession {
             !Number.isSafeInteger(range.startMs) || !Number.isSafeInteger(range.endMs) ||
             range.startMs!==p.startMs || range.endMs>p.endMs || range.endMs<=range.startMs)
             return this.#fallback('media_range_unverified');
+        // Runtime throughput includes capture, local validation and confirmed
+        // upstream closure. A measured slowdown may reduce the admission rate,
+        // never increase it based on a fast cached/sample response.
+        const ended=this.#clock();
+        if(!Number.isFinite(ended)||ended<began)return this.#fallback('capture_clock_invalid');
         this.#channels.find(c=>c.key===p.channelKey).inventory.add(range);
+        const measured=(range.endMs-range.startMs)/Math.max(1,ended-began);
+        this.#captureRate=Math.min(this.#captureRate,measured);
+        const effective=12000/(12000/this.#captureRate+this.#capability.switchMs);
+        if(!Number.isFinite(effective)||effective<2.4)return this.#fallback('capture_capacity_degraded');
         this.#state=playing?'playing':'prefill';
         this.#reason=range.endMs===p.endMs?'range_stored':'partial_range_stored';
     }

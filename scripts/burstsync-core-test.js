@@ -41,10 +41,13 @@ test('connection guard reserves before capture and stays locked throughout close
     const captured = new Promise(r=>captureDone=r);
     const closed = new Promise(r=>closeDone=r);
     const startedClosing = new Promise(r=>closing=r);
+    const token=guard.reserveSession(ACCOUNT);
     const first = guard.run(ACCOUNT, {
+        sessionToken:token,
         capture:()=>captured, confirmClosed:()=>{ closing(); return closed; }
     });
     const reject = () => assert.rejects(guard.run(ACCOUNT, {
+        sessionToken:token,
         capture:()=>assert.fail('second capture opened'), confirmClosed:()=>true
     }), {code:'connection_busy'});
     await reject();
@@ -52,22 +55,24 @@ test('connection guard reserves before capture and stays locked throughout close
     assert.equal(guard.status(ACCOUNT).state,'closing'); await reject();
     closeDone(true); assert.equal(await first,'media');
     assert.equal(guard.status(ACCOUNT).state,'idle');
+    assert.ok(guard.releaseSession(ACCOUNT,token));
 });
 
 test('failed start, failed close and false recovery proof fail closed without opening another operation', async () => {
     const guard = new ConnectionGuard();
+    const token=guard.reserveSession(ACCOUNT);
     await assert.rejects(guard.run(ACCOUNT, {
-        capture:()=>{throw Error('uncertain open');}, confirmClosed:()=>{throw Error('uncertain close');}
+        sessionToken:token, capture:()=>{throw Error('uncertain open');}, confirmClosed:()=>{throw Error('uncertain close');}
     }), {code:'release_unconfirmed'});
     const slot = guard.status(ACCOUNT);
     assert.equal(slot.state,'quarantined');
     assert.equal(await guard.recover(ACCOUNT,'wrong',()=>true),false);
     assert.equal(await guard.recover(ACCOUNT,slot.operationId,()=>false),false);
-    await assert.rejects(guard.run(ACCOUNT,{capture:()=>assert.fail(),confirmClosed:()=>true}),
+    await assert.rejects(guard.run(ACCOUNT,{sessionToken:token,capture:()=>assert.fail(),confirmClosed:()=>true}),
         {code:'connection_busy'});
     assert.equal(await guard.recover(ACCOUNT,slot.operationId,()=>true),true);
     await assert.rejects(guard.run(ACCOUNT,{
-        capture:()=>{throw Error('capture failed');},confirmClosed:()=>true
+        sessionToken:token, capture:()=>{throw Error('capture failed');},confirmClosed:()=>true
     }), /capture failed/);
     assert.equal(guard.status(ACCOUNT).state,'idle');
 });
@@ -218,4 +223,22 @@ test('revoked authorization falls back without making any upstream request', asy
     const status=await session.tick({now:NOW});
     assert.equal(status.reason,'authorization_changed');
     assert.equal(status.canResumeSingle,true);
+});
+
+test('BufferIQ lowers capture capacity using measured closure/validation duration and falls back on insufficient headroom',async()=>{
+    let elapsed=0,captures=0;
+    const guard=new ConnectionGuard();
+    const session=new BurstSyncSession({guard,evidence:evidence(),channelKeys:[A,B],initialPlayheadMs:NOW-60000,now:NOW,
+        monotonic:()=>elapsed,adapter:fakeAdapter({
+            capture(request){captures++;elapsed+=captures===1?4000:6500;return request;},
+            confirmClosed(){elapsed+=200;return true;}
+        })});
+    const first=await session.tick({now:NOW});
+    assert.equal(first.state,'prefill');
+    assert.ok(first.captureRate<4&&first.captureRate>2.4);
+    const second=await session.tick({now:NOW+10000});
+    assert.equal(second.reason,'capture_capacity_degraded');
+    assert.equal(second.canResumeSingle,true);
+    await session.tick({now:NOW+20000});
+    assert.equal(captures,2);
 });

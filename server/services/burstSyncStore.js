@@ -53,6 +53,10 @@ class BurstSyncStore {
     #channels;
     #segments=new Map();
     #readers=new Map();
+    #readCounts=new Map();
+    #readTasks=new Set();
+    #evicting=new Set();
+    #closing=false;
     #queue=Promise.resolve();
     #bytes=0;
     #writePending=false;
@@ -82,7 +86,7 @@ class BurstSyncStore {
         this.#queue=result.catch(()=>{});
         return result;
     }
-    #check() { if(this.#closed) throw failure('store_closed'); }
+    #check() { if(this.#closed||this.#closing) throw failure('store_closed'); }
     #file(id) { return path.join(this.#directory,id+'.ts'); }
     #public(segment) {
         return {id:segment.id,channelKey:segment.channelKey,startMs:segment.startMs,
@@ -140,14 +144,28 @@ class BurstSyncStore {
         return bytes;
     }
 
-    // Resolve only current store receipts, never arbitrary filenames.
-    readSegment(channelKey,id) {
-        return this.#serial(async()=>{
-            this.#check();
-            const s=this.#segments.get(id);
-            if(!s || s.channelKey!==channelKey) throw failure('segment_not_found');
-            return this.#verifiedBytes(s);
+    // Reads of immutable committed media must not queue behind a new segment's
+    // potentially slow FFprobe. Pin synchronously before asynchronous I/O;
+    // eviction and close honor these pins. Never read an evicting receipt.
+    #startRead(s) {
+        if(!s||this.#evicting.has(s.id)||this.#segments.get(s.id)!==s)
+            return Promise.reject(failure('segment_not_found'));
+        this.#readCounts.set(s.id,(this.#readCounts.get(s.id)||0)+1);
+        const task=this.#verifiedBytes(s).finally(()=>{
+            const remaining=this.#readCounts.get(s.id)-1;
+            if(remaining)this.#readCounts.set(s.id,remaining);
+            else this.#readCounts.delete(s.id);
+            this.#readTasks.delete(task);
         });
+        this.#readTasks.add(task);
+        return task;
+    }
+
+    async readSegment(channelKey,id) {
+        this.#check();
+        const s=this.#segments.get(id);
+        if(!s||s.channelKey!==channelKey)throw failure('segment_not_found');
+        return this.#startRead(s);
     }
 
     // Verify the receipts correspond to a contiguous, current, committed prefix
@@ -185,11 +203,14 @@ class BurstSyncStore {
             // segments until the direct reader advances or explicitly closes.
             if(reader)cutoffMs=Math.min(cutoffMs,reader.floorMs);
             for(const s of this.#ordered(channelKey)){
-                if(s.endMs>cutoffMs) break;
-                try {await fs.unlink(this.#file(s.id));}
-                catch(error){if(error.code!=='ENOENT')break;}
-                this.#segments.delete(s.id);this.#bytes-=s.sizeBytes;
-                removed.push(this.#public(s));
+                if(s.endMs>cutoffMs||this.#readCounts.has(s.id))break;
+                this.#evicting.add(s.id);
+                try {
+                    try {await fs.unlink(this.#file(s.id));}
+                    catch(error){if(error.code!=='ENOENT')break;}
+                    this.#segments.delete(s.id);this.#bytes-=s.sizeBytes;
+                    removed.push(this.#public(s));
+                }finally{this.#evicting.delete(s.id);}
             }
             return removed;
         });
@@ -276,14 +297,10 @@ class BurstSyncStore {
         });
     }
 
-    readLiveSegment(readerId,segmentId) {
-        return this.#serial(async()=>{
-            this.#check();
-            const r=this.#reader(readerId);
-            const s=r.entries.find(e=>e.id===segmentId);
-            if(!s||this.#segments.get(s.id)!==s)throw failure('segment_not_found');
-            return this.#verifiedBytes(s);
-        });
+    async readLiveSegment(readerId,segmentId) {
+        this.#check();
+        const r=this.#reader(readerId);
+        return this.#startRead(r.entries.find(e=>e.id===segmentId));
     }
 
     closeLiveReader(readerId) {
@@ -320,8 +337,12 @@ class BurstSyncStore {
         return this.#serial(async()=>{
             if(this.#closed)return;
             // Mark closed only after successful cleanup; permit cleanup retry.
-            await fs.rm(this.#directory,{recursive:true,force:true,maxRetries:3,retryDelay:100});
-            this.#closed=true;this.#segments.clear();this.#readers.clear();this.#bytes=0;
+            this.#closing=true;
+            try{
+                await Promise.allSettled([...this.#readTasks]);
+                await fs.rm(this.#directory,{recursive:true,force:true,maxRetries:3,retryDelay:100});
+                this.#closed=true;this.#segments.clear();this.#readers.clear();this.#bytes=0;
+            }finally{this.#closing=false;}
         });
     }
 }

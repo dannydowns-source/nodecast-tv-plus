@@ -64,15 +64,19 @@ test('uncertain ordinary closure prevents new exclusive capture until exact leas
     const token=g.reserveSession(C);
     assert.ok(g.releaseSession(C,token));
 });
-test('ordinary upstream cannot enter during unreserved measurement or uncertain exclusive closure',async()=>{
+test('exclusive capture requires a reservation and aliases cannot reserve concurrently',async()=>{
     const g=new ConnectionGuard();
     let finish;
-    const pending=g.run(A,{capture:()=>new Promise(r=>finish=r),confirmClosed:()=>false});
+    await assert.rejects(g.run(A,{capture:()=>assert.fail(),confirmClosed:()=>true}),{code:'connection_busy'});
+    const token=g.reserveSession(A);
+    assert.throws(()=>g.reserveSession(B),{code:'connection_busy'});
+    const pending=g.run(A,{sessionToken:token,capture:()=>new Promise(r=>finish=r),confirmClosed:()=>false});
     assert.throws(()=>g.beginOrdinary(),{code:'connection_busy'});
     finish(1);
     await assert.rejects(pending,{code:'release_unconfirmed'});
     assert.throws(()=>g.beginOrdinary(),{code:'connection_busy'});
     const slot=g.status(A);
     assert.equal(await g.recover(A,slot.operationId,()=>true),true);
+    assert.ok(g.releaseSession(A,token));
     assert.ok(g.beginOrdinary());
 });

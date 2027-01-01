@@ -238,3 +238,49 @@ test('two independent real HLS readers decode across segment boundaries using on
     assert.equal(frames[1].length,75);
     assert.notEqual(frames[0][0].split(',').at(-1),frames[1][0].split(',').at(-1));
 });
+
+test('committed local playback reads do not wait behind an in-flight media probe',async t=>{
+    let releaseProbe,probeStarted,hold=false;
+    const started=new Promise(r=>probeStarted=r), blocked=new Promise(r=>releaseProbe=r);
+    const {store}=await useStore(t,{probe:async()=>{if(hold){probeStarted();await blocked;}return true;}});
+    const first=await store.commitSegment(input(A,NOW,NOW+4000));
+    const reader=await store.openLiveReader(A,NOW,{targetDurationSeconds:4});
+    await store.liveManifest(reader);
+    hold=true;
+    const commit=store.commitSegment(input(A,NOW+4000,NOW+8000));
+    await started;
+    try{
+        let timer;
+        const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('read stalled behind probe')),1000);});
+        try{
+            assert.deepEqual(await Promise.race([store.readLiveSegment(reader,first.id),timeout]),Buffer.alloc(400));
+        }finally{clearTimeout(timer);}
+    }finally{releaseProbe();await commit;}
+});
+
+test('in-flight immutable reads pin receipts against eviction and close waits for read completion',async t=>{
+    const {root,store}=await useStore(t);
+    const s=await store.commitSegment(input(A,NOW,NOW+4000));
+    const dir=path.join(root,(await fs.readdir(root))[0]);
+    const target=path.join(dir,s.id+'.ts');
+    const original=fs.readFile;
+    let release,begin;
+    const started=new Promise(r=>begin=r),blocked=new Promise(r=>release=r);
+    fs.readFile=async function(file,...args){
+        if(file===target){begin();await blocked;}
+        return original.call(this,file,...args);
+    };
+    try{
+        const read=store.readSegment(A,s.id);
+        await started;
+        assert.deepEqual(await store.evictBefore(A,NOW+4000),[]);
+        let closed=false;
+        const closing=store.close().then(()=>{closed=true;});
+        await new Promise(r=>setImmediate(r));
+        assert.equal(closed,false);
+        await assert.rejects(store.readSegment(A,s.id),{code:'store_closed'});
+        release();
+        assert.deepEqual(await read,Buffer.alloc(400));
+        await closing;assert.equal(closed,true);
+    }finally{release();fs.readFile=original;}
+});

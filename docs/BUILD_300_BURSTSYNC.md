@@ -74,27 +74,27 @@ must remain intact.
 | Stage | Scope | Checkpoint status |
 |---|---|---|
 | 300.01 | CapabilityIQ | Guarded six-range measurement collector and admission policy tested; real provider evidence adapter pending |
-| 300.02 | Single-connection enforcement | Canonical account identity, shared ordinary-media lease barrier and HTTP/FFmpeg transport integration tested; full route inventory, provider proof and crash recovery pending |
-| 300.03 | StreamPilot | Initial scheduling model tested |
-| 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
+| 300.02 | Single-connection enforcement | Canonical identity, global exclusive reservation, shared ordinary-media lease and HTTP/FFmpeg integration tested; full route inventory, provider proof and crash recovery pending |
+| 300.03 | StreamPilot | Scheduling model and measured runtime slowdown fallback tested |
+| 300.04 | BufferIQ / BufferGuard | Buffer model, measured capacity and nonblocking committed segment reads tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
 | 300.06 | Gap Recovery | Partial range repair, strict replay manifest and serialized transport tested; real provider evidence pending |
-| 300.07 | Continuous dual playback | Local sliding manifests, protected reader windows and simultaneous synthetic HLS decoding tested; browser/TV integration and actual provider media pending |
-| 300.08 | DriftControl 2.0 | Pure 1.00–1.20x policy tested; ramp, pitch and playback integration pending |
-| 300.09 | SmartStart / InstantPlay | Pending |
-| 300.10 | FocusSync / audio | Pending |
-| 300.11 | QualityGuard | Pending |
-| 300.12 | FailSafe | Closure quarantine/cancellation tested; production recovery pending |
+| 300.07 | Continuous dual playback | Local coordinator, owner-scoped media facade, sliding manifests and synthetic HLS decoding tested; browser/TV integration and actual provider media pending |
+| 300.08 | DriftControl 2.0 | Ramped 1.00–1.20x PiP policy, stale/low-buffer reset and pitch-aware element adapter tested; real device measurement pending |
+| 300.09 | SmartStart / InstantPlay | Both-local-buffer and actual player readiness contract tested; production player integration pending |
+| 300.10 | FocusSync / audio | Muting order, selected audio and pitch property adapter tested; physical audio tests pending |
+| 300.11 | QualityGuard | Runtime throughput degradation and low-buffer rate protection tested; actual codec/device telemetry pending |
+| 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; cross-process recovery pending |
 | 300.13 | Layouts and presets | Pending |
-| 300.14 | Independent controls | Pending |
+| 300.14 | Independent controls | Internal per-tile pause, audio and bounded position observations tested; seek and UI pending |
 | 300.15 | SmartRecord | Pending |
-| 300.16 | Control Centre | Pending |
+| 300.16 | Control Centre | Owner-scoped local status facade tested; UI and production routes pending |
 | 300.17 | Extended provider/stability tests | 24-hour simulated model only; real wall-clock and provider tests pending |
 | 300.18 | Windows and Android acceptance | Pending |
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -187,3 +187,47 @@ from each using local FFmpeg (more than one segment per reader). This proves
 local multi-segment decoding, not continuously refreshed browser playback,
 real provider coverage, audio continuity, exact wall-clock drift, or
 production account ownership. Those remain release gates.
+
+### Coordinated playback and presentation checkpoint
+
+The internal playback controller links the admitted session, private store,
+two reader windows and local presentation controls. SmartStart requires two
+24-second verified contiguous local windows plus both players ready before
+starting. Local position observations cannot advance past advertised media,
+rewind implicitly or move a paused tile. Acknowledgement and eviction update
+the scheduler inventory. Stop signals cancellation immediately; uncertain
+closure remains quarantined, and recovery uses the original operation ID and
+the trusted adapter callback. The guard now requires a reservation for every
+exclusive capture, and permits just one global exclusive reservation even
+across different candidate account aliases. This is conservative until alias
+independence can be proven.
+
+The owner-scoped local media facade registers only server-created playback
+controllers and serves relative HLS manifests/validated segment IDs for the
+registered authenticated owner and correct tile. Registration and recovery
+are not public endpoints. A real loopback HTTP test uses synthetic auth only;
+production must use the application's actual authenticated identity and
+enforce lifecycle, request limits and source visibility. A four-minute
+virtual-time coordinated playback test uses actual local disk writes,
+continuous bounded buffer replenishment and one simulated upstream operation.
+
+DriftControl ramps only the lagging PiP up to 1.20x at 0.04x/sec, never seeks
+to conceal missing media, and immediately resets on stale observations, pause,
+low buffer, or lack of pitch support. FocusSync mutes both before unmuting the
+selected tile; the element adapter sets pitch preservation before acceleration
+and fails closed on rejected controls. These tests use synthetic media element
+objects, not actual browser or Android media engines. Live A/V pitch, drift,
+audio switching latency and decoder compatibility must still be measured.
+
+BufferIQ measures runtime validated capture duration including closure and
+storage validation. It may only reduce—not increase—the admitted capture
+rate and falls back if measured headroom drops below 2.4x effective capacity.
+Committed segment reads now independently pin immutable receipts and do not
+wait on incoming FFprobe validation; eviction respects read pins and close
+awaits in-flight reads. Manifest updates still serialize against writes; real
+wall-clock throughput and memory limits must be validated.
+
+The new primitives remain internal. No production BurstSync controls,
+provider admission, or release is enabled. Source-specific proof, complete
+ownership lifecycle wiring, actual player integration, recordings, presets
+and extended acceptance tests remain.
