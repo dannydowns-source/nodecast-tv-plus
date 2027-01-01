@@ -131,6 +131,13 @@ async function main() {
         assert.ok(currentStatus.disk && currentStatus.disk.availablePercent >= 0 && currentStatus.disk.availablePercent <= 100);
         const currentPlaylist = await service.getPlaylist({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId });
         assert.ok(currentPlaylist.includes('seg1234567890.ts'));
+        // Scheduled recording lookup reuses an already-authorized viewer.
+        assert.deepEqual(await service.getExistingRecordingLease({sourceId:44,itemId:'channel-a',viewerId:1}),
+            {captureId:viewerOne.captureId,viewerLeaseId:viewerOne.viewerLeaseId,viewerId:1});
+        assert.equal(await service.getExistingRecordingLease({sourceId:44,itemId:'channel-a',viewerId:999}),null);
+        assert.equal(await service.getExistingRecordingLease({sourceId:44,itemId:'channel-b',viewerId:1}),null);
+        assert.equal(spawnCount,1,'Recording lookup must never start an upstream input');
+
 
         const segmentPath = await service.getSegmentPath({
             captureId: viewerOne.captureId,
@@ -149,6 +156,9 @@ async function main() {
         const afterDetach = await service.detachViewer({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId, releaseImmediately:true });
         assert.equal(afterDetach.viewerCount, 1, 'Detaching one viewer must not stop the shared capture.');
         assert.equal(afterDetach.upstreamReleased, false);
+        assert.equal(await service.getExistingRecordingLease({sourceId:44,itemId:'channel-a',viewerId:1}),null);
+        assert.equal(spawnCount,1);
+
         assert.equal(children[0].killed, false);
         await assert.rejects(
             service.getStatus({ captureId: viewerOne.captureId, viewerId: 1, viewerLeaseId: viewerOne.viewerLeaseId }),
@@ -838,5 +848,6 @@ main().catch(error => {
     console.error(error);
     process.exitCode = 1;
 });
+
 
 

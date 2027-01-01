@@ -19,10 +19,11 @@ class SharedDvrRecorder {
         this.starting=false;
         this.closed=false;
     }
-    async start({lease,title,ownerId,durationSeconds,onFinish=()=>{}}){
+    async start({lease,title,ownerId,durationSeconds,deadlineAt=null,onFinish=()=>{}}){
         if(this.closed||this.starting||this.active)throw new Error('Recorder busy');
         if(!Number.isSafeInteger(durationSeconds)||durationSeconds<1||durationSeconds>MAX_DURATION_SECONDS)
             throw new Error('Invalid recording duration');
+        if(deadlineAt!==null&&(!Number.isSafeInteger(deadlineAt)||deadlineAt<=this.now()))throw new Error('Recording window ended');
         if(lease?.viewerId!==ownerId)throw new Error('Invalid recording owner');
         this.starting=true;
         let row,output;
@@ -42,7 +43,7 @@ class SharedDvrRecorder {
             }
             if(this.closed)throw new Error('Recorder shutting down');
             const started=this.now();
-            const job={row,lease:{...lease},output,bytes,native,format,duration:0,durationSeconds,
+            const job={row,lease:{...lease},output,bytes,native,format,duration:0,durationSeconds,deadlineAt,
                 previous:tail.at(-1).sequence,started,lastProgress:started,onFinish,
                 timer:null,running:null,closing:null,outcome:null};
             this.active=job;
@@ -72,6 +73,7 @@ class SharedDvrRecorder {
     }
     async consume(job){
         try{
+            if(job.deadlineAt!==null&&this.now()>=job.deadlineAt){job.outcome='scheduled-end';return;}
             const playlist=await this.timeshift.getPlaylist(job.lease);
             const {format,segments:tail}=getBufferTail(playlist);
             if(format!==job.format){job.outcome="interrupted";return;}
@@ -80,6 +82,7 @@ class SharedDvrRecorder {
             if(previous<0){job.outcome='interrupted';return;}
             for(const segment of tail.slice(previous+1)){
                 if(job.outcome)break;
+                if(job.deadlineAt!==null&&this.now()>=job.deadlineAt){job.outcome='scheduled-end';break;}
                 try{
                     const options={
                         catalogue:this.catalogue,timeshift:this.timeshift,lease:job.lease,
@@ -155,4 +158,5 @@ class SharedDvrRecorder {
     }
 }
 module.exports={SharedDvrRecorder};
+
 

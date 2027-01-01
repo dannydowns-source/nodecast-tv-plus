@@ -43,11 +43,37 @@ router.get('/storage', handle(async (req,res) => {
     res.json({availablePercent:disk.availablePercent,totalBytes:disk.totalBytes,
         availableBytes:disk.availableBytes, reserveBytes:disk.reserveBytes});
 }));
+async function startShared({lease,title,ownerId,durationSeconds,deadlineAt=null}){
+    const s=service();
+    if(closing||s.starting||s.active.size)throw new Error('Recorder busy');
+    s.starting=true;
+    if(!sharedRecorder)sharedRecorder=new SharedDvrRecorder({catalogue:s.catalogue,timeshift,storage:s.storage});
+    try{
+        return await sharedRecorder.start({lease,title,ownerId,durationSeconds,deadlineAt,
+            onFinish:()=>{s.starting=false;}});
+    }catch(error){s.starting=false;throw error;}
+}
+async function launchScheduled(row,durationSeconds){
+    const s=service();
+    if(closing)throw new Error('Server stopping');
+    if(s.starting||s.active.size)return {retry:'recorder-busy'};
+    const lease=await timeshift.getExistingRecordingLease({
+        sourceId:row.sourceId,itemId:row.itemId,viewerId:row.ownerId});
+    if(!lease)return {retry:'waiting-for-channel'};
+    if(s.starting||s.active.size)return {retry:'recorder-busy'};
+    if(row.endAt<=Date.now())return {retry:'window-ended'};
+    try{
+        return await startShared({lease,title:row.title,ownerId:row.ownerId,
+            durationSeconds:Math.min(durationSeconds,Math.max(1,Math.floor((row.endAt-Date.now())/1000))),
+            deadlineAt:row.endAt});
+    }catch(error){
+        // A failed initialization may have created a catalogue row. Do not
+        // retry repeatedly or fall back to a new provider input.
+        return null;
+    }
+}
 function schedules() {
-    if (!scheduler) scheduler = new RecordingScheduler(service().catalogue, async (row,durationSeconds)=>{
-        const resolved=await resolveChannel(row.sourceId,row.itemId);
-        return service().start({title:row.title,ownerId:row.ownerId,mediaUrl:resolved.mediaUrl,durationSeconds});
-    });
+    if (!scheduler) scheduler = new RecordingScheduler(service().catalogue,launchScheduled);
     return scheduler;
 }
 router.post('/schedule',handle(async(req,res)=>{
@@ -65,15 +91,9 @@ router.post('/start-shared', handle(async (req,res)=>{
         return res.status(400).json({error:'Invalid shared recording request'});
     const s=service();
     if(closing||s.starting||s.active.size)return res.status(409).json({error:'Recorder busy'});
-    s.starting=true; // Lock the existing separate recorder, scheduler and clip export.
-    if(!sharedRecorder)sharedRecorder=new SharedDvrRecorder({catalogue:s.catalogue,timeshift,storage:s.storage});
-    try{
-        const result=await sharedRecorder.start({
-            lease:{captureId,viewerLeaseId,viewerId:req.user.id},title,ownerId:req.user.id,durationSeconds,
-            onFinish:()=>{s.starting=false;}
-        });
-        res.status(201).json(result);
-    }catch(error){s.starting=false;throw error;}
+    const result=await startShared({lease:{captureId,viewerLeaseId,viewerId:req.user.id},title,
+        ownerId:req.user.id,durationSeconds});
+    res.status(201).json(result);
 }));
 router.post('/save-buffer', handle(async (req,res) => {
     const {captureId, viewerLeaseId, seconds, title} = req.body || {};
@@ -95,7 +115,8 @@ router.delete('/:id', handle(async(req,res) => {
     res.json(await service().catalogue.deleteCompleted(req.params.id, actor(req)));
 }));
 router.post('/start', handle(async (req,res) => {
-    const { sourceId, itemId, title, durationSeconds } = req.body || {};
+    const { sourceId, itemId, title, durationSeconds, allowSeparateConnection } = req.body || {};
+    if(closing||allowSeparateConnection!==true)return res.status(409).json({error:'Separate recording requires explicit additional provider capacity'});
     const resolved = await resolveChannel(sourceId, itemId);
     const result = await service().start({ title, ownerId:req.user.id,
         mediaUrl:resolved.mediaUrl, durationSeconds });
@@ -142,6 +163,7 @@ router.get('/:id/media', handle(async (req,res) => {
 router.startScheduler = () => { void player().initialize().catch(()=>{}); schedules().start(); };
 router.shutdown = async () => { closing=true; scheduler?.stop(); await playback?.shutdown().catch(()=>{}); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
 module.exports = router;
+
 
 
 

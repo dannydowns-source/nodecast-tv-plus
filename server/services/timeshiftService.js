@@ -995,6 +995,19 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
+    // Internal recording scheduler lookup only. Never attach or allocate a
+    // capture here: an absent or foreign viewer must not open another input.
+    async function getExistingRecordingLease({sourceId,itemId,viewerId} = {}) {
+        if(shuttingDown||viewerId==null)return null;
+        const resolved=await resolveChannel(sourceId,itemId);
+        const capture=captures.get(resolved.key);
+        if(!capture||capture.stopping||capture.state!=='live')return null;
+        expireViewers(capture);
+        const entry=[...capture.viewers.entries()].find(([,lease])=>lease.viewerId===String(viewerId));
+        if(!entry)return null;
+        return {captureId:capture.key,viewerLeaseId:entry[0],viewerId};
+    }
+
     async function getStatus({ captureId, viewerId, viewerLeaseId } = {}) {
         const capture = requireViewer(captureId, viewerId, viewerLeaseId);
         await refreshPlaylist(capture);
@@ -1062,7 +1075,7 @@ function createTimeshiftService(dependencies = {}) {
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { resolveChannel, attachChannel, detachViewer, getStatus, getStorageStatus, checkTemporaryStorage, startStorageMaintenance, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
+    return { resolveChannel, attachChannel, detachViewer, getExistingRecordingLease, getStatus, getStorageStatus, checkTemporaryStorage, startStorageMaintenance, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();
@@ -1083,5 +1096,6 @@ module.exports = {
     parsePlaylistWindow,
     ...instance
 };
+
 
 

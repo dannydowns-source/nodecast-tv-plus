@@ -79,19 +79,38 @@ class RecordingLibrary {
             // Permanent recording is not the automatic timeshift buffer and may
             // require a separate authorized provider connection.
             if(!window.confirm('Start a separate recording? Your provider may require an additional connection.'))return;
-            await this.api('/start','POST',{sourceId:c.sourceId,itemId:c.streamId,title:c.name||c.title||'Live TV',durationSeconds:Number(duration.value)*60});
+            await this.api('/start','POST',{sourceId:c.sourceId,itemId:c.streamId,title:c.name||c.title||'Live TV',durationSeconds:Number(duration.value)*60,allowSeparateConnection:true});
             await this.refresh();
         },'primary'),this.button('Refresh',()=>this.refresh()));
-        const help=document.createElement('p');help.className='hint';help.textContent='Record current channel saves new DVR segments without another provider connection; switching channels saves the captured portion. Save recent DVR copies existing media. Separate recording requires additional provider capacity. Protect a saved recording to keep it from automatic storage reclamation.';
+        const scheduleActions=document.createElement('div');scheduleActions.className='recording-toolbar';
+        const scheduleTime=document.createElement('input');scheduleTime.type='datetime-local';
+        scheduleTime.setAttribute('aria-label','Scheduled recording start time (local)');
+        const scheduleLabel=document.createElement('label');scheduleLabel.textContent='Schedule current channel (local time) ';
+        scheduleLabel.append(scheduleTime);
+        scheduleActions.append(scheduleLabel,this.button('Schedule recording',async()=>{
+            const c=this.player.currentChannel;
+            if(!c||c.type==='archive'||c.sourceId==null||c.streamId==null)throw new Error('Tune to a live channel first');
+            const startAt=new Date(scheduleTime.value).getTime();
+            if(!Number.isFinite(startAt)||startAt<=Date.now())throw new Error('Choose a future start time');
+            const local=new Date(startAt);
+            const pad=n=>String(n).padStart(2,'0');
+            const normalized=local.getFullYear()+'-'+pad(local.getMonth()+1)+'-'+pad(local.getDate())+'T'+pad(local.getHours())+':'+pad(local.getMinutes());
+            if(normalized!==scheduleTime.value)throw new Error('Choose a valid local time');
+            const endAt=startAt+Number(duration.value)*60000;
+            await this.api('/schedule','POST',{sourceId:c.sourceId,itemId:String(c.streamId),title:c.name||c.title||'Live TV',startAt,endAt});
+            await this.refresh();
+            this.status.textContent='Scheduled. Tune to this channel with DVR active during the recording window.';
+        },'primary'));
+        const help=document.createElement('p');help.className='hint';help.textContent='Record current channel saves new DVR segments without another provider connection; switching channels saves the captured portion. Save recent DVR copies existing media. Scheduled recording uses the selected duration and only starts when this channel has an active DVR session for your account. It waits or is marked missed if unavailable. Separate recording requires additional provider capacity. Protect a saved recording to keep it from automatic storage reclamation.';
         const filters=document.createElement('div');filters.className='recording-toolbar';
         this.search=document.createElement('input');this.search.type='search';this.search.placeholder='Find recordings';this.search.setAttribute('aria-label','Find recordings');
         this.filter=document.createElement('select');this.filter.setAttribute('aria-label','Recording status');
-        for(const [value,label] of [['all','All recordings'],['completed','Completed'],['scheduled','Scheduled'],['recording','Recording'],['failed','Failed'],['protected','Protected']]){
+        for(const [value,label] of [['all','All recordings'],['completed','Completed'],['scheduled','Scheduled'],['recording','Recording'],['failed','Failed'],['missed','Missed'],['dispatched','Started'],['protected','Protected']]){
             const option=document.createElement('option');option.value=value;option.textContent=label;this.filter.append(option);
         }
         this.search.oninput=()=>this.renderRows();this.filter.onchange=()=>this.renderRows();
         filters.append(this.search,this.filter);
-        this.dialog.append(header,disk,help,actions,filters,this.status,this.list);
+        this.dialog.append(header,disk,help,actions,scheduleActions,filters,this.status,this.list);
         this.dialog.showModal();
         const session=this.session;
         this.refresh().catch(e=>{if(session===this.session&&this.dialog.open)this.status.textContent=e.message;});
@@ -161,11 +180,16 @@ class RecordingLibrary {
             const item=document.createElement('section');item.className='recording-row';item.dataset.recordingId=row.id;
             const info=document.createElement('div');info.className='recording-info';
             const title=document.createElement('strong');title.textContent=row.title||'Untitled recording';
-            const state=document.createElement('span');state.className='recording-state';state.textContent=String(row.state)+(row.protected?' · Protected':'')+(row.sourceMode==='shared-dvr'&&row.state==='completed'&&row.outcome!=='duration'?' · Partial ('+String(row.outcome||'interrupted')+')':'');
+            const state=document.createElement('span');state.className='recording-state';state.textContent=(row.state==='dispatched'?'Started':String(row.state))+(row.protected?' · Protected':'')+(row.sourceMode==='shared-dvr'&&row.state==='completed'&&row.outcome!=='duration'?' · Partial ('+String(row.outcome||'interrupted')+')':'');
             const meta=document.createElement('small');
             const date=new Date(Number(row.createdAt));
             const facts=[];
             if(Number.isFinite(date.getTime())&&Number(row.createdAt)>0)facts.push(date.toLocaleString());
+            if(Number.isFinite(row.startAt)&&Number.isFinite(row.endAt)){
+                facts.push('Scheduled '+new Date(row.startAt).toLocaleString()+' – '+new Date(row.endAt).toLocaleString());
+                if(Number.isFinite(row.startedAt)&&row.startedAt>row.startAt+5000)facts.push('Started late');
+                if(row.statusReason)facts.push(({'waiting-for-channel':'Waiting for matching DVR channel','recorder-busy':'Recorder busy','window-ended':'Recording window ended','restart':'Interrupted by restart','recording-unavailable':'Recording unavailable'})[row.statusReason]||'Unavailable');
+            }
             if(row.mediaFormat==="fmp4")facts.push("Native HEVC");
             if(Number(row.durationSeconds)>0)facts.push(Math.round(row.durationSeconds)+' sec saved');
             if(Number(row.sizeBytes)>0)facts.push((Number(row.sizeBytes)/1073741824).toFixed(2)+' GiB');
@@ -218,6 +242,7 @@ class RecordingLibrary {
     }
 }
 window.RecordingLibrary=RecordingLibrary;
+
 
 
 

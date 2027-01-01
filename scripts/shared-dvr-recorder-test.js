@@ -96,11 +96,18 @@ async function main(){
         await assert.rejects(fs.stat(catalogue.mediaPath(empty.id)),/ENOENT/);
 
         visible=names.slice(0,1);
+        const deadline=await recorder.start({lease,title:'Scheduled end',ownerId:'owner',durationSeconds:20,
+            deadlineAt:clock+5000,onFinish:()=>{finished++;}});
+        visible=names.slice(0,2);await recorder.tick();
+        clock+=5000;visible=names.slice(0,3);await recorder.tick();
+        saved=(await catalogue.read()).find(r=>r.id===deadline.id);
+        assert.equal(saved.outcome,'scheduled-end');assert.equal(saved.durationSeconds,2);
+        visible=names.slice(0,1);
         const shutdown=await start(20);
         visible=names.slice(0,2);await recorder.tick();await recorder.shutdown();
         saved=(await catalogue.read()).find(r=>r.id===shutdown.id);
         assert.equal(saved.outcome,'shutdown');
-        assert.equal(finished,7);
+        assert.equal(finished,8);
         await assert.rejects(start(),/busy/);
         assert.equal((await fs.readdir(src)).length,5,'Rolling media unchanged');
         console.log('Shared DVR recording: real media, deduplication, stop, gap, detach, storage, stall and shutdown passed');

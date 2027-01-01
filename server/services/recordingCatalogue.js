@@ -68,7 +68,7 @@ class RecordingCatalogue {
             }
             if (completion !== null) {
                 if (next !== 'completed' || row.sourceMode !== 'shared-dvr' ||
-                    !['duration','stopped','interrupted','storage-limit','shutdown'].includes(completion.outcome) ||
+                    !['duration','stopped','interrupted','storage-limit','shutdown','scheduled-end'].includes(completion.outcome) ||
                     !Number.isFinite(completion.durationSeconds) || completion.durationSeconds <= 0)
                     throw new Error('Invalid shared recording completion');
                 row.outcome = completion.outcome;
@@ -169,6 +169,7 @@ class RecordingCatalogue {
     }
 }
 module.exports = { RecordingCatalogue };
+
 
 
 

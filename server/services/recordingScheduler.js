@@ -14,13 +14,13 @@ class RecordingScheduler {
             typeof itemId !== 'string' || !itemId || itemId.length>512 ||
             typeof title !== 'string' || !title.trim() || title.length>512 ||
             !Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) ||
-            startAt <= this.now() || endAt <= startAt || endAt-startAt>86400000)
+            startAt <= this.now() || endAt <= startAt || endAt-startAt>14400000)
             throw new Error('Invalid schedule');
         return this.catalogue.transaction(rows => {
-            if (rows.some(r=>r.state==='scheduled' && r.startAt<endAt && r.endAt>startAt))
+            if (rows.some(r=>['scheduled','dispatching','dispatched'].includes(r.state) && r.startAt<endAt && r.endAt>startAt))
                 throw new Error('Recording schedule conflict');
             const row={id:randomUUID(),ownerId,sourceId:Number(sourceId),itemId,title:title.trim(),
-                startAt,endAt,createdAt:this.now(),state:'scheduled',protected:false,sizeBytes:0};
+                startAt,endAt,createdAt:this.now(),state:'scheduled',sourceMode:'shared-dvr-schedule',protected:false,sizeBytes:0};
             rows.push(row);
             return {...row};
         });
@@ -40,8 +40,8 @@ class RecordingScheduler {
             const due=await this.catalogue.transaction(rows=>{
                 const now=this.now();
                 for(const r of rows) {
-                    if(r.state==='dispatching') r.state='interrupted';
-                    if(r.state==='scheduled' && r.endAt<=now) r.state='missed';
+                    if(r.state==='dispatching') {r.state='interrupted';r.statusReason='restart';}
+                    if(r.state==='scheduled' && r.endAt<=now) {r.state='missed';r.statusReason=r.statusReason||'window-ended';}
                 }
                 const row=rows.filter(r=>r.state==='scheduled' && r.startAt<=now).sort((a,b)=>a.startAt-b.startAt)[0];
                 if(!row) return null;
@@ -52,13 +52,22 @@ class RecordingScheduler {
             let result;
             try {
                 if(this.closed) throw new Error('Shutdown');
-                result=await this.launch(due,Math.max(1,Math.ceil((due.endAt-this.now())/1000)));
+                const remaining=Math.floor((due.endAt-this.now())/1000);
+                if(remaining<1)result={retry:'window-ended'};
+                else result=await this.launch(due,Math.min(14400,remaining));
             } catch {}
             await this.catalogue.transaction(rows=>{
                 const row=rows.find(r=>r.id===due.id);
                 if(row?.state==='dispatching') {
-                    row.state=result?'dispatched':'failed';
-                    if(result) row.recordingId=result.id;
+                    if(result?.id){
+                        row.state='dispatched';row.recordingId=result.id;
+                        row.startedAt=this.now();delete row.statusReason;
+                    }else if(['waiting-for-channel','recorder-busy','window-ended'].includes(result?.retry)){
+                        row.state=row.endAt<=this.now()?'missed':'scheduled';
+                        row.statusReason=result.retry;
+                    }else{
+                        row.state='failed';row.statusReason='recording-unavailable';
+                    }
                 }
             });
         } finally { this.running=false; }
@@ -74,3 +83,4 @@ class RecordingScheduler {
     stop() { this.closed=true; clearInterval(this.timer); this.timer=null; }
 }
 module.exports={RecordingScheduler};
+

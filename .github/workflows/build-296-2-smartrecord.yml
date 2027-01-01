@@ -24,6 +24,8 @@ jobs:
           node scripts/shared-dvr-recorder-test.js
           node scripts/native-smartrecord-test.js
           node scripts/recording-playback-test.js
+          node scripts/recording-scheduler-test.js
+          node scripts/recording-scheduler-route-test.js
           node scripts/timeshift-controls-test.js
           node scripts/timeshift-player-auto-test.js
           node --test scripts/media-release-gate-test.js
@@ -74,10 +76,15 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/recording-playback-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-scheduler-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-scheduler-route-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-native-ffmpeg-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-ffmpeg-integration-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+
 
 
 
