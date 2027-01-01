@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="css/home-refinement.css?v=1">
   <link rel="stylesheet" href="css/guide.css?v=1">
   <link rel="stylesheet" href="css/multiview.css?v=1">
+  <link rel="stylesheet" href="css/live-refinement.css?v=1">
   <link rel="stylesheet" href="css/startup.css?v=1">
   <link rel="stylesheet" href="css/recording-playback.css?v=1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -160,8 +161,6 @@
             <div class="sidebar-header">
               <div class="sidebar-header-row">
                 <div class="search-wrapper">
-                  <label><input type="checkbox" id="live-group-variants"> Group channel versions</label>
-                  <label><input type="checkbox" id="live-auto-variant-fallback"> Try another version if playback fails</label>
                   <input type="text" id="channel-search" placeholder="Search channels..." class="search-input">
                   <button type="button" class="search-clear" title="Clear search">&times;</button>
                 </div>
@@ -171,6 +170,10 @@
                     <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
                   </svg>
                 </button>
+              </div>
+              <div class="live-version-options">
+                <label><input type="checkbox" id="live-group-variants"> <span>Group Channel Versions</span></label>
+                <label><input type="checkbox" id="live-auto-variant-fallback"> <span>Try Another Version if Playback Fails</span></label>
               </div>
               <div class="sidebar-controls">
                 <select id="source-select" class="source-select">
@@ -199,7 +202,6 @@
           <!-- Video Player Area -->
           <section class="player-section">
             <div id="multiview-bar" class="multiview-bar">
-              <button type="button" id="multiview-open" aria-pressed="false">Multiview</button>
               <div id="multiview-toolbar" hidden>
                 <button type="button" id="multiview-add">Add channel</button>
                 <button type="button" id="multiview-layout">Change layout</button>
@@ -218,7 +220,8 @@
                   <div class="player-chrome-title"><h2 class="watch-title-overlay" id="player-channel-name"></h2>
                     <p class="player-programme-title" id="player-programme-summary" hidden></p>
                   </div>
-                  <div class="player-badges">
+                  <div class="player-badges live-header-badges">
+                    <span id="player-dvr-status" class="live-dvr-badge" role="status"></span>
                     <div class="transcode-status hidden" id="player-transcode-status">Direct</div>
                     <div class="quality-badge hidden" id="player-quality-badge"></div>
                   </div>
@@ -240,7 +243,6 @@
                 <!-- Bottom Bar: Controls -->
                 <div class="watch-bottom-bar">
                   <div class="watch-progress-container hidden" id="player-dvr-row">
-                    <span id="player-dvr-status" class="watch-time" role="status"></span>
                     <span id="player-dvr-disk" class="watch-time hidden">
                       <meter id="player-dvr-disk-meter" min="0" max="100" low="5" high="20" optimum="100" aria-label="DVR disk space available"></meter>
                       <span id="player-dvr-disk-label"></span>
@@ -305,6 +307,7 @@
                       </div>
                     </div>
 
+                    <button class="watch-btn" type="button" id="multiview-open" title="Multiview" aria-label="Multiview" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon"><path d="M3 4h8v16H3zm10 0h8v7h-8zm0 9h8v7h-8z"/></svg></button>
                     <button class="watch-btn" id="btn-pip" title="Picture-in-Picture" aria-label="Picture-in-Picture">
                       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
                         <path
@@ -1916,7 +1919,7 @@
   <script src="js/components/TimeshiftControls.js?v=5"></script>
   <script src="js/components/RecordingLibrary.js?v=8"></script>
   <script src="js/components/ArchiveClient.js?v=1"></script>
-  <script src="js/components/VideoPlayer.js?v=29"></script>
+  <script src="js/components/VideoPlayer.js?v=30"></script>
   <script src="js/components/ChannelList.js?v=18"></script>
   <script src="js/components/ChannelSidebarResizer.js?v=1"></script>
   <script src="js/components/SourceManager.js?v=11"></script>

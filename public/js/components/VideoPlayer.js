@@ -2215,112 +2215,52 @@ class VideoPlayer {
      */
     async fetchEpgData(channel) {
         const request = this.epgRequestId = (this.epgRequestId || 0) + 1;
-        const publish = data => {
-            if (this.epgRequestId === request && this.currentChannel === channel) this.updateNowPlaying(channel, data);
-        };
-        if (!channel || (!channel.tvgId && !channel.epg_id)) {
-            publish(null);
-            return;
+        const active = () => this.epgRequestId === request && this.currentChannel === channel;
+        const publish = data => { if (active()) this.updateNowPlaying(channel, data); };
+        if (!channel) { publish(null); return; }
+        const now = Date.now();
+        const valid = p => p && String(p.title || '').trim() && Number.isFinite(new Date(p.start).getTime());
+        const normalize = p => ({ title: p.title, start: new Date(p.start), stop: new Date(p.stop), description: p.description || '' });
+        const upcomingFrom = rows => (rows || []).filter(p => valid(p) && new Date(p.start).getTime() > now)
+            .sort((a,b) => new Date(a.start) - new Date(b.start)).filter((p,i,all)=>!i || new Date(p.start).getTime()!==new Date(all[i-1].start).getTime())
+            .slice(0, 5).map(normalize);
+        const currentFrom = rows => (rows || []).filter(p => valid(p) && new Date(p.start).getTime() <= now && new Date(p.stop).getTime() > now)
+            .sort((a,b)=>new Date(b.start)-new Date(a.start))[0];
+        const epgGuide = window.app?.epgGuide;
+        const list = window.app?.channelList;
+        const lookup = c => epgGuide?.getCurrentProgram(c.tvgId, c.name);
+        const catalogue = (list?.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
+        let current = window.ChannelVariants && catalogue.length ? ChannelVariants.sharedEpg(channel, catalogue, lookup) : lookup(channel);
+        let upcoming = [];
+        if (epgGuide?.fullEpgLoaded) {
+            const epgChannel = epgGuide._findEpgChannel?.(channel.tvgId || channel.epg_id, channel.name, epgGuide.channelMap);
+            const rows = epgChannel ? epgGuide.getProgrammesForChannel(epgChannel.id) : [];
+            current ||= currentFrom(rows);
+            upcoming = upcomingFrom(rows);
         }
-        try {
-            const epgGuide = window.app?.epgGuide;
-            const list = window.app?.channelList;
-            const lookup = c => epgGuide?.getCurrentProgram(c.tvgId, c.name);
-            const catalogue = (list?.guideChannels || []).filter(c => !list.isHidden('channel', c.sourceId, c.streamId || c.id));
-            const currentProgram = window.ChannelVariants && catalogue.length
-                ? ChannelVariants.sharedEpg(channel, catalogue, lookup) : lookup(channel);
-
-            // Once the complete guide has been opened, reuse its indexed window
-            // for both current and upcoming programme information.
-            if (currentProgram && epgGuide.fullEpgLoaded) {
-                const epgChannel = epgGuide.channelMap?.get(channel.tvgId)
-                    || epgGuide.channelMap?.get(channel.name?.toLowerCase());
-                const now = Date.now();
-                const upcoming = epgChannel
-                    ? epgGuide.getProgrammesForChannel(epgChannel.id)
-                        .filter(programme => new Date(programme.start).getTime() > now)
-                        .slice(0, 5)
-                        .map(programme => ({
-                            title: programme.title,
-                            start: new Date(programme.start),
-                            stop: new Date(programme.stop),
-                            description: programme.description || ''
-                        }))
-                    : [];
-
-                publish({
-                    current: {
-                        title: currentProgram.title,
-                        start: new Date(currentProgram.start),
-                        stop: new Date(currentProgram.stop),
-                        description: currentProgram.description || ''
-                    },
-                    upcoming
-                });
-                return;
-            }
-
-            // Fallback: Try to get EPG from Xtream API if available
-            if (channel.sourceType === 'xtream' && channel.streamId) {
-                const epgData = await API.proxy.xtream.shortEpg(channel.sourceId, channel.streamId);
-                if (epgData && epgData.epg_listings && epgData.epg_listings.length > 0) {
-                    const listings = epgData.epg_listings;
-                    const now = Math.floor(Date.now() / 1000);
-
-                    // Find current program
-                    const current = listings.find(p => {
-                        const start = parseInt(p.start_timestamp);
-                        const end = parseInt(p.stop_timestamp);
-                        return start <= now && end > now;
-                    });
-
-                    // Get upcoming programs
-                    const upcoming = listings
-                        .filter(p => parseInt(p.start_timestamp) > now)
-                        .slice(0, 5)
-                        .map(p => ({
-                            title: this.decodeBase64(p.title),
-                            start: new Date(parseInt(p.start_timestamp) * 1000),
-                            stop: new Date(parseInt(p.stop_timestamp) * 1000),
-                            description: this.decodeBase64(p.description)
-                        }));
-
-                    if (current) {
-                        publish({
-                            current: {
-                                title: this.decodeBase64(current.title),
-                                start: new Date(parseInt(current.start_timestamp) * 1000),
-                                stop: new Date(parseInt(current.stop_timestamp) * 1000),
-                                description: this.decodeBase64(current.description)
-                            },
-                            upcoming
-                        });
-                        return;
-                    }
-                }
-            }
-
-            // Startup intentionally loads only now-playing EPG data. Use it when
-            // the provider has no short guide, without forcing the full guide
-            // payload into every Live TV session.
-            if (currentProgram) {
-                publish({
-                    current: {
-                        title: currentProgram.title,
-                        start: new Date(currentProgram.start),
-                        stop: new Date(currentProgram.stop),
-                        description: currentProgram.description || ''
-                    },
-                    upcoming: []
-                });
-                return;
-            }
-
-            publish(null);
-        } catch (err) {
-            console.log('EPG data not available:', err.message);
-            publish(null);
+        if (current || upcoming.length) publish({ current: current ? normalize(current) : null, upcoming });
+        // The startup feed contains current programmes only. Use the existing
+        // bounded local catalogue endpoint for the selected channel; never load
+        // the entire guide or start another provider stream for this information.
+        if ((!current || !upcoming.length) && channel.sourceId != null && (channel.streamId ?? channel.id) != null) {
+            try {
+                const data = await API.request('GET', '/proxy/native-guide/' + encodeURIComponent(channel.sourceId) + '/' + encodeURIComponent(channel.streamId ?? channel.id));
+                if (!active()) return;
+                current ||= currentFrom(data?.programmes);
+                if (!upcoming.length) upcoming = upcomingFrom(data?.programmes);
+            } catch (err) { console.debug('Local programme lookup unavailable'); }
         }
+        if (!active()) return;
+        if ((!current || !upcoming.length) && channel.sourceType === 'xtream' && channel.streamId) {
+            try {
+                const data = await API.proxy.xtream.shortEpg(channel.sourceId, channel.streamId);
+                if (!active()) return;
+                const rows = (data?.epg_listings || []).map(p => ({ title: this.decodeBase64(p.title), start: Number(p.start_timestamp)*1000, stop: Number(p.stop_timestamp)*1000, description: this.decodeBase64(p.description) }));
+                current ||= currentFrom(rows);
+                if (!upcoming.length) upcoming = upcomingFrom(rows);
+            } catch (err) { console.debug('Provider programme lookup unavailable'); }
+        }
+        publish(current || upcoming.length ? { current: current ? normalize(current) : null, upcoming } : null);
     }
 
     /**
@@ -2441,6 +2381,8 @@ class VideoPlayer {
         const upNextList = document.getElementById('up-next-list');
 
         channelName.textContent = channel?.name || channel?.tvgName || 'Unknown Channel';
+        const headerName = document.getElementById('player-channel-name');
+        if (headerName) headerName.textContent = channelName.textContent;
         let details = this.nowPlaying.querySelector('.program-details');
         if (!details) {
             details = document.createElement('div');
@@ -2494,13 +2436,17 @@ class VideoPlayer {
 
         // Update up next
         upNextList.innerHTML = '';
-        if (epgData && epgData.upcoming) {
+        if (epgData?.upcoming?.length) {
             epgData.upcoming.slice(0, 3).forEach(prog => {
                 const li = document.createElement('li');
                 const time = new Date(prog.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                 li.textContent = `${time} - ${prog.title}`;
                 upNextList.appendChild(li);
             });
+        } else {
+            const li = document.createElement('li');
+            li.textContent = 'Upcoming programme information unavailable.';
+            upNextList.appendChild(li);
         }
     }
 

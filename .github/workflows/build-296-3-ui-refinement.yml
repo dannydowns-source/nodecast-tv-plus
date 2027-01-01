@@ -29,12 +29,15 @@ jobs:
           node scripts/timeshift-controls-test.js
           node scripts/timeshift-player-auto-test.js
           node --test scripts/media-release-gate-test.js
-      - run: node scripts/home-refinement-test.js
+      - run: |
+          node scripts/home-refinement-test.js
+          node scripts/live-refinement-test.js
       - run: npm test
       - name: Existing guide and player browser regressions
         run: |
           npx playwright install --with-deps chromium
           node scripts/home-refinement-browser-check.js
+          node scripts/live-fullscreen-browser-check.js
           node scripts/player-chrome-browser-check.js
           node scripts/recording-playback-browser-check.js
           npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium

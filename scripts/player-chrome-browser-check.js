@@ -13,7 +13,7 @@ async function run() {
         page.on('pageerror', error => errors.push(error.message));
         const index = read('index.html');
         const body = index.slice(index.indexOf('<body>') + 6, index.indexOf('<!-- JavaScript -->'));
-        await page.setContent('<!doctype html><html><head><style>' + read('css/main.css') + '\n' + read('css/player-chrome.css') + '</style></head><body>' + body + '</body></html>');
+        await page.setContent('<!doctype html><html><head><style>' + read('css/main.css') + '\n' + read('css/player-chrome.css') + '\n' + read('css/live-refinement.css') + '</style></head><body>' + body + '</body></html>');
         for (const file of ['js/components/VideoPlayer.js','js/pages/WatchPage.js','js/pages/LivePage.js','js/components/PlayerChrome.js','js/components/RemoteNavigation.js']) {
             await page.addScriptTag({ path: path.join(publicDir, file) });
         }
