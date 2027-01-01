@@ -7,11 +7,11 @@ const ACCOUNT = 'a'.repeat(64), A = 'b'.repeat(64), B = 'c'.repeat(64);
 const NOW = 1700000000000;
 function evidence(now = NOW, overrides = {}) {
     return { authorized: true, replayAuthorized: true, accountKey: ACCOUNT, accountLimit: 1,
-        externalConnections: 0, existingInputClosed: true, timestamped: true,
+        externalConnections: 0, existingInputClosed: true, globalExclusivityVerified:true, timestamped: true,
         exactRange: true, independentRanges: true, retentionMs: 7200000,
         availableDelayMs: 4000, switchMs: 250,
         observations: [A, B].flatMap(channelKey => Array.from({length:3}, (_, i) => ({
-            channelKey, at: now-i*1000, mediaMs: 12000, elapsedMs: 3000,
+            channelKey, at: now-i*1000, startMs:now-60000+i*12000,endMs:now-48000+i*12000,mediaMs: 12000, elapsedMs: 3000,
             exactRangeConfirmed: true, releaseConfirmed: true
         }))), ...overrides };
 }
@@ -26,9 +26,10 @@ test('CapabilityIQ admits only both channels with fresh measured replay capacity
     assert.equal(cap.mode, 'delayed-dual');
     for (const bad of [
         {}, evidence(NOW,{replayAuthorized:false}), evidence(NOW,{externalConnections:1}),
-        evidence(NOW,{existingInputClosed:false}), evidence(NOW,{exactRange:false}),
+        evidence(NOW,{existingInputClosed:false}), evidence(NOW,{globalExclusivityVerified:false}), evidence(NOW,{exactRange:false}),
         evidence(NOW,{accountLimit:0}), evidence(NOW,{retentionMs:14400000,availableDelayMs:7200000}), evidence(NOW-1000000),
         evidence(NOW,{observations:evidence().observations.filter(o=>o.channelKey===A)}),
+        evidence(NOW,{observations:evidence().observations.map(o=>({...o,startMs:NOW-60000,endMs:NOW-48000}))}),
         evidence(NOW,{observations:evidence().observations.map(o=>({...o, elapsedMs:8000}))}),
         evidence(NOW,{observations:evidence().observations.map(o=>({...o, releaseConfirmed:false}))}),
         evidence(NOW,{switchMs:6000})

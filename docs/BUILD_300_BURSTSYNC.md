@@ -73,23 +73,23 @@ must remain intact.
 
 | Stage | Scope | Checkpoint status |
 |---|---|---|
-| 300.01 | CapabilityIQ | Guarded six-range measurement collector and admission policy tested; real provider evidence adapter pending |
+| 300.01 | CapabilityIQ | Guarded six-range measurement, distinct exact intervals and globally exclusive evidence enforced; real provider evidence adapter pending |
 | 300.02 | Single-connection enforcement | Canonical identity, global exclusive reservation, shared ordinary-media lease and HTTP/FFmpeg integration tested; full route inventory, provider proof and crash recovery pending |
 | 300.03 | StreamPilot | Scheduling model and measured runtime slowdown fallback tested |
 | 300.04 | BufferIQ / BufferGuard | Buffer model, measured capacity and nonblocking committed segment reads tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
-| 300.06 | Gap Recovery | Partial range repair, strict replay manifest and serialized transport tested; real provider evidence pending |
-| 300.07 | Continuous dual playback | Local coordinator, owner-scoped media facade, sliding manifests and synthetic HLS decoding tested; browser/TV integration and actual provider media pending |
-| 300.08 | DriftControl 2.0 | Ramped 1.00–1.20x PiP policy, stale/low-buffer reset and pitch-aware element adapter tested; real device measurement pending |
-| 300.09 | SmartStart / InstantPlay | Both-local-buffer and actual player readiness contract tested; production player integration pending |
-| 300.10 | FocusSync / audio | Muting order, selected audio and pitch property adapter tested; physical audio tests pending |
+| 300.06 | Gap Recovery | Partial range repair, strict replay manifest, serialized transport and exact-object release/byte-bound programme evidence tested; real provider evidence pending |
+| 300.07 | Continuous dual playback | Staged authenticated local routes, HLS.js browser adapter, continuous sliding playback with real Chromium and synthetic media tested; production integration, TV and provider pending |
+| 300.08 | DriftControl 2.0 | Ramped PiP policy, stale/low-buffer reset and real Chromium media-element controls tested; physical audio/pitch and extended drift measurement pending |
+| 300.09 | SmartStart / InstantPlay | Both-local-buffer and actual Chromium player readiness contract tested; production player integration pending |
+| 300.10 | FocusSync / audio | Muting order, selected audio and real Chromium pitch/rate property tested; physical audio tests pending |
 | 300.11 | QualityGuard | Runtime throughput degradation and low-buffer rate protection tested; actual codec/device telemetry pending |
 | 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; cross-process recovery pending |
 | 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; UI and preference persistence pending |
 | 300.14 | Independent controls | Internal per-tile pause, main/audio focus, layout and bounded position observations tested; seek and UI pending |
 | 300.15 | SmartRecord | Exact local clip remux and existing recording catalogue integration tested; continuous recording and authorized UI routes pending |
 | 300.16 | Control Centre | Owner-scoped status with layout, main tile, buffer, capture capacity and connection state tested; UI and production routes pending |
-| 300.17 | Extended provider/stability tests | 24-hour simulated model only; real wall-clock and provider tests pending |
+| 300.17 | Extended provider/stability tests | 24-hour scheduler simulation and short real Chromium sliding playback tested; real 24-hour wall-clock and provider tests pending |
 | 300.18 | Windows and Android acceptance | Pending |
 
 ## Verification
@@ -255,3 +255,53 @@ opens a provider connection or seeks playback. The owner-scoped status facade
 reports the layout, main tile, measured capture rate and tile buffer state.
 Physical layouts, persisted settings, remote controls and actual production
 routes are not yet implemented. All new features remain internal staging.
+
+### Browser, staged routes and stronger provider evidence checkpoint
+
+The staged browser adapter uses the application's pinned HLS.js 1.5.7 and two
+actual HTML media elements. It accepts only the same-origin, same-session local
+manifest pair and restricts HLS requests to that tile's manifest and UUID
+segment files. It disables automatic accelerated live catch-up and gap nudges,
+observes actual playing fragments and maps programme timestamps within the
+active fragment rather than inferring a timeline from elapsed wall time.
+Unexpected seeks, timestamp regression/large forward jumps, fatal HLS errors
+and failed presentation controls terminate the pair without opening a provider
+stream. The shared media control implementation sets mute before audio focus
+and preserves pitch before any acceleration; a real browser may still have
+platform-dependent audio/codec support.
+
+A staged Express route factory uses injected existing authentication and
+owner-bound local media lookup for status, start, position observations,
+local media, pause/focus/layout and stop. No endpoint registers a provider
+session or accepts upstream URLs, authorization proof or account IDs. The
+internal server-owned single-flight runner can prefill and refill an admitted
+playback independently of client polling. It cancels promptly and preserves
+uncertain upstream closure. Production must still mount the routes under the
+existing same-origin/auth middleware, bind live viewer/session leases, enforce
+all provider ownership requirements, and manage startup/shutdown; this
+checkpoint intentionally does not mount anything in server/index.js.
+
+The real Chromium integration test generates two distinct H.264/AAC MPEG-TS
+fixtures, obtains local HLS manifests through the staged routes with synthetic
+auth, starts both after verified prefill, and plays beyond the original
+24-second window by fetching new segments while the server refills the store.
+It checks that both actual players decode frames, map programme positions,
+stay within two seconds in this short controlled test, switch audio/rate
+properties and independently pause/resume. It also checks unauthenticated and
+other-owner route access denial. This is real browser decoding of **synthetic
+provider media**, not actual provider behavior, device audio measurements or
+a release acceptance test. HLS.js download is SHA-256 pinned by the test.
+A separate CI browser job installs Playwright Chromium and runs this test.
+
+Capability admission now requires positive global exclusivity and three
+distinct, non-overlapping exact 12-second samples for each channel within
+verified replay retention and availability bounds; duplicate or stale samples
+cannot satisfy admission. Each replay object has a unique transport object
+identity. The trusted provider release inspector must return fresh
+account/operation/object-bound proof of zero active connections, not a generic
+boolean or a previous object's receipt. Independent programme proof must bind
+the exact channel, operation, object, interval and SHA-256 of the actual media.
+Reused, expired, mismatched and byte-mutating proofs are rejected. These checks
+strengthen the contract but do not manufacture any provider-side evidence.
+No source-specific verified provider is currently registered. Ordinary live
+playback remains the only supported mode for unverified sources.

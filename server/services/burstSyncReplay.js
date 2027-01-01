@@ -2,6 +2,7 @@
 
 const http=require('node:http');
 const https=require('node:https');
+const {randomUUID,createHash}=require('node:crypto');
 const MAX_MANIFEST_BYTES=256*1024;
 const MAX_SEGMENT_BYTES=32*1024*1024;
 const MAX_SEGMENTS=256;
@@ -170,14 +171,26 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
         return resolveSafeOutboundTarget(authorized,{allowPrivateHosts:await configuredSourceUrls()});
     });
     const operations=new Map();
-    async function fetchObject(state,url,maxBytes){
+    async function releaseProof(state){
+        // The trusted inspector must positively attest release of this exact
+        // transport object, not return a generic boolean or stale account status.
+        if(!state.object||!state.closed)return false;
+        const proof=await verifyProviderRelease({...state.request,...state.object});
+        const now=Date.now();
+        return proof?.released===true&&proof.activeConnections===0&&
+            proof.accountKey===state.request.accountKey&&proof.operationId===state.request.operationId&&
+            proof.objectId===state.object.objectId&&time(proof.checkedAtMs)&&
+            proof.checkedAtMs<=now&&now-proof.checkedAtMs<=5000;
+    }
+    async function fetchObject(state,url,maxBytes,objectKind){
         if(!state.closed||!state.providerReleased)throw failure('release_unconfirmed');
         const target=await pin(url); // no media connection yet
         state.closed=false;state.providerReleased=false;
+        state.object={objectId:randomUUID(),objectKind};
         const result=await requestObject(target,{maxBytes});
         state.closed=result?.closed===true;
         if(!state.closed)throw failure('release_unconfirmed');
-        state.providerReleased=await verifyProviderRelease(state.request)===true;
+        state.providerReleased=await releaseProof(state);
         if(!state.providerReleased)throw failure('release_unconfirmed');
         if(!Buffer.isBuffer(result.body)||result.body.length>maxBytes||result.error)
             throw failure('replay_object_failed');
@@ -193,15 +206,20 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
         if(await stillAuthorized({accountKey:request.accountKey,channelKeys:[request.channelKey]})!==true)
             throw failure('authorization_changed');
         const manifestUrl=await resolveReplay(request);
-        const bytes=await fetchObject(state,manifestUrl,MAX_MANIFEST_BYTES);
+        const bytes=await fetchObject(state,manifestUrl,MAX_MANIFEST_BYTES,'manifest');
         const segments=parseReplayManifest(bytes.toString('utf8'),manifestUrl,request);
         const receipts=[];
         for(const segment of segments){
             if(await stillAuthorized({accountKey:request.accountKey,channelKeys:[request.channelKey]})!==true)
                 throw failure('authorization_changed');
-            const media=await fetchObject(state,segment.url,MAX_SEGMENT_BYTES);
-            const verified=await verifyAbsoluteTime({request,segment,media})===true;
-            if(!verified)throw failure('absolute_time_unconfirmed');
+            const media=await fetchObject(state,segment.url,MAX_SEGMENT_BYTES,'segment');
+            const sha256=createHash('sha256').update(media).digest('hex');
+            const proof=await verifyAbsoluteTime({request,segment,media,objectId:state.object.objectId,sha256});
+            if(proof?.verified!==true||proof.independent!==true||proof.sha256!==sha256||
+                proof.channelKey!==request.channelKey||proof.operationId!==request.operationId||
+                proof.objectId!==state.object.objectId||proof.startMs!==segment.startMs||proof.endMs!==segment.endMs||
+                createHash('sha256').update(media).digest('hex')!==sha256)
+                throw failure('absolute_time_unconfirmed');
             const receipt=await store.commitSegment({channelKey:request.channelKey,
                 startMs:segment.startMs,endMs:segment.endMs,absoluteTimeVerified:true,media});
             receipts.push(receipt);
@@ -212,7 +230,7 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
         const state=operations.get(operationId);
         if(!state||state.request.accountKey!==accountKey||!state.closed)return false;
         if(!state.providerReleased){
-            try{state.providerReleased=await verifyProviderRelease(state.request)===true;}
+            try{state.providerReleased=await releaseProof(state);}
             catch{return false;}
         }
         if(!state.providerReleased)return false;

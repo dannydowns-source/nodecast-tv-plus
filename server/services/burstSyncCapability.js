@@ -104,7 +104,7 @@ class CapabilityCollector {
             const final=await this.#verifiedContract();
             if(!final||final.retentionMs!==initial.retentionMs||final.availableDelayMs!==initial.availableDelayMs)
                 return denied('capability_changed');
-            const evidence={accountKey,accountLimit:1,externalConnections:0,existingInputClosed:true,
+            const evidence={accountKey,accountLimit:1,externalConnections:0,existingInputClosed:true,globalExclusivityVerified:true,
                 authorized:true,replayAuthorized:true,timestamped:true,exactRange:true,independentRanges:true,
                 retentionMs:initial.retentionMs,availableDelayMs:initial.availableDelayMs,switchMs,observations};
             const capability=assessCapability(evidence,this.#clock());

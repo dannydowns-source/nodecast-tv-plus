@@ -11,10 +11,10 @@ const {BurstSyncPlayback}=require('../server/services/burstSyncPlayback');
 const {BurstSyncPresentation,applyPresentationPlan}=require('../server/services/burstSyncPresentation');
 const A='b'.repeat(64),B='c'.repeat(64),ACCOUNT='a'.repeat(64),NOW=1700000000000,START=NOW-60000;
 function evidence(now=NOW){return {authorized:true,replayAuthorized:true,accountKey:ACCOUNT,accountLimit:1,
-    externalConnections:0,existingInputClosed:true,timestamped:true,exactRange:true,
+    externalConnections:0,existingInputClosed:true,globalExclusivityVerified:true,timestamped:true,exactRange:true,
     independentRanges:true,retentionMs:7200000,availableDelayMs:4000,switchMs:250,
     observations:[A,B].flatMap(channelKey=>Array.from({length:3},(_,i)=>({
-        channelKey,at:now-i*1000,mediaMs:12000,elapsedMs:3000,exactRangeConfirmed:true,releaseConfirmed:true
+        channelKey,at:now-i*1000,startMs:now-60000+i*12000,endMs:now-48000+i*12000,mediaMs:12000,elapsedMs:3000,exactRangeConfirmed:true,releaseConfirmed:true
     })))};}
 async function fixture(t,override={}){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-controller-'));

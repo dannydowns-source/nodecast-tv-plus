@@ -22,7 +22,7 @@ function assessCapability(evidence, now = Date.now()) {
     const denied = reason => ({ supported: false, mode: 'single', reason });
     if (!evidence || evidence.authorized !== true || evidence.replayAuthorized !== true)
         return denied('replay_not_authorized');
-    if (!validKey(evidence.accountKey) || evidence.accountLimit !== 1 || evidence.externalConnections !== 0 ||
+    if (!validKey(evidence.accountKey) || evidence.accountLimit !== 1 || evidence.externalConnections !== 0 || evidence.globalExclusivityVerified !== true ||
         evidence.existingInputClosed !== true)
         return denied('exclusive_connection_unconfirmed');
     if (evidence.timestamped !== true || evidence.exactRange !== true ||
@@ -35,14 +35,22 @@ function assessCapability(evidence, now = Date.now()) {
         observations.length < MIN_SAMPLE_COUNT * MAX_CHANNELS || observations.length > 30)
         return denied('evidence_incomplete');
     const channelCounts = new Map();
+    const sampleRanges = new Map();
     let conservativeRate = Infinity;
     for (const sample of observations) {
         if (!sample || !validKey(sample.channelKey) || !time(sample.at) ||
             sample.at > now || now - sample.at > MAX_EVIDENCE_AGE_MS ||
-            !time(sample.mediaMs) || sample.mediaMs < 4000 ||
+            !time(sample.mediaMs) || sample.mediaMs !== 12000 ||
+            !time(sample.startMs) || !time(sample.endMs) || sample.endMs-sample.startMs!==sample.mediaMs ||
+            sample.startMs<Math.max(0,sample.at-Math.min(retentionMs,MAX_WINDOW_MS)) ||
+            sample.endMs>sample.at-availableDelayMs ||
             !time(sample.elapsedMs) || sample.elapsedMs === 0 ||
             sample.exactRangeConfirmed !== true || sample.releaseConfirmed !== true)
             return denied('evidence_invalid_or_stale');
+        const prior=sampleRanges.get(sample.channelKey)||[];
+        if(prior.some(r=>r.startMs<sample.endMs&&sample.startMs<r.endMs))
+            return denied('measurement_ranges_overlap');
+        prior.push({startMs:sample.startMs,endMs:sample.endMs});sampleRanges.set(sample.channelKey,prior);
         channelCounts.set(sample.channelKey, (channelCounts.get(sample.channelKey) || 0) + 1);
         conservativeRate = Math.min(conservativeRate, sample.mediaMs / sample.elapsedMs);
     }

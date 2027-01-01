@@ -118,10 +118,10 @@ test('session and rolling store integration: two independent real synthetic clip
     }
     const accountKey='a'.repeat(64), guard=new ConnectionGuard();
     const evidence={authorized:true,replayAuthorized:true,accountKey,accountLimit:1,
-        externalConnections:0,existingInputClosed:true,timestamped:true,exactRange:true,
+        externalConnections:0,existingInputClosed:true,globalExclusivityVerified:true,timestamped:true,exactRange:true,
         independentRanges:true,retentionMs:7200000,availableDelayMs:4000,switchMs:250,
         observations:[A,B].flatMap(channelKey=>Array.from({length:3},(_,i)=>({
-            channelKey,at:NOW-i,mediaMs:12000,elapsedMs:3000,
+            channelKey,at:NOW-i,startMs:NOW-60000+i*12000,endMs:NOW-48000+i*12000,mediaMs:12000,elapsedMs:3000,
             exactRangeConfirmed:true,releaseConfirmed:true
         })))};
     let upstream=0, peak=0, operations=0;

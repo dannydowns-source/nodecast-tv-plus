@@ -67,13 +67,18 @@ test('local HTTP fixture: each bounded transport object closes its non-pooled so
 });
 
 const {createReplayAdapter}=require('../server/services/burstSyncReplay');
+const releaseProof=({accountKey,operationId,objectId})=>({released:true,activeConnections:0,
+    accountKey,operationId,objectId,checkedAtMs:Date.now()});
+const timeProof=({request,segment,objectId,sha256})=>({verified:true,independent:true,
+    channelKey:request.channelKey,operationId:request.operationId,objectId,sha256,
+    startMs:segment.startMs,endMs:segment.endMs});
 function sampleAdapter(overrides={}){
     const events=[];
     const adapter=createReplayAdapter({
         store:{commitSegment:async s=>{events.push('store');return {id:s.startMs};},validateStoredRange:()=>true},
         resolveReplay:()=>BASE,stillAuthorized:()=>true,
-        verifyProviderRelease:()=>{events.push('provider-closed');return true;},
-        verifyAbsoluteTime:()=>true,
+        verifyProviderRelease:args=>{events.push('provider-closed');return releaseProof(args);},
+        verifyAbsoluteTime:timeProof,
         resolveTarget:url=>({url}),
         requestObject:async target=>{
             events.push(target.url===BASE?'manifest':'segment');
@@ -109,4 +114,19 @@ test('uncertain socket closure cannot be overridden by provider release callback
     const request={...range,accountKey:'account',channelKey:'channel',operationId:'one'};
     await assert.rejects(adapter.capture(request),{code:'release_unconfirmed'});
     assert.equal(await adapter.confirmClosed(request),false);
+});
+
+test('replayed or stale release proof and mismatched byte-bound programme proof fail closed',async()=>{
+    const request={...range,accountKey:'account',channelKey:'channel',operationId:'one'};
+    let prior;
+    const stale=sampleAdapter({verifyProviderRelease:args=>prior||(prior=releaseProof(args))});
+    await assert.rejects(stale.adapter.capture(request),{code:'release_unconfirmed'});
+    assert.equal(await stale.adapter.confirmClosed(request),false);
+    const expired=sampleAdapter({verifyProviderRelease:args=>({...releaseProof(args),checkedAtMs:Date.now()-6000})});
+    await assert.rejects(expired.adapter.capture(request),{code:'release_unconfirmed'});
+    const wrong=sampleAdapter({verifyAbsoluteTime:args=>({...timeProof(args),sha256:'a'.repeat(64)})});
+    await assert.rejects(wrong.adapter.capture(request),{code:'absolute_time_unconfirmed'});
+    assert.equal(wrong.events.includes('store'),false);
+    const mutated=sampleAdapter({verifyAbsoluteTime:args=>{const proof=timeProof(args);args.media[0]^=1;return proof;}});
+    await assert.rejects(mutated.adapter.capture(request),{code:'absolute_time_unconfirmed'});
 });

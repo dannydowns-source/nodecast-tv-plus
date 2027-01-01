@@ -111,9 +111,12 @@ test('collector validates six actual local MPEG-TS samples through replay adapte
         },
         // Fixture supplies known generated programme mapping. This is not
         // evidence for any real provider's absolute timestamps or accounting.
-        verifyProviderRelease:()=>active===0,
-        verifyAbsoluteTime:({request,segment,media:bytes})=>
-            segment.startMs===request.startMs&&segment.endMs===request.endMs&&bytes.equals(media.get(request.channelKey)),
+        verifyProviderRelease:({accountKey,operationId,objectId})=>({released:active===0,activeConnections:active,
+            accountKey,operationId,objectId,checkedAtMs:Date.now()}),
+        verifyAbsoluteTime:({request,segment,media:bytes,objectId,sha256})=>({
+            verified:segment.startMs===request.startMs&&segment.endMs===request.endMs&&bytes.equals(media.get(request.channelKey)),
+            independent:true,channelKey:request.channelKey,operationId:request.operationId,objectId,sha256,
+            startMs:segment.startMs,endMs:segment.endMs}),
         resolveTarget:url=>({url}),
         requestObject:async ({url})=>{
             active++;peak=Math.max(peak,active);

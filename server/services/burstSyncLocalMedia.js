@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { BurstSyncPlayback } = require('./burstSyncPlayback');
+const { BurstSyncRunner } = require('./burstSyncRunner');
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 const identity=value=>(typeof value==='string'&&value.length>0&&value.length<=128)||
     (Number.isSafeInteger(value)&&value>0)?String(value):null;
@@ -14,16 +15,18 @@ const failure=()=>Object.assign(new Error('Local BurstSync media unavailable'),{
  */
 class BurstSyncLocalMedia {
     #entries=new Map();
-    register(owner,playback){
+    register(owner,playback,{runner=null}={}){
         const key=identity(owner);
         if(!key||!(playback instanceof BurstSyncPlayback)||this.#entries.size>=8||
+            (runner!==null&&(!(runner instanceof BurstSyncRunner)||runner.playback!==playback))||
             [...this.#entries.values()].some(e=>e.owner===key||e.playback===playback))
             throw new Error('Invalid or occupied local playback registration');
         const status=playback.report();
         if(status.tiles.length!==2||!['prefill','ready'].includes(status.state))
             throw new Error('Invalid local playback state');
         const id=randomUUID();
-        this.#entries.set(id,{owner:key,playback,channels:status.tiles.map(t=>t.channelKey)});
+        this.#entries.set(id,{owner:key,playback,runner,channels:status.tiles.map(t=>t.channelKey)});
+        try{runner?.start();}catch(error){this.#entries.delete(id);throw error;}
         return id;
     }
     #entry(owner,id){
@@ -52,8 +55,31 @@ class BurstSyncLocalMedia {
         if(typeof filename!=='string'||!filename.endsWith('.ts')||!uuid(filename.slice(0,-3)))throw failure();
         return e.playback.readSegment(channel,filename.slice(0,-3));
     }
+    async start(owner,id,readyTiles){
+        const e=this.#entry(owner,id);
+        if(!Array.isArray(readyTiles)||readyTiles.length!==2||new Set(readyTiles).size!==2)
+            throw Object.assign(new Error('Invalid ready tiles'),{statusCode:400});
+        await e.playback.start(readyTiles.map(tile=>this.#channel(e,tile)));
+        return this.status(owner,id);
+    }
+    async position(owner,id,tile,positionMs){
+        const e=this.#entry(owner,id);
+        await e.playback.observePosition(this.#channel(e,tile),positionMs);
+        return this.status(owner,id);
+    }
+    async control(owner,id,command){
+        const e=this.#entry(owner,id);
+        switch(command?.action){
+            case 'pause': await e.playback.setPaused(this.#channel(e,command.tile),command.paused);break;
+            case 'audio': await e.playback.selectAudio(this.#channel(e,command.tile));break;
+            case 'main': await e.playback.selectMain(this.#channel(e,command.tile));break;
+            case 'layout': await e.playback.setLayout(command.layout);break;
+            default:throw Object.assign(new Error('Invalid playback control'),{statusCode:400});
+        }
+        return this.status(owner,id);
+    }
     async stop(owner,id){
-        const e=this.#entry(owner,id),status=await e.playback.stop();
+        const e=this.#entry(owner,id),status=e.runner?await e.runner.stop():await e.playback.stop();
         // Keep uncertain sessions registered for exact-operation recovery.
         if(status.canResumeSingle)this.#entries.delete(id);
         return {canResumeSingle:status.canResumeSingle,state:status.state};

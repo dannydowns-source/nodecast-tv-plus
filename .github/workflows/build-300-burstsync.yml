@@ -52,3 +52,22 @@ jobs:
           node scripts/recording-scheduler-test.js
           node scripts/recording-playback-test.js
           node scripts/ui-refinement-batch-test.js
+
+  browser-dual-playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npx playwright install --with-deps chromium
+      - name: Fetch the same pinned HLS.js version used by the app
+        run: curl --fail --location --retry 3 --output "$RUNNER_TEMP/hls-1.5.7.min.js" https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js
+      - name: Real Chromium dual local playback and route authorization
+        env:
+          BURSTSYNC_HLS_JS: ${{ runner.temp }}/hls-1.5.7.min.js
+        run: node --test scripts/burstsync-browser-test.js
