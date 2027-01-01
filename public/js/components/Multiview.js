@@ -200,17 +200,36 @@
             window.addEventListener('channelChanged', () => this.close());
         }
 
-        primary() {
+        // Browsing the catalogue does not open a stream. Automatic DVR is
+        // normal live playback, so it must not prevent access to the picker.
+        activePrimary() {
             const player = this.app.player;
             const channel = player.currentChannel;
             return this.app.currentPage === 'live' && channel && channel.type !== 'archive' &&
-                !player.timeshiftControls?.client && !player.archiveClient &&
-                this.main.readyState >= 2 && !this.main.ended ? channel : null;
+                !player.archiveClient && this.main.readyState >= 2 && !this.main.ended ? channel : null;
+        }
+
+        // Ordinary secondary admission is deliberately separate: DVR owns its
+        // upstream connection and cannot be handed off by a browser tile.
+        primary() {
+            return this.app.player.timeshiftControls?.client ? null : this.activePrimary();
+        }
+
+        pickerInstruction() {
+            return this.app.player.timeshiftControls?.client
+                ? 'Live DVR is active. You can browse channels; BurstSync playback is not yet available. Main playback is unchanged.'
+                : 'Choose a channel.';
+        }
+
+        canSelect(channel) {
+            const main = this.activePrimary();
+            return !!main && key(channel) !== key(main) && !this.session.tiles.has(key(channel));
         }
 
         openPicker() {
             this.status.textContent = '';
-            if (!this.primary()) { this.status.textContent = 'Start ordinary live TV before opening multiview.'; return; }
+            const main = this.activePrimary();
+            if (!main) { this.status.textContent = 'Start live TV before opening multiview.'; return; }
             if (this.session.pending || this.session.tiles.size >= 3) return;
             this.source.replaceChildren();
             const sources = this.app.channelList.sources.filter(s =>
@@ -220,7 +239,7 @@
                 option.value = String(source.id); option.textContent = source.name;
                 this.source.append(option);
             }
-            this.source.value = String(this.primary().sourceId);
+            this.source.value = String(main.sourceId);
             if (!this.source.value && sources.length) this.source.selectedIndex = 0;
             this.limit.value = '0';
             this.query.value = '';
@@ -246,9 +265,17 @@
                     const channel = this.app.channelList._mapBoundedChannel(item, source);
                     const button = document.createElement('button');
                     button.type = 'button'; button.textContent = channel.name;
-                    button.disabled = !this.primary() || key(channel) === key(this.primary()) || this.session.tiles.has(key(channel));
+                    button.disabled = !this.canSelect(channel);
                     button.onclick = async () => {
-                        if (this.session.pending) return;
+                        if (this.session.pending || !this.dialog.open || !button.isConnected ||
+                            !this.canSelect(channel)) return;
+                        // Never call the ordinary resolver while DVR owns the
+                        // main stream. Merely selecting a result cannot stop DVR
+                        // or request a second upstream connection.
+                        if (!this.primary()) {
+                            this.pickerStatus.textContent = this.pickerInstruction();
+                            return;
+                        }
                         this.pickerStatus.textContent = 'Checking provider capacity…';
                         button.disabled = true;
                         try {
@@ -267,13 +294,13 @@
                                         this.pickerStatus.textContent='Single connection limit reached. BurstSync is not yet verified for this provider; main playback is unchanged.';
                                 } catch { /* retain the original provider-limit message */ }
                             }
-                        } finally { if (button.isConnected) button.disabled = this.session.tiles.has(key(channel)); }
+                        } finally { if (button.isConnected) button.disabled = !this.canSelect(channel); }
                     };
                     this.results.append(button);
                 }
                 this.nextCursor = page.hasMore ? page.nextCursor : null;
                 this.more.hidden = !this.nextCursor;
-                this.pickerStatus.textContent = this.results.children.length ? 'Choose a channel.' : 'No channels found.';
+                this.pickerStatus.textContent = this.results.children.length ? this.pickerInstruction() : 'No channels found.';
             } catch {
                 if (generation === this.searchGeneration) this.pickerStatus.textContent = 'Unable to load channels.';
             }

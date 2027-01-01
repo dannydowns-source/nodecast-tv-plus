@@ -100,9 +100,16 @@ async function run() {
     class Element extends EventTarget {
         constructor(tag) {
             super(); this.tagName = tag; this.children = []; this.attributes = {};
-            this.volume = .6; this.muted = false; this.currentTime = 0;
+            this.volume = .6; this.muted = false; this.currentTime = 0; this.isConnected = true;
         }
         append(...children) { this.children.push(...children); }
+        replaceChildren(...children) {
+            for (const child of this.children) child.isConnected = false;
+            this.children = children;
+        }
+        showModal() { this.open = true; }
+        close() { this.open = false; }
+        focus() { this.focused = true; }
         setAttribute(name, value) { this.attributes[name] = value; }
         removeAttribute(name) { delete this[name]; }
         remove() { this.removed = true; }
@@ -127,6 +134,75 @@ async function run() {
     controller.main = new Element('video');
     controller.status = new Element('span');
     controller.audio = null;
+    // Regression: automatic DVR must not hide the picker. Catalogue browsing
+    // and selection must neither resolve a stream nor release the main DVR.
+    const picker = Object.create(Multiview.prototype);
+    const live = channel(1, 1);
+    const source = { id: 1, name: 'Test source', enabled: true, type: 'xtream' };
+    const dvr = {};
+    let accountChecks = 0, resolutions = 0, created = 0;
+    picker.app = {
+        currentPage: 'live',
+        player: { currentChannel: live, timeshiftControls: { client: dvr } },
+        channelList: { sources: [source], _mapBoundedChannel: item => item }
+    };
+    picker.main = { readyState: 3, ended: false };
+    picker.searchGeneration = 0;
+    for (const field of ['status', 'source', 'limit', 'query', 'dialog', 'results', 'more', 'pickerStatus']) {
+        picker[field] = new Element(field);
+    }
+    picker.session = new MultiviewSession({
+        primary: () => picker.primary(),
+        checkAccount: async () => { accountChecks++; return account(1, 0); },
+        resolve: async () => { resolutions++; return 'https://example.invalid/live.m3u8'; },
+        create: () => { created++; throw new Error('Unexpected secondary'); }
+    });
+    global.API = {
+        sources: { isVisibleIn: () => true },
+        proxy: { catalogue: { liveChannels: async (_source, { cursor }) => cursor
+            ? { items: [channel(1, 3)] }
+            : { items: [live, channel(1, 2)], hasMore: true, nextCursor: 'next' } } },
+        burstSync: { status: async () => ({ supported: false }) }
+    };
+    let searchPending;
+    picker.search = (...args) => searchPending = Multiview.prototype.search.call(picker, ...args);
+    picker.openPicker();
+    assert.equal(picker.dialog.open, true, 'Picker opens while automatic DVR is active.');
+    await searchPending;
+    assert.equal(picker.source.value, '1');
+    assert.match(picker.pickerStatus.textContent, /Live DVR is active/);
+    assert.equal(picker.results.children[0].disabled, true);
+    const secondButton = picker.results.children[1];
+    assert.equal(secondButton.disabled, false);
+    await picker.search('next');
+    await secondButton.onclick(); // Earlier page results remain selectable.
+    assert.match(picker.pickerStatus.textContent, /BurstSync playback is not yet available/);
+    assert.equal(picker.app.player.timeshiftControls.client, dvr);
+    assert.equal(accountChecks, 0);
+    assert.equal(resolutions, 0);
+    assert.equal(created, 0);
+    assert.equal(picker.primary(), null);
+    picker.app.player.timeshiftControls.client = null;
+    assert.equal(picker.primary(), live);
+    await secondButton.onclick();
+    assert.equal(accountChecks, 1);
+    assert.equal(resolutions, 0, 'One authorized connection still denies an ordinary secondary.');
+    assert.equal(created, 0);
+    // DVR may become active after the picker loaded; admission still fails.
+    picker.app.player.timeshiftControls.client = dvr;
+    await secondButton.onclick();
+    assert.equal(accountChecks, 1);
+    assert.equal(resolutions, 0);
+    picker.dialog.close();
+    picker.app.player.archiveClient = {};
+    picker.openPicker();
+    assert.equal(picker.dialog.open, false, 'Archive playback is not live.');
+    picker.app.player.archiveClient = null;
+    picker.app.currentPage = 'movies';
+    picker.openPicker();
+    assert.equal(picker.dialog.open, false, 'Non-live pages cannot open the picker.');
+    delete global.API;
+
     const primaryRecord = channel(1, 1);
     controller.session = new MultiviewSession({
         primary: () => primaryRecord, checkAccount: async () => account(4, 1),
@@ -192,7 +268,8 @@ async function run() {
     for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
         assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
     }
+    assert.match(html, /Multiview\.js\?v=2/, 'Updated player code is cache-busted.');
     assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
-    console.log('Multiview dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
+    console.log('Multiview DVR picker, dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
