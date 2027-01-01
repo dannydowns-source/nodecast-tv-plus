@@ -47,7 +47,24 @@ class RecordingLibrary {
         }
         duration.value='60';
         const actions=document.createElement('div');actions.className='recording-toolbar';
-        actions.append(duration,this.button('Record current channel',async()=>{
+        const clipDuration=document.createElement('select');clipDuration.setAttribute('aria-label','Recent DVR clip length');
+        for(const minutes of [1,5,10,15]){
+            const o=document.createElement('option');o.value=minutes;o.textContent='Last '+minutes+' min';clipDuration.append(o);
+        }
+        actions.append(clipDuration,this.button('Save recent DVR',async()=>{
+            const capture=this.player.timeshiftControls?.client?.getStatus();
+            const channel=this.player.currentChannel;
+            if(!capture?.captureId||!capture.viewerLeaseId||!channel)
+                throw new Error('Tune to a live channel with DVR first');
+            if(capture.profile==='hevc-fmp4')
+                throw new Error('Native HEVC clip export is not yet supported; playback is unchanged');
+            const result=await this.api('/save-buffer','POST',{
+                captureId:capture.captureId,viewerLeaseId:capture.viewerLeaseId,
+                seconds:Number(clipDuration.value)*60,title:channel.name||channel.title||'Live TV clip'
+            });
+            await this.refresh();
+            this.status.textContent='Saved '+Math.round(result.durationSeconds)+' seconds from the existing DVR buffer.';
+        },'primary'),duration,this.button('Separate recording',async()=>{
             const c=this.player.currentChannel;
             if(!c||c.sourceId==null||c.streamId==null)throw new Error('Tune to a live channel first');
             // Permanent recording is not the automatic timeshift buffer and may
@@ -56,7 +73,7 @@ class RecordingLibrary {
             await this.api('/start','POST',{sourceId:c.sourceId,itemId:c.streamId,title:c.name||c.title||'Live TV',durationSeconds:Number(duration.value)*60});
             await this.refresh();
         },'primary'),this.button('Refresh',()=>this.refresh()));
-        const help=document.createElement('p');help.className='hint';help.textContent='Saved recordings are separate from automatic Live TV timeshift. Protect a completed recording to keep it from automatic storage reclamation.';
+        const help=document.createElement('p');help.className='hint';help.textContent='Save recent DVR copies available compatible media without another provider connection. Separate recording requires provider connection capacity. Protect a saved recording to keep it from automatic storage reclamation.';
         const filters=document.createElement('div');filters.className='recording-toolbar';
         this.search=document.createElement('input');this.search.type='search';this.search.placeholder='Find recordings';this.search.setAttribute('aria-label','Find recordings');
         this.filter=document.createElement('select');this.filter.setAttribute('aria-label','Recording status');
@@ -111,6 +128,10 @@ class RecordingLibrary {
                 const link=document.createElement('a');link.className='btn btn-secondary';link.dataset.action='open';
                 link.href=NodeCastUrl.resolve('/api/recordings'+base+'/media');link.textContent='Open recording';link.target='_blank';link.rel='noopener';
                 controls.append(link);
+                if(!row.protected)action('delete','Delete',async()=>{
+                    if(!window.confirm('Permanently delete this recording?'))return;
+                    await this.api(base,'DELETE');await this.refresh();
+                });
             }
             item.append(info,controls);this.list.append(item);
         }
@@ -135,3 +156,4 @@ class RecordingLibrary {
     }
 }
 window.RecordingLibrary=RecordingLibrary;
+

@@ -4,7 +4,9 @@ const path = require('node:path');
 const { dataDir } = require('../db');
 const auth = require('../auth');
 const { PermanentRecorder } = require('../services/permanentRecorder');
-const { resolveChannel } = require('../services/timeshiftService');
+const timeshift = require('../services/timeshiftService');
+const { resolveChannel } = timeshift;
+const { saveRecentDvr } = require('../services/smartRecordBuffer');
 const { readRecordingStorage } = require('../services/recordingStoragePolicy');
 const fs = require('node:fs/promises');
 const router = express.Router();
@@ -49,6 +51,25 @@ router.post('/schedule',handle(async(req,res)=>{
 router.delete('/schedule/:id',handle(async(req,res)=>{
     res.json(await schedules().cancel(req.user.id,req.params.id));
 }));
+router.post('/save-buffer', handle(async (req,res) => {
+    const {captureId, viewerLeaseId, seconds, title} = req.body || {};
+    if (typeof captureId !== 'string' || typeof viewerLeaseId !== 'string' ||
+        typeof title !== 'string' || !title.trim() || title.length > 512)
+        return res.status(400).json({error:'Invalid DVR clip request'});
+    const s = service();
+    if (s.starting || s.active.size) return res.status(409).json({error:'Recorder busy'});
+    s.starting = true;
+    try {
+        const result = await saveRecentDvr({catalogue:s.catalogue, timeshift,
+            lease:{captureId, viewerLeaseId, viewerId:req.user.id}, seconds,
+            title, ownerId:req.user.id, storage:s.storage});
+        res.status(201).json(result);
+    } finally { s.starting = false; }
+}));
+router.delete('/:id', handle(async(req,res) => {
+    // Schedule cancellation has a separate route and remains unchanged.
+    res.json(await service().catalogue.deleteCompleted(req.params.id, actor(req)));
+}));
 router.post('/start', handle(async (req,res) => {
     const { sourceId, itemId, title, durationSeconds } = req.body || {};
     const resolved = await resolveChannel(sourceId, itemId);
@@ -78,3 +99,4 @@ router.get('/:id/media', handle(async (req,res) => {
 router.startScheduler = () => schedules().start();
 router.shutdown = () => { scheduler?.stop(); recorder?.shutdown(); };
 module.exports = router;
+

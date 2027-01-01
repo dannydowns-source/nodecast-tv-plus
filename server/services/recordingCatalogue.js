@@ -128,6 +128,24 @@ class RecordingCatalogue {
             removed.push(result.id);
         }
     }
+    // Explicit owner deletion shares the playback/reclamation lock.
+    deleteCompleted(id, actor) {
+        if (!actor || actor.id == null) throw new Error('Authentication required');
+        return this.transaction(async rows => {
+            const index = rows.findIndex(row => row.id === id && row.ownerId === actor.id);
+            if (index < 0) throw new Error('Recording not found');
+            const row = rows[index];
+            if (row.state !== 'completed' || row.protected !== false || this.playback.has(id))
+                throw new Error('Recording is protected, active, or in use');
+            const filename = this.mediaPath(id);
+            const stat = await fs.lstat(filename);
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== row.sizeBytes)
+                throw new Error('Recording media changed');
+            await fs.unlink(filename);
+            rows.splice(index, 1);
+            return {deleted:true};
+        });
+    }
     setProtected(id, value, actor) {
         if (typeof value !== 'boolean' || !actor || actor.id == null) throw new Error('Invalid protection request');
         return this.transaction(rows => {
@@ -139,3 +157,4 @@ class RecordingCatalogue {
     }
 }
 module.exports = { RecordingCatalogue };
+
