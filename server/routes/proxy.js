@@ -34,6 +34,7 @@ const {
     SingleFlight
 } = require('../services/requestControls');
 const catalogueService = require('../services/catalogueService');
+const { sendOrdinaryMediaDescriptor } = require('../services/burstSyncOwnership');
 
 const logSafeError = (message, err) => console.error(message, redactText(err?.stack || err));
 const MAX_HLS_MANIFEST_BYTES = 5 * 1024 * 1024;
@@ -219,7 +220,7 @@ router.get('/catalogue/:sourceId/live/channels', limitCatalogueReads, async (req
     try {
         const resolved = await requireLiveCatalogueSource(req, res);
         if (!resolved) return;
-        res.json(catalogueService.getLiveChannelPage(resolved.sourceId, {
+        sendOrdinaryMediaDescriptor(res, catalogueService.getLiveChannelPage(resolved.sourceId, {
             categoryId: req.query.category_id,
             query: req.query.query,
             cursor: req.query.cursor,
@@ -241,7 +242,7 @@ router.get('/catalogue/:sourceId/live/channels/:itemId', limitCatalogueReads, as
         if (!resolved) return;
         const channel = catalogueService.getLiveChannel(resolved.sourceId, req.params.itemId);
         if (!channel) return res.status(404).json({ error: 'Channel not found' });
-        res.json(channel);
+        sendOrdinaryMediaDescriptor(res, channel);
     } catch (err) {
         logSafeError('Catalogue channel lookup error:', err);
         res.status(err.statusCode || 500).json({
@@ -262,7 +263,7 @@ router.get(['/xtream/:sourceId', '/xtream/:sourceId/auth'], limitUpstreamMetadat
         // Proxy auth check to upstream to ensure credentials are still valid
 
         const cached = cache.get('xtream', source.id, 'auth', 300000);
-        if (cached) return res.json(cached);
+        if (cached) return sendOrdinaryMediaDescriptor(res, cached);
 
         const data = await upstreamSingleFlight.run(`auth:${source.id}`, async () => {
             const latestCached = cache.get('xtream', source.id, 'auth', 300000);
@@ -271,7 +272,7 @@ router.get(['/xtream/:sourceId', '/xtream/:sourceId/auth'], limitUpstreamMetadat
             return api.authenticate();
         });
         cache.set('xtream', source.id, 'auth', data);
-        res.json(data);
+        sendOrdinaryMediaDescriptor(res, data);
     } catch (err) {
         logSafeError('Xtream authentication error:', err);
         res.status(err.statusCode || 502).json({
@@ -300,7 +301,7 @@ router.get('/xtream/:sourceId/live_streams', async (req, res) => {
         const categoryId = req.query.category_id;
         const includeHidden = req.query.includeHidden === 'true';
         const streams = getStreamsFromDb(sourceId, 'live', categoryId, includeHidden);
-        res.json(streams);
+        sendOrdinaryMediaDescriptor(res, streams);
     } catch (err) {
         logSafeError('Xtream live streams error:', err);
         res.status(500).json({ error: 'Database error' });
@@ -327,7 +328,7 @@ router.get('/xtream/:sourceId/vod_streams', async (req, res) => {
         const categoryId = req.query.category_id;
         const includeHidden = req.query.includeHidden === 'true';
         const streams = getStreamsFromDb(sourceId, 'movie', categoryId, includeHidden);
-        res.json(streams);
+        sendOrdinaryMediaDescriptor(res, streams);
     } catch (err) {
         logSafeError('Xtream VOD streams error:', err);
         res.status(500).json({ error: 'Database error' });
@@ -354,7 +355,7 @@ router.get('/xtream/:sourceId/series', async (req, res) => {
         const categoryId = req.query.category_id;
         const includeHidden = req.query.includeHidden === 'true';
         const streams = getStreamsFromDb(sourceId, 'series', categoryId, includeHidden);
-        res.json(streams);
+        sendOrdinaryMediaDescriptor(res, streams);
     } catch (err) {
         logSafeError('Xtream series error:', err);
         res.status(500).json({ error: 'Database error' });
@@ -381,7 +382,7 @@ router.get('/xtream/:sourceId/series_info', limitUpstreamMetadata, async (req, r
 
         const cacheKey = `series_info_${seriesId}`;
         const cached = cache.get('xtream', source.id, cacheKey, 3600000);
-        if (cached) return res.json(cached);
+        if (cached) return sendOrdinaryMediaDescriptor(res, cached);
 
         const data = await upstreamSingleFlight.run(`series-info:${source.id}:${seriesId}`, async () => {
             const latestCached = cache.get('xtream', source.id, cacheKey, 3600000);
@@ -390,7 +391,7 @@ router.get('/xtream/:sourceId/series_info', limitUpstreamMetadata, async (req, r
             return api.getSeriesInfo(seriesId);
         });
         cache.set('xtream', source.id, cacheKey, data);
-        res.json(data);
+        sendOrdinaryMediaDescriptor(res, data);
     } catch (err) {
         logSafeError('Xtream series info error:', err);
         res.status(502).json({ error: 'Upstream error' });
@@ -408,7 +409,7 @@ router.get('/xtream/:sourceId/vod_info', limitUpstreamMetadata, async (req, res)
 
         const cacheKey = `vod_info_${vodId}`;
         const cached = cache.get('xtream', source.id, cacheKey, 3600000);
-        if (cached) return res.json(cached);
+        if (cached) return sendOrdinaryMediaDescriptor(res, cached);
 
         const data = await upstreamSingleFlight.run(`vod-info:${source.id}:${vodId}`, async () => {
             const latestCached = cache.get('xtream', source.id, cacheKey, 3600000);
@@ -417,7 +418,7 @@ router.get('/xtream/:sourceId/vod_info', limitUpstreamMetadata, async (req, res)
             return api.getVodInfo(vodId);
         });
         cache.set('xtream', source.id, cacheKey, data);
-        res.json(data);
+        sendOrdinaryMediaDescriptor(res, data);
     } catch (err) {
         logSafeError('Xtream VOD info error:', err);
         res.status(502).json({ error: 'Upstream error' });
@@ -455,7 +456,7 @@ router.get('/xtream/:sourceId/stream/:streamId/:type?', async (req, res) => {
             return res.status(400).json({ error: 'Invalid stream type' });
         }
 
-        res.json({ url: streamUrl });
+        sendOrdinaryMediaDescriptor(res, { url: streamUrl });
     } catch (err) {
         logSafeError('Error getting stream URL:', err);
         res.status(500).json({ error: 'Failed to get stream URL' });
@@ -504,7 +505,7 @@ router.get('/m3u/:sourceId', async (req, res) => {
         // The frontend M3U parser generates groups from the channels if explicit groups missing.
         // Our SyncService `saveCategories` handles explicit groups.
 
-        res.json({ channels: reformattedChannels, groups: reformattedGroups });
+        sendOrdinaryMediaDescriptor(res, { channels: reformattedChannels, groups: reformattedGroups });
 
     } catch (err) {
         logSafeError('M3U proxy error:', err);

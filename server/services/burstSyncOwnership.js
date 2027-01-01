@@ -49,4 +49,14 @@ function ownHttpRequest(create) {
     return request;
 }
 
-module.exports = { guard, ownUntilClose, ownHttpRequest };
+// Check at response time, including after all database/cache awaits. Never
+// claim this revokes a direct URL already received by a browser or other app.
+function sendOrdinaryMediaDescriptor(res, payload) {
+    res.set('Cache-Control', 'no-store');
+    if (guard.blocksOrdinaryMedia()) {
+        return res.status(503).json({ code: 'connection_busy', error: 'Exclusive playback owns the provider connection.' });
+    }
+    return res.json(payload);
+}
+
+module.exports = { guard, ownUntilClose, ownHttpRequest, sendOrdinaryMediaDescriptor };

@@ -85,8 +85,14 @@ class ConnectionGuard {
      * concurrency policy when BurstSync is inactive; a BurstSync reservation
      * cannot coexist with any ordinary upstream lease.
      */
+    // Read-only snapshot for synchronous delivery of ordinary media URLs.
+    // It is NOT a lease and cannot prove that previously issued URLs are idle.
+    blocksOrdinaryMedia() {
+        return !!(this.#admission || this.#slots.size || this.#reservations.size);
+    }
+
     beginOrdinary() {
-        if (this.#admission || this.#slots.size || this.#reservations.size || this.#ordinary.size >= this.#ordinaryLimit)
+        if (this.blocksOrdinaryMedia() || this.#ordinary.size >= this.#ordinaryLimit)
             throw fail('connection_busy', 'Exclusive upstream operation or ownership limit reached.');
         const token = randomUUID();
         this.#ordinary.set(token, 'active');

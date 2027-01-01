@@ -448,3 +448,21 @@ policy, verified managed absolute media binaries and a scoped callback; it
 cannot open media or bypass admission. Shutdown closes new admissions and
 waits for outstanding local writer cleanup. No production BurstSync route or
 provider attestation is enabled by this change.
+
+### Direct playback descriptor gate
+
+Ordinary Xtream live/movie/series URL resolution, cached authentication and
+VOD/series metadata, URL-bearing legacy stream lists, M3U lists, and bounded
+live channel responses now check the process-wide exclusive media barrier
+immediately before returning the payload. Responses use no-store caching;
+an active admission or session returns a non-secret 503 connection_busy
+response instead of a provider URL. Non-playback guide and catalogue summary
+requests remain available. Regression coverage exercises the actual route
+handlers with synthetic catalogue/cache data, including a source lookup
+that completes after exclusive admission has begun.
+
+This is a defense-in-depth boundary, not proof of provider exclusivity:
+previously delivered URLs, credentials already known to external clients,
+other direct media paths, and provider-side release still require positive
+verification. No real provider is enabled and no production admission route
+is mounted by this change.

@@ -195,3 +195,60 @@ test('provider metadata, M3U, and archive conversion cannot open a socket during
         await fs.rm(root,{recursive:true,force:true});
     }
 });
+
+test('ordinary URL and URL-bearing catalogue responses are withheld during exclusive admission, including late and cached responses',async()=>{
+    const vm=require('node:vm'),fs=require('node:fs');
+    const routes=new Map();
+    const router={use(){},get(paths,...handlers){for(const path of [paths].flat())routes.set(path,handlers.at(-1));},post(){},delete(){}};
+    const source={id:1,type:'xtream',enabled:true,url:'https://fixture.invalid',username:'fixture',password:'synthetic'};
+    const item={item_id:'1',name:'fixture',data:JSON.stringify({stream_url:'https://fixture.invalid/direct'})};
+    let lookup=async()=>source;
+    const cacheData={direct_source:'https://fixture.invalid/direct',user_info:{password:'synthetic'}};
+    const dependencies={
+        express:{Router:()=>router},
+        'express-rate-limit':{rateLimit:()=>()=>{}},
+        '../db':{sources:{getById:()=>lookup()}},
+        '../db/sqlite':{getDb:()=>({prepare:()=>({all:()=>[item]})})},
+        '../services/cache':{get:()=>cacheData},
+        '../services/catalogueService':{getLiveChannelPage:()=>({items:[item]}),getLiveChannel:()=>item,getLiveSummary:()=>({count:1})},
+        '../services/requestControls':{SingleFlight:class{}},
+        '../services/burstSyncOwnership':require('../server/services/burstSyncOwnership'),
+        '../services/urlSecurity':{redactText:String}
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve('../server/routes/proxy'),'utf8'),{module:{exports:{}},console,
+        require:name=>dependencies[name]??(name.startsWith('.')?{}:require(name))});
+    const req={params:{sourceId:'1',streamId:'1',itemId:'1',type:'live'},query:{series_id:'1',vod_id:'1'},user:{id:7}};
+    function response(){
+        return {statusCode:200,headers:{},set(k,v){this.headers[k]=v;return this;},
+            status(code){this.statusCode=code;return this;},json(body){this.body=body;return this;}};
+    }
+    const endpoints=['/xtream/:sourceId/stream/:streamId/:type?','/m3u/:sourceId','/catalogue/:sourceId/live/channels',
+        '/catalogue/:sourceId/live/channels/:itemId','/xtream/:sourceId/auth','/xtream/:sourceId/live_streams',
+        '/xtream/:sourceId/vod_streams','/xtream/:sourceId/series','/xtream/:sourceId/series_info','/xtream/:sourceId/vod_info'];
+    async function dispatch(path){const res=response();await routes.get(path)(req,res);return res;}
+    for(const path of endpoints){
+        const res=await dispatch(path);assert.equal(res.statusCode,200,path);assert.equal(res.headers['Cache-Control'],'no-store',path);
+    }
+    let resolveLookup;
+    lookup=()=>new Promise(resolve=>{resolveLookup=resolve;});
+    const late=dispatch(endpoints[0]);
+    const token=guard.beginAdmission(key);
+    try{
+        resolveLookup(source);
+        const lateRes=await late;
+        assert.equal(lateRes.statusCode,503);
+        assert.equal(lateRes.body.code,'connection_busy');
+        lookup=async()=>source;
+        for(const path of endpoints){
+            const res=await dispatch(path);assert.equal(res.statusCode,503,path);
+            assert.equal(res.body.code,'connection_busy',path);assert.equal(res.headers['Cache-Control'],'no-store',path);
+            assert.doesNotMatch(JSON.stringify(res.body),/fixture|synthetic/,path);
+        }
+        assert.equal((await dispatch('/catalogue/:sourceId/live/summary')).statusCode,200,'Non-playback summary stays available');
+    }finally{lookup=async()=>source;assert.ok(guard.endAdmission(token));}
+    const reservation=guard.reserveSession(key);
+    try{assert.equal((await dispatch(endpoints[0])).statusCode,503);}
+    finally{assert.ok(guard.releaseSession(key,reservation));}
+    const restored=await dispatch(endpoints[0]);
+    assert.equal(restored.statusCode,200);assert.match(restored.body.url,/fixture\/synthetic/);
+});
