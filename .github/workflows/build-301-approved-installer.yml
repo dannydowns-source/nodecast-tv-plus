@@ -10,6 +10,7 @@ on:
       - '.github/workflows/build-301-approved-installer.yml'
       - 'scripts/windows/**'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
   actions: read
@@ -155,7 +156,8 @@ jobs:
       - name: Set exact application build identifier
         shell: pwsh
         run: |
-          @{build=('301-'+$env:GITHUB_SHA.Substring(0,12))} | ConvertTo-Json -Compress | Set-Content -Encoding ascii public/enhanced-build.json
+          $prefix=if($env:GITHUB_REF_NAME -eq 'nodecast-enhanced/build-300-burstsync-staging'){'300-staging-'}else{'301-'}
+          @{build=($prefix+$env:GITHUB_SHA.Substring(0,12))} | ConvertTo-Json -Compress | Set-Content -Encoding ascii public/enhanced-build.json
       - name: Build conventional Windows installer
         shell: pwsh
         run: |
@@ -201,7 +203,25 @@ jobs:
           if((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $original){throw 'User data lost during upgrade'}
           & $config.node (Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js') '3301' '-' $build
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Name and hash Build 300 staging candidate
+        if: github.ref_name == 'nodecast-enhanced/build-300-burstsync-staging'
+        shell: pwsh
+        run: |
+          $name='NodeCastEnhanced-Build300-Staging-'+$env:GITHUB_SHA.Substring(0,12)+'.exe'
+          Rename-Item -LiteralPath dist/NodeCastEnhanced-Setup.exe -NewName $name
+          $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path dist $name)).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          'Build 300 staging candidate only: real-provider BurstSync remains unavailable; no public release or tag was created.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'nodecast-enhanced/build-300-burstsync-staging'
+        with:
+          name: build-300-windows-staging-candidate
+          path: |
+            dist/NodeCastEnhanced-Build300-Staging-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name != 'nodecast-enhanced/build-300-burstsync-staging'
         with:
           name: build-301-approved-windows-installer
           path: dist/NodeCastEnhanced-Setup.exe

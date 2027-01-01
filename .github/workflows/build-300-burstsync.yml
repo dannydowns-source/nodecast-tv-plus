@@ -5,10 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   burstsync-core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -77,3 +78,11 @@ jobs:
         env:
           BURSTSYNC_HLS_JS: ${{ runner.temp }}/hls-1.5.7.min.js
         run: node --test scripts/burstsync-browser-test.js
+
+  verified-windows-staging-package:
+    needs: [burstsync-core, windows-installer-regression, baseline-regression, browser-dual-playback]
+    # Artifact only: no tag, release, or enablement of unverified providers.
+    uses: ./.github/workflows/build-301-approved-installer.yml
+    permissions:
+      contents: read
+      actions: read

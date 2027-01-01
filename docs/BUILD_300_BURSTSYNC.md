@@ -424,3 +424,16 @@ release inspection, real shared recording reservation, real provider and
 physical Windows/Android testing, final licensing gate and packaging. A
 single-connection provider with ordinary real-time streams only cannot
 supply two continuous real-time programmes, and the app must not claim otherwise.
+
+### Exact-media Windows staging packaging checkpoint
+
+The Build 300 validation workflow now invokes the existing reviewed-media
+installer workflow only after its four staging jobs pass. It uses the pinned
+controlled media, source and review run identities from the existing manifest;
+all exact binary, source-evidence, Windows installation/upgrade and Android
+build checks remain mandatory. It emits a commit-specific `300-staging-` build
+identity, a clearly named staging EXE and SHA-256 receipt as an Actions artifact
+only. A failed/absent gate produces no installer. This is not a GitHub release,
+provider enablement, real-device acceptance, or completion of Build 300/301.
+Production single-connection BurstSync remains unavailable until positively
+verified end-to-end provider ownership and replay evidence exist.
