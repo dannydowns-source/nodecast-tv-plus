@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="css/main.css?v=42">
   <link rel="stylesheet" href="css/player-chrome.css?v=2">
   <link rel="stylesheet" href="css/vod-browse.css?v=2">
+  <link rel="stylesheet" href="css/workspace.css?v=1">
   <link rel="stylesheet" href="css/guide.css?v=1">
   <link rel="stylesheet" href="css/multiview.css?v=1">
   <link rel="stylesheet" href="css/startup.css?v=1">
@@ -493,20 +494,26 @@
       <!-- Settings Page -->
       <div id="page-settings" class="page">
         <div class="settings-container">
-          <h2>Settings</h2>
+          <div class="settings-heading">
+            <h2>Settings</h2>
+            <div id="settings-mode" class="settings-mode" role="group" aria-label="Settings detail">
+              <button type="button" class="btn btn-secondary" data-settings-mode="basic" aria-pressed="true">Basic</button>
+              <button type="button" class="btn btn-secondary" data-settings-mode="advanced" aria-pressed="false">All settings</button>
+            </div>
+          </div>
 
           <!-- Tabs -->
-          <div class="tabs">
-            <button class="tab active" data-tab="sources">Sources</button>
-            <button class="tab" data-tab="interface">Interface</button>
-            <button class="tab" data-tab="preferences">Preferences</button>
-            <button class="tab" data-tab="player">Player</button>
-            <button class="tab" data-tab="transcode">Transcoding</button>
-            <button class="tab" data-tab="content">Manage Content</button>
-            <button class="tab" data-tab="users" id="users-tab" style="display:none;">Users</button>
-            <button class="tab" data-tab="logs" id="logs-tab" style="display:none;">Logs</button>
-            <button class="tab" data-tab="diagnostics" id="diagnostics-tab">Diagnostics</button>
-            <button class="tab" data-tab="about" id="about-tab">About</button>
+          <div class="tabs" role="tablist" aria-label="Settings sections">
+            <button type="button" class="tab active" data-tab="sources" role="tab" aria-controls="tab-sources" aria-selected="true">Sources</button>
+            <button type="button" class="tab" data-tab="interface" role="tab" aria-controls="tab-interface" aria-selected="false">Interface</button>
+            <button type="button" class="tab" data-tab="preferences" role="tab" aria-controls="tab-preferences" aria-selected="false">Preferences</button>
+            <button type="button" class="tab" data-tab="player" role="tab" aria-controls="tab-player" aria-selected="false">Player</button>
+            <button type="button" class="tab" data-tab="transcode" role="tab" aria-controls="tab-transcode" aria-selected="false">Transcoding</button>
+            <button type="button" class="tab" data-tab="content" role="tab" aria-controls="tab-content" aria-selected="false">Manage Content</button>
+            <button type="button" class="tab" data-tab="users" role="tab" aria-controls="tab-users" aria-selected="false" id="users-tab" style="display:none;">Users</button>
+            <button type="button" class="tab" data-tab="logs" role="tab" aria-controls="tab-logs" aria-selected="false" id="logs-tab" style="display:none;">Logs</button>
+            <button type="button" class="tab" data-tab="diagnostics" role="tab" aria-controls="tab-diagnostics" aria-selected="false" id="diagnostics-tab">Diagnostics</button>
+            <button type="button" class="tab" data-tab="about" role="tab" aria-controls="tab-about" aria-selected="false" id="about-tab">About</button>
           </div>
 
           <!-- Sources Tab -->
@@ -654,6 +661,22 @@
               </p>
             </div>
 
+            <section class="settings-section" id="workspace-preferences" aria-labelledby="workspace-preferences-heading">
+              <h3 id="workspace-preferences-heading">Home and startup on this device</h3>
+              <p class="hint">Saved for your signed-in account in this browser. Live TV autoplay can still be enabled separately below.</p>
+              <form class="account-form">
+                <div class="form-group">
+                  <label for="workspace-startup">On startup without a page link</label>
+                  <select class="form-input" id="workspace-startup">
+                    <option value="resume">Resume last activity (page)</option>
+                    <option value="configured">Use configured starting page</option>
+                  </select>
+                </div>
+                <fieldset class="workspace-sections"><legend>Home sections and order</legend><div id="workspace-section-order"></div></fieldset>
+                <div class="workspace-actions"><button type="submit" class="btn btn-primary">Save preferences</button><button type="button" class="btn btn-secondary" id="workspace-reset">Restore defaults</button></div>
+                <p id="workspace-status" role="status" class="hint"></p>
+              </form>
+            </section>
             <div class="settings-section" aria-labelledby="live-tv-preferences-heading">
               <h3 id="live-tv-preferences-heading">Live TV preferences</h3>
               <p class="hint">Choose whether channels are organized into provider groups or shown in one progressively loaded list.</p>
@@ -1891,7 +1914,8 @@
   <script src="js/components/CatchupPolicy.js?v=1"></script>
   <script src="js/components/EpgGuide.js?v=15"></script>
   <script src="js/components/VodBrowse.js?v=1"></script>
-  <script src="js/pages/HomePage.js?v=9"></script>
+  <script src="js/components/WorkspacePreferences.js?v=1"></script>
+  <script src="js/pages/HomePage.js?v=10"></script>
   <script src="js/pages/LivePage.js?v=4"></script>
   <script src="js/pages/Guide.js?v=5"></script>
   <script src="js/components/CategoryPreferences.js?v=1"></script>
@@ -1903,7 +1927,7 @@
   <script src="js/pages/SeriesPage.js?v=19"></script>
   <script src="js/components/DiagnosticsPanel.js?v=4"></script>
   <script src="js/components/AuthLogPanel.js?v=6"></script>
-  <script src="js/pages/Settings.js?v=27"></script>
+  <script src="js/pages/Settings.js?v=28"></script>
   <script src="js/passkeys.js?v=2"></script>
   <script src="js/verificationFields.js?v=2"></script>
   <script src="js/pages/Account.js?v=7"></script>
@@ -1932,9 +1956,9 @@
     <button type="button" id="multiview-cancel">Cancel</button>
   </dialog>
   <script src="js/components/PlayerChrome.js?v=2"></script>
-  <script src="js/components/RemoteNavigation.js?v=10"></script>
+  <script src="js/components/RemoteNavigation.js?v=11"></script>
   <script src="js/components/Multiview.js?v=1"></script>
-  <script src="js/app.js?v=17"></script>
+  <script src="js/app.js?v=18"></script>
 </body>
 
 </html>

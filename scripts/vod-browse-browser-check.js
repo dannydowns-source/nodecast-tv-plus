@@ -30,7 +30,7 @@ const read=name=>fs.readFileSync(path.join(dir,name),'utf8');
  window.CategoryPreferences=class{apply(items){return items;}};
  window.activate=id=>{document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='page-'+id));app.currentPage=id;};
  window.app={currentPage:'movies',pages:{watch:{playVariants:async()=>{}}},navigateTo:activate};`});
- for(const name of ['js/htmlEscape.js','js/components/WatchProgress.js','js/components/VodVariants.js','js/components/MovieMetadata.js','js/components/SeriesMetadata.js','js/components/VodBrowse.js','js/pages/MoviesPage.js','js/pages/SeriesPage.js','js/pages/HomePage.js','js/components/RemoteNavigation.js'])await page.addScriptTag({path:path.join(dir,name)});
+ for(const name of ['js/htmlEscape.js','js/components/WatchProgress.js','js/components/VodVariants.js','js/components/MovieMetadata.js','js/components/SeriesMetadata.js','js/components/VodBrowse.js','js/components/WorkspacePreferences.js','js/pages/MoviesPage.js','js/pages/SeriesPage.js','js/pages/HomePage.js','js/components/RemoteNavigation.js'])await page.addScriptTag({path:path.join(dir,name)});
  await page.evaluate(async()=>{MovieMetadata.enrich=async()=>null;window.movies=new MoviesPage(app);window.series=new SeriesPage(app);activate('movies');await movies.show();});
  await page.locator('#movies-grid .movie-card').first().waitFor();
  assert.equal(await page.locator('#movies-grid .movie-card').count(),2);

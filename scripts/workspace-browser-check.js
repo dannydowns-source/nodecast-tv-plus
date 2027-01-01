@@ -1,0 +1,84 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');const path=require('node:path');const {chromium}=require('playwright');
+const dir=path.join(__dirname,'../public'),read=name=>fs.readFileSync(path.join(dir,name),'utf8');
+(async()=>{
+ const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{})});
+ try{
+ const page=await browser.newPage({viewport:{width:1440,height:900}});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const index=read('index.html'),body=index.slice(index.indexOf('<body>')+6,index.indexOf('<!-- JavaScript -->'));
+ await page.route('http://nodecast.test/**',route=>route.request().url()==='http://nodecast.test/'?route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>'+read('css/main.css')+'\n'+read('css/workspace.css')+'</style></head><body>'+body+'</body></html>'}):route.fulfill({status:404,body:''}));
+ await page.goto('http://nodecast.test/');
+ await page.addScriptTag({content:`window.Icons={star:'★',play:'▶',favorite:'♥',favoriteOutline:'♡',chevronDown:'▼'};
+ window.NodeCastUrl={image:()=>'',resolve:x=>x};window.calls=[];
+ window.API={request:async(method,url)=>{calls.push(url);if(url.startsWith('/history?'))return [];if(url.includes('recommendations'))return [];if(url.includes('recent'))return [];return {};},favorites:{getChannels:async()=>{calls.push('favorites');return [{id:10,sourceId:1,name:'News'}];}}};
+ window.activate=id=>{document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='page-'+id));app.currentPage=id;};`});
+ for(const name of ['js/htmlEscape.js','js/components/VodBrowse.js','js/components/WorkspacePreferences.js','js/pages/HomePage.js','js/pages/Settings.js','js/components/RemoteNavigation.js','js/app.js'])await page.addScriptTag({path:path.join(dir,name)});
+ await page.evaluate(()=>{
+   const app=window.app=Object.create(App.prototype);
+   app.currentUser={id:42,role:'admin'};
+   app.workspace=NodeCastWorkspace.forAccount(app.currentUser,'',localStorage);
+   app.navigationSettings=app.getDefaultNavigationSettings();
+   app.currentPage='home';
+   app.pages={home:new HomePage(app),live:{},guide:{},movies:{},series:{},settings:{},account:{},watch:{}};
+   app.sourceManager={loadContentSources:()=>{}};
+   const settings=window.settings=Object.create(SettingsPage.prototype);
+   settings.app=app;settings.tabs=document.querySelectorAll('#page-settings .tabs .tab');settings.tabContents=document.querySelectorAll('#page-settings .tab-content');
+   settings.settingsMode='basic';settings.diagnosticsPanel={hide(){},show(){}};settings.authLogPanel={hide(){},show(){}};
+   settings.loadLiveTvPreferences=()=>{};settings.loadSubtitlePreferences=()=>{};settings.loadUsers=()=>{};settings.loadAboutInformation=()=>{};settings.loadHardwareInfo=()=>{};
+   settings.initWorkspacePreferences();settings.configureRoleVisibility();
+   app.pages.settings=settings;settings.show=()=>settings.configureRoleVisibility();settings.hide=()=>{};
+   settings.tabs.forEach(tab=>tab.onclick=()=>settings.switchTab(tab.dataset.tab));
+   activate('settings');settings.switchTab('preferences');
+ });
+ const advanced=page.locator('[data-settings-mode="advanced"]'),basic=page.locator('[data-settings-mode="basic"]');
+ assert.equal(await page.locator('[data-tab="transcode"]').isVisible(),false);
+ await advanced.focus();await advanced.dispatchEvent('keydown',{key:'Select',bubbles:true,cancelable:true});
+ assert.equal(await page.locator('[data-tab="transcode"]').isVisible(),true);
+ assert.equal(await advanced.getAttribute('aria-pressed'),'true');
+ await page.locator('[data-tab="transcode"]').click();
+ assert.equal(await page.locator('#tab-transcode').evaluate(x=>x.classList.contains('active')),true);
+ await basic.click();
+ assert.equal(await page.locator('#tab-preferences').evaluate(x=>x.classList.contains('active')),true);
+ const order=page.locator('#workspace-section-order .workspace-order-row');
+ assert.equal(await order.count(),6);
+ await order.nth(1).getByRole('button',{name:'Move Favourite channels up'}).click();
+ assert.equal(await order.first().getAttribute('data-section-id'),'favorites');
+ for(const id of ['continue','recommendedMovies','recommendedSeries','recentMovies','recentSeries'])await page.locator('[data-section-id="'+id+'"] input').uncheck();
+ await page.locator('[data-section-id="favorites"] input').click();
+ assert.equal(await page.locator('[data-section-id="favorites"] input').isChecked(),true);
+ await page.locator('#workspace-startup').selectOption('configured');
+ await page.locator('#workspace-preferences button[type=submit]').click();
+ assert.equal(await page.locator('#workspace-status').innerText(),'Home and startup preferences saved on this device.');
+ for(const width of [1440,1024,768,390]){
+   await page.setViewportSize({width,height:800});
+   const rowBox=await order.first().boundingBox(),container=await page.locator('#workspace-section-order').boundingBox();
+   assert.ok(rowBox.x>=container.x-1&&rowBox.x+rowBox.width<=container.x+container.width+1,'workspace row overflow '+width);
+ }
+ await page.evaluate(async()=>{activate('home');await app.pages.home.show();});
+ assert.equal(await page.locator('#home-content [data-home-section]').first().getAttribute('data-home-section'),'favorites');
+ assert.equal(await page.locator('#favorite-channels-list .channel-tile').count(),1);
+ assert.deepEqual(await page.evaluate(()=>calls),['favorites']);
+ await page.evaluate(()=>{app.currentUser={id:43,role:'viewer'};settings.settingsMode='advanced';settings.configureRoleVisibility();settings.switchTab('logs');});
+ assert.equal(await page.locator('#settings-mode').evaluate(el=>el.hidden),true);
+ assert.equal(await page.locator('[data-tab="logs"]').evaluate(el=>el.classList.contains('hidden')),true);
+ assert.equal(await page.locator('#tab-preferences').evaluate(el=>el.classList.contains('active')),true);
+ await page.evaluate(()=>{app.currentUser={id:42,role:'admin'};app.workspace.update({lastPage:'movies'});activate('movies');app.navigateTo('settings');});
+ await page.locator('[data-tab="preferences"]').focus();await page.keyboard.press('Escape');
+ assert.equal(await page.evaluate(()=>app.currentPage),'movies');
+ assert.equal(await page.evaluate(()=>app.workspace.read().lastPage),'movies');
+ await page.evaluate(async()=>{
+   app.workspace.update({sections:NodeCastWorkspace.defaults().sections.map(x=>({...x,visible:x.id==='favorites'}))});
+   const home=app.pages.home;
+   let resolveOld;API.favorites.getChannels=()=>new Promise(r=>{resolveOld=r;});
+   activate('home');const old=home.show();
+   home.hide();activate('movies');
+   API.favorites.getChannels=async()=>[{id:20,sourceId:2,name:'Fresh'}];
+   activate('home');await home.show();resolveOld([{id:99,sourceId:9,name:'Stale'}]);await old;
+ });
+ assert.equal(await page.locator('#favorite-channels-list .tile-name').innerText(),'Fresh');
+ assert.deepEqual(errors,[]);
+ console.log('Workspace browser: settings tiers/roles, remote select/back, home ordering, hidden request suppression and stale response isolation passed.');
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

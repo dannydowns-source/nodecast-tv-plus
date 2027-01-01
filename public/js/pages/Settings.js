@@ -13,6 +13,7 @@ class SettingsPage {
         this.diagnosticsPanel = new DiagnosticsPanel();
         this.authLogPanel = new AuthLogPanel();
         this.subtitlePreferences = SubtitlePreferences.normalizePreferences(app.currentUser?.subtitlePreferences);
+        this.settingsMode=app.workspace?.read().settingsMode||'basic';
 
         this.init();
     }
@@ -22,6 +23,8 @@ class SettingsPage {
         this.tabs.forEach(tab => {
             tab.addEventListener('click', () => this.switchTab(tab.dataset.tab));
         });
+
+        this.initWorkspacePreferences();
 
         // Player settings
         this.initPlayerSettings();
@@ -44,6 +47,25 @@ class SettingsPage {
 
         // Version and release information
         this.initAboutSettings();
+    }
+
+    initWorkspacePreferences(){
+        this.homePreferences=NodeCastWorkspace.mountSettings(document.getElementById('workspace-preferences'),this.app.workspace);
+        this.homePreferences?.refresh();
+        document.querySelectorAll('[data-settings-mode]').forEach(button=>{
+            button.addEventListener('click',()=>{
+                if(this.isViewer())return;
+                this.settingsMode=button.dataset.settingsMode==='advanced'?'advanced':'basic';
+                this.app.workspace?.update({settingsMode:this.settingsMode});
+                this.configureRoleVisibility();
+                const current=[...this.tabs].find(t=>t.classList.contains('active'));
+                if(!current||!this.canAccessTab(current.dataset.tab))this.switchTab('preferences');
+            });
+        });
+    }
+
+    canAccessTab(tab){
+        return NodeCastWorkspace.tabAllowed(tab,this.app.currentUser?.role,this.settingsMode);
     }
 
     initLiveTvPreferences() {
@@ -1221,26 +1243,23 @@ class SettingsPage {
     }
 
     configureRoleVisibility() {
-        const viewer = this.isViewer();
-        this.tabs.forEach(tab => {
-            const visible = !viewer || tab.dataset.tab === 'preferences';
-            tab.classList.toggle('hidden', !visible);
-            tab.setAttribute('aria-hidden', String(!visible));
+        const modes=document.getElementById('settings-mode');
+        if(modes)modes.hidden=this.isViewer();
+        document.querySelectorAll('[data-settings-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.settingsMode===this.settingsMode)));
+        this.tabs.forEach(tab=>{
+            const visible=this.canAccessTab(tab.dataset.tab);
+            tab.classList.toggle('hidden',!visible);
+            tab.setAttribute('aria-hidden',String(!visible));
+            tab.style.display=visible?'':'none';
         });
-
-        const isAdmin = !viewer && this.app.currentUser?.role === 'admin';
-        for (const id of ['users-tab', 'logs-tab']) {
-            const tab = document.getElementById(id);
-            if (tab) tab.style.display = isAdmin ? 'block' : 'none';
-        }
     }
 
     switchTab(tabName) {
-        if (this.isViewer() && tabName !== 'preferences') tabName = 'preferences';
+        if(!this.canAccessTab(tabName))tabName='preferences';
         this.diagnosticsPanel.hide();
         this.authLogPanel.hide();
-        this.tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
-        this.tabContents.forEach(c => c.classList.toggle('active', c.id === `tab-${tabName}`));
+        this.tabs.forEach(t=>{const selected=t.dataset.tab===tabName;t.classList.toggle('active',selected);t.setAttribute('aria-selected',String(selected));});
+        this.tabContents.forEach(c=>{const selected=c.id===`tab-${tabName}`;c.classList.toggle('active',selected);c.setAttribute('aria-hidden',String(!selected));});
         // Keep the active tab visible when the tab row is wider than the screen.
         [...this.tabs].find(t => t.dataset.tab === tabName)
             ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -1268,6 +1287,7 @@ class SettingsPage {
         }
 
         if (tabName === 'preferences') {
+            this.homePreferences?.refresh();
             this.loadLiveTvPreferences();
             this.loadSubtitlePreferences();
         }
@@ -1365,6 +1385,8 @@ class SettingsPage {
         this.cancelSyncStatusRequest();
 
         this.configureRoleVisibility();
+        const active=[...this.tabs].find(t=>t.classList.contains('active'));
+        if(!active||!this.canAccessTab(active.dataset.tab))this.switchTab('preferences');
         if (this.isViewer()) {
             // Global source, playback, interface, transcoding, and user
             // controls remain administrator-only. Viewer accounts can still

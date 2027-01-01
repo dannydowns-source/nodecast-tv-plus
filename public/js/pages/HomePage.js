@@ -6,7 +6,7 @@ class HomePage {
     constructor(app) {
         this.app = app;
         this.container = null; // Will be set in renderLayout
-        this.isLoading = false;
+        this.generation=0;
         this.favoriteChannelsByKey = new Map();
     }
 
@@ -16,24 +16,25 @@ class HomePage {
 
     async show() {
         this.renderLayout();
-        await this.loadDashboardData();
+        await this.loadDashboardData(this.generation);
     }
 
     hide() {
-        // Cleanup if needed
-        if (this.container) {
-            this.container.innerHTML = '';
-        }
+        this.generation++;
+        if(this.container)this.container.innerHTML='';
+        this.favoriteChannelsByKey.clear();
     }
 
     renderLayout() {
         const pageHome = document.getElementById('page-home');
         if (!pageHome) return;
 
+        this.generation++;
         pageHome.innerHTML = `
             <div class="dashboard-content" id="home-content">
+                <div class="home-toolbar"><button type="button" class="btn btn-secondary" id="customize-home">Customize home</button></div>
 
-                <section class="dashboard-section" id="continue-watching-section">
+                <section class="dashboard-section" id="continue-watching-section" data-home-section="continue">
                     <div class="section-header">
                         <h2>Continue Watching</h2>
                     </div>
@@ -53,9 +54,13 @@ class HomePage {
                     </div>
                 </section>
 
-                <section class="dashboard-section"><div class="section-header"><h2>Recommended Movies</h2></div><div class="horizontal-scroll" id="recommended-movies-list"></div></section>
-                <section class="dashboard-section"><div class="section-header"><h2>Recommended Series</h2></div><div class="horizontal-scroll" id="recommended-series-list"></div></section>
-                <section class="dashboard-section">
+                <section class="dashboard-section" id="favorite-channels-section" data-home-section="favorites">
+                    <div class="section-header"><h2>Favourite channels</h2></div>
+                    <div class="horizontal-scroll" id="favorite-channels-list"><p class="hint">Loading favourites…</p></div>
+                </section>
+                <section class="dashboard-section" data-home-section="recommendedMovies"><div class="section-header"><h2>Recommended Movies</h2></div><div class="horizontal-scroll" id="recommended-movies-list"></div></section>
+                <section class="dashboard-section" data-home-section="recommendedSeries"><div class="section-header"><h2>Recommended Series</h2></div><div class="horizontal-scroll" id="recommended-series-list"></div></section>
+                <section class="dashboard-section" data-home-section="recentMovies">
                     <div class="section-header">
                         <h2>Recently Added Movies</h2>
                     </div>
@@ -75,7 +80,7 @@ class HomePage {
                     </div>
                 </section>
 
-                <section class="dashboard-section">
+                <section class="dashboard-section" data-home-section="recentSeries">
                     <div class="section-header">
                         <h2>Recently Added Series</h2>
                     </div>
@@ -98,6 +103,16 @@ class HomePage {
         `;
         this.container = document.getElementById('home-content');
 
+        NodeCastWorkspace.applyHome(this.container,this.app.workspace?.read());
+        const visibility=this.app.navigationSettings?.visibleTabs||{};
+        for(const [id,tab] of [['favorites','live'],['recommendedMovies','movies'],['recentMovies','movies'],['recommendedSeries','series'],['recentSeries','series']]){
+            if(visibility[tab]===false){const section=this.container.querySelector('[data-home-section="'+id+'"]');if(section)section.hidden=true;}
+        }
+        if(!this.container.querySelector('[data-home-section]:not([hidden])')){const message=document.createElement('p');message.className='hint';message.textContent='Choose a home section linked to a visible navigation page.';this.container.append(message);}
+        this.container.querySelector('#customize-home').onclick=()=>{
+            this.app.navigateTo('settings');this.app.pages.settings?.switchTab('preferences');
+            const target=document.getElementById('workspace-startup');target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});
+        };
         // Attach scroll arrow handlers
         this.initScrollArrows();
     }
@@ -149,33 +164,31 @@ class HomePage {
     }
 
 
-    async loadDashboardData() {
-        if (this.isLoading) return;
-        this.isLoading = true;
-
-        try {
-            // 0. Load Favorite Channels (first section)
-
-
-            // 1. Load Watch History
-            const history = await window.API.request('GET', '/history?limit=100');
-            if (history && Array.isArray(history)) {
-                this.renderHistory(history.filter(x=>['movie','episode','series'].includes(x.item_type||x.type)&&Number(x.progress)>0&&Number(x.duration)>0&&Number(x.progress)/Number(x.duration)<0.9&&!x.data?.manualWatched));
-                void this.renderRecommendations(history);
-            }
-
-            // 2. Load Recent Items
-            this.renderRecentMovies();
-            this.renderRecentSeries();
-
-        } catch (err) {
-            console.error('[Dashboard] Error loading data:', err);
-        } finally {
-            this.isLoading = false;
-        }
+    sectionVisible(id){
+        return !!this.container?.querySelector('[data-home-section="'+id+'"]:not([hidden])');
     }
 
-    async renderFavoriteChannels() {
+    activeGeneration(generation,list){
+        return generation===this.generation&&this.app.currentPage==='home'&&(!list||list.isConnected);
+    }
+
+    async loadDashboardData(generation=this.generation) {
+        const tasks=[];
+        if(this.sectionVisible('continue'))tasks.push((async()=>{
+            try{
+                const history=await API.request('GET','/history?limit=100');
+                if(!this.activeGeneration(generation))return;
+                if(Array.isArray(history))this.renderHistory(history.filter(x=>['movie','episode','series'].includes(x.item_type||x.type)&&Number(x.progress)>0&&Number(x.duration)>0&&Number(x.progress)/Number(x.duration)<0.9&&!x.data?.manualWatched));
+            }catch{if(this.activeGeneration(generation)){const list=document.getElementById('continue-watching-list');if(list)list.textContent='Watch history unavailable';}}
+        })());
+        if(this.sectionVisible('favorites'))tasks.push(this.renderFavoriteChannels(generation));
+        if(this.sectionVisible('recommendedMovies')||this.sectionVisible('recommendedSeries'))tasks.push(this.renderRecommendations(null,generation));
+        if(this.sectionVisible('recentMovies'))tasks.push(this.renderRecentMovies(generation));
+        if(this.sectionVisible('recentSeries'))tasks.push(this.renderRecentSeries(generation));
+        await Promise.allSettled(tasks);
+    }
+
+    async renderFavoriteChannels(generation=this.generation) {
         const list = document.getElementById('favorite-channels-list');
         const section = document.getElementById('favorite-channels-section');
         if (!list || !section) return;
@@ -183,6 +196,7 @@ class HomePage {
         try {
             // Fetch only the resolved channel records needed by this dashboard row.
             const channels = await window.API.favorites.getChannels();
+            if(!this.activeGeneration(generation,list))return;
 
             if (!channels || channels.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">Add channels to favorites from Live TV</div>';
@@ -198,6 +212,7 @@ class HomePage {
 
             // Attach click handlers
             list.querySelectorAll('.channel-tile').forEach(tile => {
+                VodBrowse.focusableCard(tile,()=>tile.click());
                 tile.addEventListener('click', () => {
                     const channelId = tile.dataset.channelId;
                     const sourceId = tile.dataset.sourceId;
@@ -213,7 +228,7 @@ class HomePage {
 
         } catch (err) {
             console.error('[Dashboard] Error loading favorite channels:', err);
-            list.innerHTML = '<div class="empty-state hint">Error loading favorites</div>';
+            if(this.activeGeneration(generation,list))list.innerHTML = '<div class="empty-state hint">Error loading favorites</div>';
         }
     }
 
@@ -238,6 +253,7 @@ class HomePage {
 
     playChannel(channel) {
         // Navigate to Live TV and select the channel
+        if(this.app.navigationSettings?.visibleTabs?.live===false)return;
         this.app.navigateTo('live');
 
         // Playback can begin from the targeted dashboard record while Live TV
@@ -254,7 +270,8 @@ class HomePage {
         if (!list || !section) return;
 
         if (items.length === 0) {
-            section.classList.add('hidden');
+            section.classList.remove('hidden');
+            list.innerHTML='<p class="hint">Your unfinished movies and episodes will appear here.</p>';
             return;
         }
 
@@ -302,28 +319,30 @@ class HomePage {
 
         // Show details (delay slightly to ensure page is visible)
         setTimeout(() => {
-            this.app.pages.series.showSeriesDetails(series);
+            if(this.app.currentPage==='series')this.app.pages.series.showSeriesDetails(series);
         }, 100);
     }
 
-    async renderRecommendations(history){
+    async renderRecommendations(history,generation=this.generation){
         await Promise.all(['movie','series'].map(async type=>{
+            if(!this.sectionVisible(type==='movie'?'recommendedMovies':'recommendedSeries'))return;
             const list=document.getElementById(type==='movie'?'recommended-movies-list':'recommended-series-list');if(!list)return;
             list.textContent='Finding recommendations…';
             try{const candidates=await API.request('POST','/history/recommendations',{type});
-                if(!list.isConnected)return;
+                if(!this.activeGeneration(generation,list))return;
                 list.innerHTML=candidates.map(r=>this.createRecentCard(r)).join('')||'<div class="hint">No suggestions yet</div>';
-                list.querySelectorAll('.dashboard-card').forEach((card,i)=>{const reason=document.createElement('div');reason.className='recommendation-reason';reason.textContent=candidates[i].recommendationReason||'';card.append(reason);card.tabIndex=0;card.setAttribute('role','button');card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]);});
-            }catch{list.textContent='Recommendations unavailable';}
+                list.querySelectorAll('.dashboard-card').forEach((card,i)=>{const reason=document.createElement('div');reason.className='recommendation-reason';reason.textContent=candidates[i].recommendationReason||'';card.append(reason);VodBrowse.focusableCard(card,()=>card.click());card.onclick=()=>type==='movie'?this.playItem(candidates[i]):this.navigateToSeries(candidates[i]);});
+            }catch{if(this.activeGeneration(generation,list))list.textContent='Recommendations unavailable';}
         }));
     }
 
-    async renderRecentMovies() {
+    async renderRecentMovies(generation=this.generation) {
         const list = document.getElementById('recent-movies-list');
         if (!list) return;
 
         try {
             const movies = await window.API.request('GET', '/channels/recent?type=movie&limit=12');
+            if(!this.activeGeneration(generation,list))return;
             if (!movies || movies.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">No recently added movies found</div>';
                 return;
@@ -343,16 +362,17 @@ class HomePage {
             // Update scroll arrows after content renders
             this.updateScrollArrows();
         } catch (err) {
-            console.error('[Dashboard] Error loading recent movies:', err);
+            if(this.activeGeneration(generation,list))list.textContent='Recently added movies unavailable';
         }
     }
 
-    async renderRecentSeries() {
+    async renderRecentSeries(generation=this.generation) {
         const list = document.getElementById('recent-series-list');
         if (!list) return;
 
         try {
             const series = await window.API.request('GET', '/channels/recent?type=series&limit=12');
+            if(!this.activeGeneration(generation,list))return;
             if (!series || series.length === 0) {
                 list.innerHTML = '<div class="empty-state hint">No recently added series found</div>';
                 return;
@@ -372,7 +392,7 @@ class HomePage {
             // Update scroll arrows after content renders
             this.updateScrollArrows();
         } catch (err) {
-            console.error('[Dashboard] Error loading recent series:', err);
+            if(this.activeGeneration(generation,list))list.textContent='Recently added series unavailable';
         }
     }
 

@@ -1,0 +1,193 @@
+name: Build 299 workspace navigation staging validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-299-workspace-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workspace-staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  player:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install runner media tools and Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chromium
+      - run: npm run check
+      - name: Responsive player and remote control browser checks
+        run: node scripts/player-chrome-browser-check.js
+      - name: Workspace personalization and startup regressions
+        run: |
+          node scripts/workspace-preferences-test.js
+          node scripts/workspace-browser-check.js
+          npm run test:auth-startup
+      - name: VOD browsing and navigation regressions
+        run: |
+          node scripts/vod-browse-test.js
+          node scripts/vod-browse-browser-check.js
+          node scripts/recording-library-browser-check.js
+          npm run test:watch-history
+          npm run test:recording-storage
+      - name: Protected playback and DVR regressions
+        run: |
+          npm run test:player-session
+          npm run test:timeshift
+          npm run test:archive
+          npm run test:subtitle
+          npm run test:live-epg-overlay
+          npm run test:multiview
+          npm run test:guide-preview
+      - name: Existing TV Guide browser regression
+        run: npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: build-299-test-report
+          path: playwright-report/
+          if-no-files-found: ignore
+
+  windows-preview:
+    needs: player
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ed68d97175b4382a0ad70f3dae54777e732fca1
+          path: baseline298
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install runner-only system media tools
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Runner FFmpeg installation failed' }
+          $bin = Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg/tools" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (!$bin -or !(Test-Path (Join-Path $bin.DirectoryName 'ffprobe.exe'))) { throw 'Runner media pair missing' }
+          $bin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "PREVIEW_MEDIA_DIR=$($bin.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Package Build 299 and pinned Build 298 source baseline
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=preview-source.zip HEAD server public scripts package.json package-lock.json LICENSE README.md CHANGELOG.md Start-Build299-Preview.cmd docs/build-299-developer-preview.md
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          Expand-Archive preview-source.zip preview
+          @{build='299-developer-preview';commit=$env:GITHUB_SHA} | ConvertTo-Json -Compress | Set-Content preview/public/enhanced-build.json -Encoding utf8NoBOM
+          Copy-Item preview/docs/build-299-developer-preview.md preview/START-HERE.md
+          $forbidden = Get-ChildItem preview -Recurse -File | Where-Object { $_.Extension -in @('.exe','.dll','.msi','.node') }
+          if ($forbidden) { throw 'The source-only preview contains unexpected executable binaries' }
+          $baselineZip=Join-Path (Get-Location).Path 'baseline298-source.zip'
+          git -C baseline298 archive --format=zip "--output=$baselineZip" HEAD server public scripts package.json package-lock.json LICENSE README.md CHANGELOG.md Start-Build298-Preview.cmd docs/build-298-developer-preview.md
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Build 298 source archive failed' }
+          Expand-Archive $baselineZip baseline298-preview
+          @{build='298-developer-preview';commit='2ed68d97175b4382a0ad70f3dae54777e732fca1'} | ConvertTo-Json -Compress | Set-Content baseline298-preview/public/enhanced-build.json -Encoding utf8NoBOM
+      - name: Parse Build 299 Windows scripts and test configuration
+        shell: pwsh
+        run: |
+          foreach ($name in @('Install-Build299Preview.ps1','Start-Build299Preview.ps1','Manage-Build299Preview.ps1','Build299PreviewProcess.ps1')) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "preview/scripts/windows/$name").Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          npm ci --omit=optional
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm run test:configuration
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration regression failed' }
+          npm run test:guide-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Guide regression failed' }
+          npm run test:ffmpeg-binary
+          if ($LASTEXITCODE -ne 0) { throw 'Resolver regression failed' }
+      - name: Validate Build 299 installation, restart and coexistence with Build 298
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced-Build299-Preview'
+          $baseline=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced-Build298-Preview'
+          $regular=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+          foreach($dir in @($root,$baseline,$regular)){if(Test-Path $dir){throw "Unexpected existing installation on runner: $dir"}}
+          $powershell="$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe"
+          $baselineInstaller=(Resolve-Path baseline298-preview/scripts/windows/Install-Build298Preview.ps1).Path
+          $installer=(Resolve-Path preview/scripts/windows/Install-Build299Preview.ps1).Path
+          & $powershell -NoProfile -ExecutionPolicy Bypass -File $baselineInstaller -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Build 298 baseline install failed' }
+          $oldConfig=Get-Content -Raw (Join-Path $baseline 'config.json') | ConvertFrom-Json
+          $oldProbe=Join-Path $oldConfig.app 'scripts/windows/Test-NodeCastHealth.js'
+          function Assert-BaselineHealthy {
+            & node $oldProbe 3298 '-' '298-developer-preview'
+            if($LASTEXITCODE -ne 0){throw 'Build 298 was interrupted'}
+          }
+          function Get-SecretSnapshot($config) {
+            @(Get-ChildItem -LiteralPath (Join-Path $config.data '.auth-secrets') -Force -File | Sort-Object Name | Get-FileHash | Select-Object -ExpandProperty Hash)
+          }
+          Assert-BaselineHealthy
+          $oldSecrets=@(Get-SecretSnapshot $oldConfig)
+          $oldConfigHash=(Get-FileHash (Join-Path $baseline 'config.json')).Hash
+          $oldBuildHash=(Get-FileHash (Join-Path $oldConfig.app 'public/enhanced-build.json')).Hash
+          if($oldSecrets.Count -ne 2){throw 'Build 298 authentication secrets missing'}
+          # A stand-in for an installed production version: the preview must not touch it.
+          New-Item -ItemType Directory -Path $regular | Out-Null
+          'production installation guard' | Set-Content (Join-Path $regular 'guard.txt')
+          $guardHash=(Get-FileHash (Join-Path $regular 'guard.txt')).Hash
+          & $powershell -NoProfile -ExecutionPolicy Bypass -File $installer -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
+          if ($LASTEXITCODE -ne 0) { throw 'Build 299 clean install failed' }
+          $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
+          if ($config.host -ne '127.0.0.1' -or $config.port -ne 3299 -or $config.app -ne (Join-Path $root 'app') -or $config.data -ne (Join-Path $root 'data')) { throw 'Unsafe preview settings' }
+          $marker=Get-Content -Raw (Join-Path $config.app 'public/enhanced-build.json') | ConvertFrom-Json
+          if($marker.build -ne '299-developer-preview' -or $marker.commit -ne $env:GITHUB_SHA){throw 'Installed Build 299 source identity mismatch'}
+          $probe=Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js'
+          & node $probe 3299 '-' '299-developer-preview'
+          if($LASTEXITCODE -ne 0){throw 'Build 299 identity or health failed'}
+          Assert-BaselineHealthy
+          $startupLog=Get-Content -Raw (Join-Path $root 'server-startup.log')
+          if($startupLog -notmatch 'ffmpeg binary configured \(system\)' -or $startupLog -notmatch 'ffprobe binary configured \(system\)'){throw 'Preview did not use system media'}
+          $before=@(Get-SecretSnapshot $config)
+          if($before.Count -ne 2){throw 'Expected two persisted authentication secrets'}
+          if(@($before | Where-Object { $_ -in $oldSecrets }).Count -ne 0){throw 'Preview shares Build 298 authentication secrets'}
+          . (Join-Path $config.app 'scripts/windows/Build299PreviewProcess.ps1')
+          Stop-PreviewServer $config
+          Assert-BaselineHealthy
+          & $powershell -NoProfile -ExecutionPolicy Bypass -File $installer -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
+          if ($LASTEXITCODE -ne 0) { throw 'Build 299 restart failed' }
+          & node $probe 3299 '-' '299-developer-preview'
+          if($LASTEXITCODE -ne 0){throw 'Build 299 restart health failed'}
+          if(Compare-Object $before @(Get-SecretSnapshot $config)){throw 'Build 299 secrets changed on relaunch'}
+          Assert-BaselineHealthy
+          if(Compare-Object $oldSecrets @(Get-SecretSnapshot $oldConfig)){throw 'Build 298 secrets changed'}
+          if((Get-FileHash (Join-Path $baseline 'config.json')).Hash -ne $oldConfigHash -or (Get-FileHash (Join-Path $oldConfig.app 'public/enhanced-build.json')).Hash -ne $oldBuildHash){throw 'Build 298 configuration or build marker changed'}
+          if((Get-FileHash (Join-Path $regular 'guard.txt')).Hash -ne $guardHash -or @(Get-ChildItem -LiteralPath $regular -Force).Count -ne 1){throw 'Build 299 touched production installation'}
+          Write-Host 'Build 299 install/start/restart passed; pinned Build 298 remained healthy, and the production sentinel and both secret sets were unchanged.'
+      - name: Stop only the two CI preview processes
+        if: always()
+        shell: pwsh
+        run: |
+          foreach($build in @('299','298')){
+            $root=Join-Path $env:LOCALAPPDATA ('NodeCastEnhanced-Build'+$build+'-Preview')
+            $configPath=Join-Path $root 'config.json'
+            if(Test-Path $configPath){
+              $config=Get-Content -Raw $configPath | ConvertFrom-Json
+              . (Join-Path $config.app ("scripts/windows/Build"+$build+"PreviewProcess.ps1"))
+              Stop-PreviewServer $config
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NodeCast-Enhanced-Build-299-Windows-Developer-Preview
+          path: preview/
+          if-no-files-found: error
+          retention-days: 14

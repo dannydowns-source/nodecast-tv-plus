@@ -40,6 +40,9 @@ class App {
         // Constructors can start protected requests, so create them only after
         // authentication succeeds. A redirect must end initialization too.
         if (!await this.checkAuth()) return;
+        // This is a per-account, per-browser presentation preference, not a server setting.
+        let browserStorage;try{browserStorage=window.localStorage;}catch{}
+        this.workspace=window.NodeCastWorkspace?.forAccount(this.currentUser,window.NodeCastUrl?.basePath||'',browserStorage);
         this.initializeComponents();
         await this.loadNavigationSettings();
         this.applyNavigationVisibility();
@@ -190,19 +193,15 @@ class App {
         // Navigate to an explicit page hash or the configured starting page.
         const hash = window.location.hash.slice(1); // Remove #
         const mfaOnboardingPending = NodeCastOnboarding.isMfaPending();
-        const requestedPage = hash && this.pages[hash] ? hash : this.navigationSettings.landingPage;
-        const autoPlayOnStartup = !mfaOnboardingPending && this.liveTvSettings.autoPlayOnStartup;
-        const initialPage = mfaOnboardingPending
-            ? 'mfa-onboarding'
-            : (autoPlayOnStartup
-                ? 'live'
-                : (requestedPage === 'mfa-onboarding' ? this.navigationSettings.landingPage : requestedPage));
+        const startupChoice=NodeCastWorkspace.startup({hash,nav:this.navigationSettings,workspace:this.workspace?.read(),mfa:mfaOnboardingPending,autoPlay:this.liveTvSettings.autoPlayOnStartup});
+        const initialPage=startupChoice.page;
+        const autoPlayOnStartup=startupChoice.autoPlay;
         this.navigateTo(initialPage, true); // true = replace history (don't add)
 
         if (autoPlayOnStartup) {
             try {
                 await this.pages.live.ensureReady();
-                await this.channelList.playStartupChannel(
+                if(this.currentPage==='live')await this.channelList.playStartupChannel(
                     this.liveTvSettings.startupChannelMode,
                     this.currentUser?.lastLiveChannel
                 );
@@ -421,6 +420,16 @@ class App {
         return pageName;
     }
 
+    backToBrowse() {
+        const visible=this.navigationSettings.visibleTabs;
+        const onBrowse=NodeCastWorkspace.PAGES.includes(this.currentPage);
+        const candidates=onBrowse?['home',this.navigationSettings.landingPage,...Object.keys(visible)]:[this.previousBrowsePage,this.workspace?.read().lastPage,'home',this.navigationSettings.landingPage,...Object.keys(visible)];
+        if(onBrowse&&(this.currentPage==='home'||(visible.home===false&&this.currentPage===this.navigationSettings.landingPage)))return false;
+        const page=candidates.find(p=>p!==this.currentPage&&NodeCastWorkspace.PAGES.includes(p)&&visible[p]!==false);
+        if(page){this.navigateTo(page);return true;}
+        return false;
+    }
+
     async logout() {
         this.multiview?.close();
         this.sourceManager?.stopSyncStatusPolling();
@@ -435,6 +444,7 @@ class App {
 
     navigateTo(pageName, replaceHistory = false) {
         pageName = this.resolveNavigationTarget(pageName);
+        if(!this.pages[pageName])return;
 
         // Don't navigate if already on this page
         if (this.currentPage === pageName && !replaceHistory) {
@@ -468,7 +478,9 @@ class App {
             this.pages[this.currentPage].hide();
         }
 
+        if(NodeCastWorkspace.PAGES.includes(this.currentPage)&&this.currentPage!==pageName)this.previousBrowsePage=this.currentPage;
         this.currentPage = pageName;
+        if(NodeCastWorkspace.PAGES.includes(pageName))this.workspace?.update({lastPage:pageName});
 
         if (this.pages[pageName]?.show) {
             this.pages[pageName].show();

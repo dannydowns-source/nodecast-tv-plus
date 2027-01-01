@@ -35,7 +35,7 @@ function handle(e,doc=document){
  if(!e.defaultPrevented&&!modal&&multiviewFullscreen&&['Escape','BrowserBack','GoBack'].includes(e.key)){
   e.preventDefault();void Promise.resolve(doc.exitFullscreen?.()).catch(()=>{});return;
  }
- if(!e.defaultPrevented&&e.key==='Select'&&(playerScope||focused?.closest?.('#page-movies,#page-series,.recording-library'))&&focused?.matches?.('button:not(:disabled)')){
+ if(!e.defaultPrevented&&e.key==='Select'&&(playerScope||modal||focused?.closest?.('#page-home,#page-movies,#page-series,#page-settings,.navbar,#account-menu,.recording-library'))&&focused?.matches?.('button:not(:disabled),a[href]')&&canRestore(focused)){
   e.preventDefault();if(!e.repeat)focused.click();return;
  }
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
@@ -45,20 +45,24 @@ function handle(e,doc=document){
   e.preventDefault();modal.close();return;
  }
  if(!e.defaultPrevented&&!e.repeat&&['BrowserBack','GoBack','Escape'].includes(e.key)&&!focused?.closest?.('input,textarea,select,[contenteditable]')){
+  const account=doc.getElementById('account-menu-popover'),accountTrigger=doc.getElementById('account-menu-trigger');
+  if(account&&accountTrigger&&!account.classList.contains('hidden')&&account.getClientRects().length){e.preventDefault();accountTrigger.click();accountTrigger.focus();return;}
+  const mobile=doc.getElementById('navbar-menu'),mobileTrigger=doc.getElementById('mobile-menu-toggle');
+  if(mobile?.classList.contains('active')&&mobileTrigger?.getClientRects().length){e.preventDefault();mobileTrigger.click();mobileTrigger.focus();return;}
   const opened=openMenu(doc);
   if(opened?.trigger){e.preventDefault();opened.trigger.click();opened.trigger.focus();return;}
   if(playerScope?.playerChromeCollapse?.()){e.preventDefault();return;}
   const app=typeof window!=='undefined'?window.app:null;
   if(app?.currentPage==='watch'){const back=doc.getElementById('watch-back-btn');if(back){e.preventDefault();back.click();return;}}
   if(app?.currentPage==='series'){const back=doc.querySelector('.series-back-btn');if(back?.getClientRects().length){e.preventDefault();back.click();return;}}
-  if(app&&app.currentPage!=='home'){e.preventDefault();app.navigateTo('home');return;}
+  if(app&&app.currentPage!=='home'){if(app.backToBrowse?.()){e.preventDefault();return;}if(!app.backToBrowse){e.preventDefault();app.navigateTo('home');return;}}
  }
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
  // Horizontal keys adjust a playback slider natively; vertical keys can
  // leave that slider for another visible control on the same player.
  const verticalPlayerRange=playerScope&&current?.matches?.('input[type="range"]')&&['ArrowUp','ArrowDown'].includes(e.key);
- if(current?.closest?.('input,select,textarea,[contenteditable]')&&!verticalPlayerRange)return;
+ if(current?.closest?.('input,select,textarea,[contenteditable]')&&!verticalPlayerRange&&!current?.matches?.('input[type=checkbox],input[type=button],input[type=submit]'))return;
  const scope=dialog||multiviewFullscreen||openMenu(doc)?.menu||playerScope||doc;
  const visible=el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
  const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
