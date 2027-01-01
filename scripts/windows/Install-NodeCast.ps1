@@ -63,17 +63,16 @@ if(!$NoStartup){
  $shortcut.Arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "'+(Join-Path $app 'scripts/windows/Manage-NodeCast.ps1')+'"'
  $shortcut.WorkingDirectory=$app
  $shortcut.Save()
- $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
- $probeArgs=@($probe,[string]$Port)
- if($config.tlsCert){$probeArgs+= $config.tlsCert}
- $deadline=[DateTime]::UtcNow.AddSeconds(60)
- $ready=$false
- do {
-  & $node @probeArgs
-  if($LASTEXITCODE -eq 0){$ready=$true;break}
-  Start-Sleep -Seconds 1
- } while([DateTime]::UtcNow -lt $deadline)
- if(!$ready){throw 'Server did not respond within 60 seconds. Installation files were preserved; check the scheduled task before retrying.'}
+ . (Join-Path $PSScriptRoot 'NodeCastStartupHealth.ps1')
+ $healthProbePath=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ $expectedBuild=(Get-Content -Raw (Join-Path $app 'public/enhanced-build.json') | ConvertFrom-Json).build
+ if(!$expectedBuild){throw 'Installed application build identifier missing.'}
+ Wait-NodeCastStartupHealth -CheckHealth {
+  Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $healthProbePath -Port $Port -Certificate $config.tlsCert -ExpectedBuild $expectedBuild
+ } -ReadTaskStatus {
+  $info=Get-ScheduledTaskInfo -TaskName $task
+  [pscustomobject]@{State=(Get-ScheduledTask -TaskName $task).State;LastTaskResult=$info.LastTaskResult;LastRunTime=$info.LastRunTime}
+ } -LogPath (Join-Path $root 'server-startup.log')
  Start-Process -FilePath $shortcut.TargetPath -ArgumentList $shortcut.Arguments -WorkingDirectory $app
 }
  $scheme=if($EnableLan){'https'}else{'http'}

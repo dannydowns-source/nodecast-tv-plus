@@ -24,24 +24,15 @@ function Wait-NodeCastStopped {
  } while([DateTime]::UtcNow -lt $deadline)
  throw "NodeCast port $($config.port) is still in use. Close any manually started NodeCast server and retry."
 }
+. (Join-Path $PSScriptRoot 'NodeCastStartupHealth.ps1')
 function Wait-NodeCastHealthy([string]$ExpectedBuild) {
- $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
- # The placeholder preserves argv positions on Windows PowerShell 5.1.
- $certArg=if($config.tlsCert){$config.tlsCert}else{'-'}
- $deadline=[DateTime]::UtcNow.AddMinutes(5)
- do {
-  # Native stderr on Windows PowerShell 5.1 must not abort retry handling.
-  $ErrorActionPreference='Continue'
-  try { & $config.node $probe ([string]$config.port) $certArg $ExpectedBuild; $probeExit=$LASTEXITCODE }
-  finally { $ErrorActionPreference='Stop' }
-  if($probeExit -eq 0){return}
-  Start-Sleep -Seconds 2
+ $healthProbePath=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ Wait-NodeCastStartupHealth -CheckHealth {
+  Invoke-NodeCastExpectedBuildProbe -Node $config.node -ProbePath $healthProbePath -Port $config.port -Certificate $config.tlsCert -ExpectedBuild $ExpectedBuild
+ } -ReadTaskStatus {
   $info=Get-ScheduledTaskInfo -TaskName $task
-  if((Get-ScheduledTask -TaskName $task).State -ne 'Running' -and $info.LastTaskResult -ne 0 -and $info.LastTaskResult -ne 267009){
-   throw "NodeCast task exited (result $($info.LastTaskResult)). Check $root\server-startup.log."
-  }
- } while([DateTime]::UtcNow -lt $deadline)
- throw "Upgraded server did not become healthy. Check $root\server-startup.log."
+  [pscustomobject]@{State=(Get-ScheduledTask -TaskName $task).State;LastTaskResult=$info.LastTaskResult;LastRunTime=$info.LastRunTime}
+ } -LogPath (Join-Path $root 'server-startup.log')
 }
 New-Item -ItemType Directory $stage | Out-Null
 try {

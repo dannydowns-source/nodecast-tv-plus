@@ -74,7 +74,7 @@ must remain intact.
 | Stage | Scope | Checkpoint status |
 |---|---|---|
 | 300.01 | CapabilityIQ | Guarded six-range measurement collector and admission policy tested; real provider evidence adapter pending |
-| 300.02 | Single-connection enforcement | Account/session guard tested; global integration and crash recovery pending |
+| 300.02 | Single-connection enforcement | Canonical Xtream account identity and ordinary-media lease barrier tested; all route wiring and crash recovery pending |
 | 300.03 | StreamPilot | Initial scheduling model tested |
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
@@ -94,7 +94,7 @@ must remain intact.
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -108,7 +108,19 @@ footage (only when supported), <=2 seconds drift and pitch-preserved acceleratio
 must be measured with the actual integrated pipeline before acceptance.
 
 The firewall hotfix from Build 296.3 (`35c6fc8c0358`) is carried forward
-unchanged, and Build 300 CI executes its actual Windows firewall regression.
+unchanged. The installer startup health hotfix from `45136fe9c1cf` is also
+carried forward; CI exercises both Windows regression scripts.
+
+The ownership foundation now derives opaque HMAC account identities from trusted
+resolved Xtream sources, grouping duplicate source rows with the same normalized
+hostname and exact username regardless of password, port or path. Unverified
+source types and different accounts cannot qualify as a pair. Host aliases are
+not proven equivalent. An in-process ordinary-media lease barrier conservatively
+blocks exclusive reservations while any ordinary upstream lease remains open,
+and blocks ordinary acquisition during any exclusive reservation. Uncertain
+ordinary closure retains the lease. Existing normal concurrency is unchanged.
+These are isolated tested building blocks, not production route enforcement.
+All upstream routes and process lifecycle edges still require integration.
 The CapabilityIQ collector serially measures three disjoint exact 12-second
 ranges per channel with the same account reservation and operation guard.
 Elapsed time includes authorization, storage validation and confirmed upstream
@@ -120,7 +132,7 @@ The collector's ownership inspector must positively verify global exclusivity;
 no existing route or provider flag currently satisfies that contract by itself.
 Synthetic tests demonstrate the internal seam, not real provider capability.
 
-Next: implement source-specific trusted provider evidence and integrate shared
+Next: wire the ordinary-media lease barrier into all upstream routes and implement source-specific trusted provider evidence; integrate shared
 account ownership into all existing capture routes;
 then local HLS for two tiles and media-based integration tests. No user-visible
 BurstSync controls should be enabled until that path is operational. Preserve

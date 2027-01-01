@@ -67,9 +67,48 @@ function assessCapability(evidence, now = Date.now()) {
 class ConnectionGuard {
     #slots = new Map();
     #reservations = new Map();
+    #ordinary = new Map();
+    #ordinaryLimit = 4096;
+
+    /**
+     * A global ordinary-media barrier for routes whose provider identity or
+     * aliases are not yet fully proven. Normal playback retains its existing
+     * concurrency policy when BurstSync is inactive; a BurstSync reservation
+     * cannot coexist with any ordinary upstream lease.
+     */
+    beginOrdinary() {
+        if (this.#slots.size || this.#reservations.size || this.#ordinary.size >= this.#ordinaryLimit)
+            throw fail('connection_busy', 'Exclusive upstream operation or ownership limit reached.');
+        const token = randomUUID();
+        this.#ordinary.set(token, 'active');
+        return token;
+    }
+
+    ordinaryStatus() {
+        const states = [...this.#ordinary.values()];
+        return { active: states.filter(s => s === 'active').length,
+            closing: states.filter(s => s === 'closing').length,
+            quarantined: states.filter(s => s === 'quarantined').length };
+    }
+
+    // A browser disconnect, HTTP EOF, elapsed timer or attempted kill is not
+    // provider closure proof. Keep the lease until the trusted adapter proves
+    // release; the exact same lease may be recovered after an uncertain close.
+    async finishOrdinary(token, confirmClosed) {
+        const state = this.#ordinary.get(token);
+        if (!['active', 'quarantined'].includes(state) || typeof confirmClosed !== 'function')
+            return false;
+        this.#ordinary.set(token, 'closing');
+        let closed = false;
+        try { closed = await confirmClosed(token) === true; }
+        catch { /* fail closed */ }
+        if (closed) this.#ordinary.delete(token);
+        else this.#ordinary.set(token, 'quarantined');
+        return closed;
+    }
 
     reserveSession(accountKey) {
-        if (!validKey(accountKey) || this.#slots.has(accountKey) || this.#reservations.has(accountKey))
+        if (!validKey(accountKey) || this.#ordinary.size || this.#slots.has(accountKey) || this.#reservations.has(accountKey))
             throw fail('connection_busy', 'An upstream operation or session already owns this account.');
         const token = randomUUID();
         this.#reservations.set(accountKey, token);
@@ -91,7 +130,7 @@ class ConnectionGuard {
     async run(accountKey, { capture, confirmClosed, sessionToken }) {
         if (!validKey(accountKey) || typeof capture !== 'function' || typeof confirmClosed !== 'function')
             throw fail('invalid_operation', 'A canonical account and trusted capture/close adapter are required.');
-        if (this.#slots.has(accountKey) || this.#reservations.get(accountKey) !== sessionToken)
+        if (this.#ordinary.size || this.#slots.has(accountKey) || this.#reservations.get(accountKey) !== sessionToken)
             throw fail('connection_busy', 'The previous upstream operation is still active or unconfirmed.');
         const slot = { state: 'capturing', operationId: randomUUID() };
         this.#slots.set(accountKey, slot);

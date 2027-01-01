@@ -19,8 +19,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: node --check server/services/burstSyncStore.js
       - run: node --check server/services/burstSyncReplay.js
-      - run: node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js
-  windows-firewall-regression:
+      - run: node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js
+  windows-installer-regression:
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
@@ -28,6 +28,12 @@ jobs:
       - name: Regression for stale private LAN rules
         shell: powershell
         run: ./scripts/windows/Test-NodeCastFirewall.ps1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regression for task startup and expected-build health
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastStartupHealth.ps1
   baseline-regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
