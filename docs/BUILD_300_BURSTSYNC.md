@@ -74,7 +74,7 @@ must remain intact.
 | Stage | Scope | Checkpoint status |
 |---|---|---|
 | 300.01 | CapabilityIQ | Guarded six-range measurement, distinct exact intervals and globally exclusive evidence enforced; real provider evidence adapter pending |
-| 300.02 | Single-connection enforcement | Canonical identity, global exclusive reservation, shared ordinary-media lease and HTTP/FFmpeg integration tested; full route inventory, provider proof and crash recovery pending |
+| 300.02 | Single-connection enforcement | Canonical identity, global exclusive reservation, shared ordinary-media lease and HTTP/FFmpeg integration tested; staged admission barrier and crash journal tested; production route inventory and physical durability pending |
 | 300.03 | StreamPilot | Scheduling model and measured runtime slowdown fallback tested |
 | 300.04 | BufferIQ / BufferGuard | Buffer model, measured capacity and nonblocking committed segment reads tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
@@ -84,17 +84,17 @@ must remain intact.
 | 300.09 | SmartStart / InstantPlay | Both-local-buffer and actual Chromium player readiness contract tested; production player integration pending |
 | 300.10 | FocusSync / audio | Muting order, selected audio and real Chromium pitch/rate property tested; physical audio tests pending |
 | 300.11 | QualityGuard | Runtime throughput degradation and low-buffer rate protection tested; actual codec/device telemetry pending |
-| 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; cross-process recovery pending |
-| 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; UI and preference persistence pending |
-| 300.14 | Independent controls | Internal per-tile pause, main/audio focus, layout and bounded position observations tested; seek and UI pending |
+| 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; simulated restart journal recovery tested; real process/power-loss recovery pending |
+| 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; staged control panel tested in Chromium; preference persistence pending |
+| 300.14 | Independent controls | Internal per-tile pause, main/audio focus, layout and bounded position observations tested; staged pause/focus/layout UI tested; seek pending |
 | 300.15 | SmartRecord | Exact local clip remux and existing recording catalogue integration tested; continuous recording and authorized UI routes pending |
-| 300.16 | Control Centre | Owner-scoped status with layout, main tile, buffer, capture capacity and connection state tested; UI and production routes pending |
+| 300.16 | Control Centre | Owner-scoped status with layout, main tile, buffer, capture capacity and connection state tested; staged control panel tested; production routes pending |
 | 300.17 | Extended provider/stability tests | 24-hour scheduler simulation and short real Chromium sliding playback tested; real 24-hour wall-clock and provider tests pending |
 | 300.18 | Windows and Android acceptance | Pending |
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js scripts/burstsync-admission-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -305,3 +305,40 @@ Reused, expired, mismatched and byte-mutating proofs are rejected. These checks
 strengthen the contract but do not manufacture any provider-side evidence.
 No source-specific verified provider is currently registered. Ordinary live
 playback remains the only supported mode for unverified sources.
+
+### Authenticated admission and viewer lifecycle checkpoint
+
+The staged admission manager accepts only two distinct catalogue channel
+selections belonging to a single canonical account. It resolves current
+source access on the server, requires a trusted provider registry entry,
+holds a global admission barrier across isolated measurement and playback,
+and rechecks source permission before each replay object. Unregistered
+providers are denied before any replay request. No real provider registry
+entry is included.
+
+A durable, exclusive crash marker is written before capture and removed only
+after confirmed closure. Uncertain closure, a corrupt marker or failed
+cleanup keeps the barrier locked. Restart recovery requires fresh trusted
+account- and journal-bound evidence of zero connections. Viewer identity
+binds the authenticated user and login session; an expired viewer heartbeat
+stops abandoned playback. A confirmed-stop receipt permits ordinary playback
+to resume; a failed request cannot authorize fallback. Physical Windows
+power-loss durability and complete production process ownership remain
+unverified.
+
+The staged client and control panel coordinate admission, readiness, paired
+programme position feedback, drift/audio presentation, viewer heartbeats,
+pause/resume, picture-in-picture and side-by-side layout, and explicit stop.
+There is no production mount, no automatic single-channel fallback and no
+provider connection from the browser. The staging CI runs the admission
+manager regressions in addition to the existing coverage. Production
+authentication middleware, live source-specific provider attestation,
+physical Windows/Android acceptance and a sustained 24-hour run remain
+release gates.
+
+The current end-to-end Chromium test now exercises the entire staged admission
+manager and control panel, automatically feeds both measured programme
+positions, plays past the initial window, switches audio/layout, pauses and
+resumes a tile, checks different login denial, and obtains a confirmed stop
+with the crash marker removed. This is a short real browser test using
+synthetic provider fixtures; no real provider or TV is certified.

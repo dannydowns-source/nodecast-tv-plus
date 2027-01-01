@@ -25,9 +25,10 @@ test('unknown or malformed identity cannot authorize BurstSync',()=>{
         {...source,url:'https://provider.example/?username=other'},{...source,url:'file:///data'}])
         assert.equal(createProviderAccountKey(bad,secret),null);
     assert.equal(createProviderAccountKey(source,'weak'),null);
-    const resolved=[{sourceId:1,source,key:A},{sourceId:2,source:{...source,id:2},key:B}];
+    const resolved=[{sourceId:1,source,key:A,channel:{item_id:"1"}},{sourceId:2,source:{...source,id:2},key:B,channel:{item_id:"2"}}];
     assert.deepEqual(identifyResolvedPair(resolved,secret),{supported:true,accountKey:createProviderAccountKey(source,secret),channelKeys:[A,B]});
     assert.equal(identifyResolvedPair([resolved[0],{...resolved[1],key:A}],secret).supported,false);
+    assert.equal(identifyResolvedPair([resolved[0],{...resolved[1],channel:{item_id:"001"}}],secret).supported,false);
     assert.equal(identifyResolvedPair([resolved[0],{...resolved[1],source:{...source,id:2,username:'other'}}],secret).supported,false);
     assert.equal(identifyResolvedPair([resolved[0],{...resolved[1],source:{...source,id:2,contentVisibility:{live:false}}}],secret).supported,false);
     assert.equal(identifyResolvedPair([resolved[0],{...resolved[1],source:{...source,id:99}}],secret).supported,false);

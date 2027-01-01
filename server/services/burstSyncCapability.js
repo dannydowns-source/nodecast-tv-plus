@@ -20,16 +20,16 @@ const denied = reason => ({supported:false,mode:'single',reason});
  */
 class CapabilityCollector {
     #guard; #adapter; #inspect; #clock; #monotonic;
-    #account; #token; #pending=false; #channels;
+    #account; #token; #pending=false; #channels; #admissionToken;
 
-    constructor({guard,adapter,inspectAccount,clock=Date.now,monotonic=()=>performance.now()}){
+    constructor({guard,adapter,inspectAccount,clock=Date.now,monotonic=()=>performance.now(),admissionToken}){
         if(!(guard instanceof ConnectionGuard)||typeof inspectAccount!=='function'||
             !adapter||['stillAuthorized','capture','confirmClosed','validateStoredRange']
                 .some(f=>typeof adapter[f]!=='function')||
             typeof clock!=='function'||typeof monotonic!=='function')
             throw new Error('Trusted capability measurement dependencies required.');
         this.#guard=guard;this.#adapter=adapter;this.#inspect=inspectAccount;
-        this.#clock=clock;this.#monotonic=monotonic;
+        this.#clock=clock;this.#monotonic=monotonic;this.#admissionToken=admissionToken;
     }
 
     #release(){
@@ -63,7 +63,7 @@ class CapabilityCollector {
             return denied('measurement_identity_invalid');
         this.#pending=true;this.#account=accountKey;this.#channels=[...channelKeys];
         try{
-            try{this.#token=this.#guard.reserveSession(accountKey);}
+            try{this.#token=this.#guard.reserveSession(accountKey,this.#admissionToken);}
             catch{return denied('connection_busy');}
             const initial=await this.#verifiedContract();
             if(!initial)return denied('exclusive_replay_unconfirmed');

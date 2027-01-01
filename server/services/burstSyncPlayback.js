@@ -166,21 +166,42 @@ class BurstSyncPlayback {
     // Explicit advancement only within locally advertised coverage. Reject
     // reverse motion, future timestamps and movement while paused. No seek
     // API exists yet; repositioning needs new timeline/reader coordination.
+    #validatePosition(channelKey,positionMs){
+        this.#requireActive();
+        const t=this.#tile(channelKey),v=t.view;
+        if(!this.#started||!validTime(positionMs)||positionMs<t.positionMs||
+            (t.paused&&positionMs!==t.positionMs)||!v?.segments.length||
+            positionMs>v.bufferedThroughMs)
+            throw fail('invalid_playback_position');
+    }
+    async #advancePosition(channelKey,positionMs){
+        const t=this.#tile(channelKey),v=t.view;
+        t.positionMs=positionMs;
+        const completed=v.segments.filter(s=>s.endMs<=positionMs).at(-1);
+        if(completed){
+            const ack=await this.#store.acknowledgeLiveSegment(t.reader,completed.id);
+            for(const s of await this.#store.evictBefore(channelKey,ack.protectedFromMs))
+                this.#session.evict(channelKey,s.startMs,s.endMs);
+            t.view=await this.#store.liveManifest(t.reader);
+        }
+    }
     observePosition(channelKey,positionMs){
         return this.#serial(async()=>{
-            this.#requireActive();
-            const t=this.#tile(channelKey),v=t.view;
-            if(!this.#started||!validTime(positionMs)||positionMs<t.positionMs||
-                (t.paused&&positionMs!==t.positionMs)||!v?.segments.length||
-                positionMs>v.bufferedThroughMs)
-                throw fail('invalid_playback_position');
-            t.positionMs=positionMs;
-            const completed=v.segments.filter(s=>s.endMs<=positionMs).at(-1);
-            if(completed){
-                const ack=await this.#store.acknowledgeLiveSegment(t.reader,completed.id);
-                for(const s of await this.#store.evictBefore(channelKey,ack.protectedFromMs))
-                    this.#session.evict(channelKey,s.startMs,s.endMs);
-                t.view=await this.#store.liveManifest(t.reader);
+            this.#validatePosition(channelKey,positionMs);
+            await this.#advancePosition(channelKey,positionMs);
+            return this.report();
+        });
+    }
+    observePositions(positions){
+        return this.#serial(async()=>{
+            if(!Array.isArray(positions)||positions.length!==2||
+                new Set(positions.map(p=>p?.channelKey)).size!==2)throw fail('invalid_playback_position');
+            for(const p of positions)this.#validatePosition(p.channelKey,p.positionMs);
+            try{
+                for(const p of positions)await this.#advancePosition(p.channelKey,p.positionMs);
+            }catch(error){
+                this.#stopped=true;this.#reason='local_playback_feedback_failed';
+                this.#session.stop();await this.#closeReaders();throw error;
             }
             return this.report();
         });

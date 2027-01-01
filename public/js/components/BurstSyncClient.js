@@ -1,0 +1,135 @@
+/* Staged local BurstSync controller. Do not mount until trusted admission is configured. */
+(function(root,factory){
+    if(typeof module==='object'&&module.exports)module.exports=factory(require('./BurstSyncBrowser').BurstSyncBrowser);
+    else root.BurstSyncClient=factory(root.BurstSyncBrowser).BurstSyncClient;
+})(typeof globalThis!=='undefined'?globalThis:this,function(Browser){
+'use strict';
+const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+class BurstSyncClient {
+    constructor({videos,Hls,basePath='/api/burstsync/local',origin=globalThis.location?.origin,
+        fetcher=globalThis.fetch?.bind(globalThis),onStatus=()=>{},onEnd=()=>{}}={}){
+        const url=new URL(basePath,origin);
+        if(url.origin!==origin||url.search||url.hash||!/\/api\/burstsync\/local\/?$/.test(url.pathname)||
+            typeof fetcher!=='function'||typeof Browser!=='function')throw new Error('Invalid local BurstSync interface');
+        this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;
+        this.player=new Browser({videos,Hls,origin,onFailure:reason=>{void this.stop(reason);}});
+        this.id=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
+        this.stopPromise=null;this.lastGood=0;this.used=false;
+    }
+    async request(suffix,body){
+        const response=await this.fetcher(this.base+suffix,{method:body===undefined?'GET':'POST',
+            credentials:'same-origin',redirect:'error',cache:'no-store',
+            ...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
+        if(!response.ok)throw new Error('Local playback request failed ('+response.status+')');
+        return response.json();
+    }
+    #serial(fn){
+        const work=this.queue.then(fn);this.queue=work.catch(()=>{});return work;
+    }
+    #report(status){try{this.onStatus(status);}catch{}return status;}
+    #basicPlan(status){
+        if(!this.player.apply({tiles:status.tiles.map(t=>({tile:t.tile,muted:t.muted,rate:1}))}))
+            throw new Error('Local presentation failed');
+    }
+    async admit(channels){
+        if(this.used||this.stopping)throw new Error('Local client already used');
+        this.used=true;
+        // Only catalogue selections, never a provider URL, proof or account.
+        if(!Array.isArray(channels)||channels.length!==2)throw new Error('Select two channels');
+        const result=await this.request('/admit',{channels:channels.map(c=>({sourceId:c.sourceId,itemId:c.itemId}))});
+        if(!result.supported){this.#report(result);return result;}
+        await this.#attach(result.sessionId);
+        return result;
+    }
+    async attachExisting(id){
+        // Trusted server descriptor / existing owned session only. Server
+        // still checks the authenticated viewer on every request.
+        if(this.used||this.stopping)throw new Error('Local client already used');
+        this.used=true;return this.#attach(id);
+    }
+    async #attach(id){
+        if(!uuid(id))throw new Error('Invalid local session ID');
+        if(this.stopping){
+            // Stop may have raced against an in-flight admission response.
+            try{await this.request('/'+id+'/stop',{});}catch{}
+            throw new Error('Local client stopped');
+        }
+        this.id=id;
+        try{
+            const deadline=Date.now()+90000;
+            let status;
+            while(!this.stopping&&Date.now()<deadline){
+                status=this.#report(await this.request('/'+id+'/heartbeat',{}));
+                if(status.state==='ready')break;
+                if(status.state!=='prefill')throw new Error('Local prefill ended');
+                await sleep(500);
+            }
+            if(this.stopping||status?.state!=='ready')throw new Error('Local prefill not ready');
+            this.player.open([0,1].map(i=>this.base+'/'+id+'/'+i+'/index.m3u8'));
+            while(!this.stopping&&!this.player.ready()&&Date.now()<deadline)await sleep(100);
+            if(this.stopping||!this.player.ready())throw new Error('Local players not ready');
+            status=await this.request('/'+id+'/start',{readyTiles:['0','1']});
+            await this.player.start();this.started=true;this.lastGood=Date.now();
+            this.#basicPlan(status);this.#report(status);this.#schedule();
+            return status;
+        }catch(error){await this.stop('local_start_failed');throw error;}
+    }
+    #schedule(){
+        if(this.stopping||!this.started)return;
+        this.timer=setTimeout(()=>{
+            this.timer=null;
+            this.#serial(async()=>{
+                if(this.stopping)return;
+                try{await this.#feedback();}
+                catch{void this.stop('local_feedback_failed');}
+            }).finally(()=>this.#schedule()).catch(()=>{});
+        },500);
+    }
+    async #feedback(){
+        const observations=this.player.observations();
+        if(!observations){
+            if(Date.now()-this.lastGood>6000)throw new Error('Local programme position unavailable');
+            return this.#report(await this.request('/'+this.id+'/heartbeat',{}));
+        }
+        const status=await this.request('/'+this.id+'/feedback',{observations});
+        if(status.state!=='playing'||!status.presentation||!this.player.apply(status.presentation))
+            throw new Error('Local playback ended');
+        this.lastGood=Date.now();return this.#report(status);
+    }
+    control(command){
+        return this.#serial(async()=>{
+            if(!this.started||this.stopping)throw new Error('Local playback is not active');
+            try{
+                if(command.action==='pause'&&command.paused===true){
+                    await this.player.pauseTile(command.tile,true);
+                    await this.#feedback(); // commit the final observed position before marking it paused
+                }
+                const status=await this.request('/'+this.id+'/control',command);
+                if(command.action==='pause'&&command.paused===false)await this.player.pauseTile(command.tile,false);
+                this.#basicPlan(status);return this.#report(status);
+            }catch(error){void this.stop('local_control_failed');throw error;}
+        });
+    }
+    stop(reason='requested'){
+        if(this.stopPromise)return this.stopPromise;
+        this.stopping=true;this.started=false;clearTimeout(this.timer);this.timer=null;
+        this.player.dispose();
+        const id=this.id;
+        this.stopPromise=(async()=>{
+            let result={state:'closing',canResumeSingle:false,reason};
+            if(id)try{
+                const stopped=await this.request('/'+id+'/stop',{});
+                result={state:stopped.state,canResumeSingle:stopped.canResumeSingle===true,reason};
+            }catch{}
+            // No automatic normal-live fallback, even on a failed HTTP request.
+            // The caller may resume only on explicit positive release receipt.
+            try{this.onEnd(result);}catch{}
+            return result;
+        })();
+        return this.stopPromise;
+    }
+}
+return {BurstSyncClient};
+});

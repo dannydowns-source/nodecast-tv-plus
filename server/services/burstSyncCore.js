@@ -77,6 +77,7 @@ class ConnectionGuard {
     #reservations = new Map();
     #ordinary = new Map();
     #ordinaryLimit = 4096;
+    #admission = null;
 
     /**
      * A global ordinary-media barrier for routes whose provider identity or
@@ -85,7 +86,7 @@ class ConnectionGuard {
      * cannot coexist with any ordinary upstream lease.
      */
     beginOrdinary() {
-        if (this.#slots.size || this.#reservations.size || this.#ordinary.size >= this.#ordinaryLimit)
+        if (this.#admission || this.#slots.size || this.#reservations.size || this.#ordinary.size >= this.#ordinaryLimit)
             throw fail('connection_busy', 'Exclusive upstream operation or ownership limit reached.');
         const token = randomUUID();
         this.#ordinary.set(token, 'active');
@@ -115,8 +116,27 @@ class ConnectionGuard {
         return closed;
     }
 
-    reserveSession(accountKey) {
-        if (!validKey(accountKey) || this.#ordinary.size || this.#slots.size || this.#reservations.size)
+    // Admission spans capability measurement, the handoff, live playback,
+    // and final journal cleanup. Ordinary input cannot slip into the gap
+    // between two otherwise independent session reservations.
+    beginAdmission(accountKey) {
+        if(!validKey(accountKey)||this.#admission||this.#ordinary.size||this.#slots.size||this.#reservations.size)
+            throw fail('connection_busy','An upstream operation already owns the admission barrier.');
+        const token=randomUUID();
+        this.#admission={accountKey,token};
+        return token;
+    }
+
+    endAdmission(token) {
+        if(!token||this.#admission?.token!==token||this.#slots.size||this.#reservations.size)return false;
+        this.#admission=null;
+        return true;
+    }
+
+    reserveSession(accountKey,admissionToken) {
+        if (!validKey(accountKey) || this.#ordinary.size || this.#slots.size || this.#reservations.size ||
+            (this.#admission ? this.#admission.accountKey!==accountKey||this.#admission.token!==admissionToken :
+                admissionToken!==undefined))
             throw fail('connection_busy', 'An upstream operation or session already owns this account.');
         const token = randomUUID();
         this.#reservations.set(accountKey, token);

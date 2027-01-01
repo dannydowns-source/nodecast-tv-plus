@@ -1,0 +1,17 @@
+.burstsync-panel{display:flex;flex-direction:column;gap:.7rem;color:var(--text-primary,#eee)}
+.burstsync-status{font-weight:600;font-size:1rem}
+.burstsync-metrics{font-size:.82rem;color:var(--text-secondary,#b6bdc7);min-height:1em}
+.burstsync-grid{display:grid;position:relative;gap:.5rem;align-items:start;background:#101217;border-radius:.6rem;overflow:hidden}
+.burstsync-tile{min-width:0;background:#161a20;border:1px solid #343b45;border-radius:.5rem;overflow:hidden;display:flex;flex-direction:column}
+.burstsync-title{padding:.45rem .6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.88rem}
+.burstsync-tile video{width:100%;aspect-ratio:16/9;display:block;background:#000;object-fit:contain}
+.burstsync-grid[data-layout="side-by-side"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.burstsync-grid[data-layout="pip"]{grid-template-columns:1fr}
+.burstsync-grid[data-layout="pip"][data-main="0"] [data-tile="1"],.burstsync-grid[data-layout="pip"][data-main="1"] [data-tile="0"]{position:absolute;right:.65rem;top:.65rem;width:39%;z-index:1;box-shadow:0 6px 24px #000b}
+.burstsync-controls,.burstsync-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.4rem}
+.burstsync-panel button{font:inherit;font-size:.8rem;border:1px solid #566171;border-radius:.35rem;padding:.35rem .6rem;background:#242c36;color:inherit;cursor:pointer}
+.burstsync-panel button[aria-pressed="true"]{background:#316b88;border-color:#71c7ed}
+.burstsync-panel button:focus-visible{outline:2px solid #8ce2ff;outline-offset:2px}
+.burstsync-panel button:disabled{opacity:.45;cursor:default}
+.burstsync-buffer{font-size:.75rem;margin-left:auto;color:#c4d6df}
+@media(max-width:650px){.burstsync-grid[data-layout="side-by-side"]{grid-template-columns:1fr}.burstsync-grid[data-layout="pip"][data-main="0"] [data-tile="1"],.burstsync-grid[data-layout="pip"][data-main="1"] [data-tile="0"]{width:48%;right:.25rem;top:.25rem}.burstsync-controls{gap:.2rem;padding:.2rem}.burstsync-panel button{padding:.3rem .4rem}}

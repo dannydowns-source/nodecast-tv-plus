@@ -22,7 +22,7 @@ class BurstSyncSession {
     #cancelled = false;
     #reason = 'prefill';
     #state = 'prefill';
-    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now, monotonic=()=>performance.now() }) {
+    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now, monotonic=()=>performance.now(), admissionToken }) {
         const capability = assessCapability(evidence, now);
         if (!(guard instanceof ConnectionGuard) || !adapter || typeof monotonic!=='function' ||
             ['stillAuthorized','capture','confirmClosed','validateStoredRange'].some(k=>typeof adapter[k] !== 'function') ||
@@ -38,7 +38,7 @@ class BurstSyncSession {
         this.#captureRate=capability.rate;
         this.#channels=channelKeys.map(key=>({key,playheadMs:initialPlayheadMs,
             inventory:new TimestampInventory(capability.retentionMs)}));
-        this.#sessionToken=guard.reserveSession(this.#accountKey);
+        this.#sessionToken=guard.reserveSession(this.#accountKey,admissionToken);
     }
 
     report() {

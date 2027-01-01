@@ -42,8 +42,10 @@ function identifyResolvedPair(resolved, secret) {
         resolved.some(r => !r || !Number.isSafeInteger(r.sourceId) || r.sourceId < 1 ||
             !r.source || Number(r.source.id) !== r.sourceId ||
             typeof r.key !== 'string' || !/^[a-f0-9]{64}$/.test(r.key) ||
-            r.source.contentVisibility?.live === false) ||
-        resolved[0].key === resolved[1].key) return denied;
+            r.source.contentVisibility?.live === false ||
+            !/^\d+$/.test(String(r.channel?.item_id??''))) ||
+        resolved[0].key === resolved[1].key ||
+        String(resolved[0].channel.item_id).replace(/^0+(?=\d)/,'')===String(resolved[1].channel.item_id).replace(/^0+(?=\d)/,'')) return denied;
     const accountKeys = resolved.map(r => createProviderAccountKey(r.source, secret));
     if (!accountKeys[0] || accountKeys[0] !== accountKeys[1]) return denied;
     return {supported:true,accountKey:accountKeys[0],channelKeys:resolved.map(r=>r.key)};
