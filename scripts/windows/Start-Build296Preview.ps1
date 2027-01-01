@@ -9,8 +9,8 @@ Remove-Item Env:NODECAST_MANAGED_MEDIA_DIR,Env:NODECAST_TLS_CERT,Env:NODECAST_TL
 $env:Path=$config.mediaPath+';'+$env:Path
 foreach($kind in @('ffmpeg','ffprobe')){
  $expected=Join-Path $config.mediaPath ($kind+'.exe')
- $actual=(Get-Command ($kind+'.exe') -CommandType Application -ErrorAction Stop).Source
- if($actual -ne $expected){throw "Local preview media path changed: $kind"}
+ $actual=(Get-Command ($kind+'.exe') -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+ if([IO.Path]::GetFullPath($actual) -ne [IO.Path]::GetFullPath($expected)){throw "Local preview media path changed: ${kind}; expected $expected; resolved $actual"}
  & $actual -version | Out-Null
  if($LASTEXITCODE -ne 0){throw "Local preview media cannot execute: $kind"}
 }

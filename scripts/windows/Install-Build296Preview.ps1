@@ -14,8 +14,8 @@ $npm=(Get-Command npm.cmd -ErrorAction Stop).Source
 $version=& $node --version
 if($LASTEXITCODE -ne 0 -or $version -notmatch '^v(22|24)\.'){throw 'Install Node.js 22 LTS or 24 LTS before continuing.'}
 if(!$MediaDirectory){
- $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue
- $ffprobe=Get-Command ffprobe.exe -CommandType Application -ErrorAction SilentlyContinue
+ $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+ $ffprobe=Get-Command ffprobe.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
  if($ffmpeg -and $ffprobe -and (Split-Path $ffmpeg.Source) -eq (Split-Path $ffprobe.Source)){
   $MediaDirectory=Split-Path $ffmpeg.Source
  }else{throw 'Install your own matched Windows FFmpeg and FFprobe pair, add its bin directory to PATH, or pass -MediaDirectory "C:\path\to\bin". The preview does not supply media binaries.'}
