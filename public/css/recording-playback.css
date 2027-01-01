@@ -1,0 +1,16 @@
+.recording-playback {
+    width: min(900px, 94vw);
+    max-height: 94vh;
+    overflow: auto;
+    color: #f5f7fa;
+    background: #18202b;
+    border: 1px solid #64748b;
+    border-radius: 12px;
+    padding: 16px;
+}
+.recording-playback::backdrop { background: #000b; }
+.recording-playback header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.recording-playback h2 { margin:0; overflow-wrap:anywhere; }
+.recording-playback video { display:block; width:100%; max-height:65vh; background:#000; }
+.recording-playback-actions { display:flex; justify-content:center; gap:12px; margin-top:12px; flex-wrap:wrap; }
+.recording-playback button:focus-visible { outline:3px solid #5baaff; outline-offset:3px; }

@@ -7,7 +7,7 @@ class RecordingLibrary {
         document.body.append(this.dialog);
         this.session=0;this.request=0;this.rows=[];this.busy=false;
         button.addEventListener('click',e=>{e.stopPropagation();this.open();});
-        this.dialog.addEventListener('close',()=>{clearInterval(this.timer);this.session++;});
+        this.dialog.addEventListener('close',()=>{clearInterval(this.timer);this.session++;this.playbackDialog?.close();});
     }
     async api(suffix='',method='GET',body) {
         const response=await fetch(NodeCastUrl.resolve('/api/recordings'+suffix),{
@@ -99,6 +99,56 @@ class RecordingLibrary {
             if(!this.busy&&!this.list.contains(document.activeElement))this.refresh().catch(()=>{});
         },5000);
     }
+    async openPlayback(row){
+        if(this.playbackDialog?.open)return;
+        const dialog=document.createElement('dialog');dialog.className='recording-playback';
+        const title=document.createElement('h2');title.textContent=row.title||'Recording';
+        const close=document.createElement('button');close.type='button';close.className='btn btn-secondary';close.textContent='Back to recordings';
+        const header=document.createElement('header');header.append(title,close);
+        const status=document.createElement('p');status.setAttribute('role','status');status.textContent='Preparing recording for playback…';
+        const video=document.createElement('video');video.controls=true;video.preload='metadata';video.playsInline=true;video.setAttribute('aria-label','Recording playback');
+        const buttons=document.createElement('div');buttons.className='recording-playback-actions';
+        for(const offset of [-10,10]){
+            const b=document.createElement('button');b.type='button';b.className='btn btn-secondary';b.textContent=offset<0?'Back 10 seconds':'Forward 10 seconds';
+            b.onclick=()=>{if(Number.isFinite(video.duration))video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+offset));};
+            buttons.append(b);
+        }
+        dialog.append(header,status,video,buttons);document.body.append(dialog);this.playbackDialog=dialog;
+        const live=this.player.video,playId=this.player._playId;
+        const resume=!!live&&!live.paused;
+        if(resume)live.pause();
+        let id=null,timer=null,closed=false,checking=false,ready=false;
+        const release=async()=>{if(id)await this.api('/playback/'+encodeURIComponent(id),'DELETE').catch(()=>{});};
+        close.onclick=()=>dialog.close();
+        dialog.addEventListener('close',()=>{
+            if(closed)return;closed=true;clearInterval(timer);video.pause();video.removeAttribute('src');video.load();dialog.remove();
+            if(this.playbackDialog===dialog)this.playbackDialog=null;
+            void release();
+            if(resume&&this.player._playId===playId)void live.play().catch(()=>{});
+        },{once:true});
+        video.addEventListener('error',()=>{if(!closed)status.textContent='This device cannot decode the recording. The original file remains available.';});
+        video.addEventListener('loadedmetadata',()=>{if(!closed)status.textContent='Use the timeline or skip buttons to navigate the recording.';});
+        dialog.showModal();
+        try{
+            const result=await this.api('/'+encodeURIComponent(row.id)+'/playback','POST',{});
+            id=result.id;
+            if(closed){await release();return;}
+            const poll=async()=>{
+                if(closed||checking)return;checking=true;
+                try{
+                    const result=await this.api('/playback/'+encodeURIComponent(id)+'/status');
+                    if(closed)return;
+                    if(result.state==='ready'&&!ready){
+                        ready=true;status.textContent='Recording ready.';
+                        video.src=NodeCastUrl.resolve('/api/recordings/playback/'+encodeURIComponent(id)+'/media');
+                        void video.play().catch(()=>{});
+                    }else if(result.state==='failed'){status.textContent='Unable to prepare this recording. The original is unchanged.';clearInterval(timer);await release();}
+                }catch{if(!closed)status.textContent='Recording playback session unavailable.';}
+                finally{checking=false;}
+            };
+            timer=setInterval(()=>void poll(),2000);await poll();
+        }catch(error){if(!closed)status.textContent=error.message;}
+    }
     renderRows(){
         const term=this.search.value.trim().toLowerCase(),filter=this.filter.value;
         const rows=this.rows.filter(row=>(!term||String(row.title||'').toLowerCase().includes(term))&&(filter==='all'||(filter==='protected'?row.protected===true:row.state===filter)));
@@ -136,8 +186,9 @@ class RecordingLibrary {
                     if(row.protected&&!window.confirm('Allow this recording to be reclaimed when storage is low?'))return;
                     await this.api(base+'/protection','PATCH',{protected:!row.protected});await this.refresh();
                 });
+                action('play','Play recording',()=>this.openPlayback(row));
                 const link=document.createElement('a');link.className='btn btn-secondary';link.dataset.action='open';
-                link.href=NodeCastUrl.resolve('/api/recordings'+base+'/media');link.textContent='Open recording';link.target='_blank';link.rel='noopener';
+                link.href=NodeCastUrl.resolve('/api/recordings'+base+'/media');link.textContent='Open original';link.target='_blank';link.rel='noopener';
                 controls.append(link);
                 if(!row.protected)action('delete','Delete',async()=>{
                     if(!window.confirm('Permanently delete this recording?'))return;
@@ -167,6 +218,7 @@ class RecordingLibrary {
     }
 }
 window.RecordingLibrary=RecordingLibrary;
+
 
 
 

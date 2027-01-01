@@ -23,6 +23,7 @@ jobs:
           node scripts/smartrecord-buffer-test.js
           node scripts/shared-dvr-recorder-test.js
           node scripts/native-smartrecord-test.js
+          node scripts/recording-playback-test.js
           node scripts/timeshift-controls-test.js
           node scripts/timeshift-player-auto-test.js
           node --test scripts/media-release-gate-test.js
@@ -31,6 +32,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           node scripts/player-chrome-browser-check.js
+          node scripts/recording-playback-browser-check.js
           npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
   windows-controlled-media:
     runs-on: windows-latest
@@ -70,10 +72,13 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/native-smartrecord-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-playback-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-native-ffmpeg-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-ffmpeg-integration-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+
 
 
 

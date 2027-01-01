@@ -8,6 +8,7 @@ const timeshift = require('../services/timeshiftService');
 const { resolveChannel } = timeshift;
 const { saveRecentDvr } = require('../services/smartRecordBuffer');
 const { SharedDvrRecorder } = require('../services/sharedDvrRecorder');
+const { RecordingPlayback } = require('../services/recordingPlayback');
 const { readRecordingStorage } = require('../services/recordingStoragePolicy');
 const fs = require('node:fs/promises');
 const router = express.Router();
@@ -15,11 +16,13 @@ const { RecordingScheduler } = require('../services/recordingScheduler');
 let scheduler;
 let recorder;
 let sharedRecorder;
+let playback;
 let closing=false;
 function service() {
     if (!recorder) recorder = new PermanentRecorder(path.join(dataDir, 'recordings'));
     return recorder;
 }
+function player(){if(!playback)playback=new RecordingPlayback({catalogue:service().catalogue});return playback;}
 router.use(auth.requireAuth);
 router.use((req,res,next) => { res.set('Cache-Control','no-store'); next(); });
 const actor = req => ({ id: req.user.id }); // Owner-only until admin role mapping is verified.
@@ -107,6 +110,25 @@ router.post('/:id/stop', handle(async (req,res) => {
 router.patch('/:id/protection', handle(async (req,res) => {
     res.json(await service().catalogue.setProtected(req.params.id, req.body?.protected, actor(req)));
 }));
+router.post('/:id/playback',handle(async(req,res)=>{
+    if(closing)return res.status(503).json({error:'Server stopping'});
+    res.status(202).json(await player().start(req.params.id,actor(req)));
+}));
+router.get('/playback/:sessionId/status',handle(async(req,res)=>{
+    res.json(player().status(req.params.sessionId,actor(req)));
+}));
+router.delete('/playback/:sessionId',handle(async(req,res)=>{
+    res.json(await player().close(req.params.sessionId,actor(req)));
+}));
+router.get('/playback/:sessionId/media',handle(async(req,res)=>{
+    const media=player().acquireMedia(req.params.sessionId,actor(req));
+    res.once('close',media.release);res.once('finish',media.release);
+    res.type('video/mp4').sendFile(media.filename,error=>{
+        media.release();
+        if(error&&!res.headersSent)res.status(error.statusCode===416?416:404).end();
+        else if(error)res.destroy();
+    });
+}));
 router.get('/:id/media', handle(async (req,res) => {
     const lease = await service().catalogue.acquirePlayback(req.params.id, actor(req));
     res.once('close', lease.release);
@@ -117,9 +139,10 @@ router.get('/:id/media', handle(async (req,res) => {
         else if (error) res.destroy();
     });
 }));
-router.startScheduler = () => schedules().start();
-router.shutdown = async () => { closing=true; scheduler?.stop(); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
+router.startScheduler = () => { void player().initialize().catch(()=>{}); schedules().start(); };
+router.shutdown = async () => { closing=true; scheduler?.stop(); await playback?.shutdown().catch(()=>{}); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
 module.exports = router;
+
 
 
 
