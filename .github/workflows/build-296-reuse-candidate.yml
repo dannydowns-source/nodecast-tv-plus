@@ -48,6 +48,17 @@ jobs:
             $expected = $manifest.binaries.$name
             if (!$expected -or (Get-FileHash "media/$name" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "Candidate hash mismatch: $name" }
           }
+      - name: Stage controlled distribution pin for candidate only
+        shell: pwsh
+        run: |
+          Copy-Item scripts/media-controlled-distribution.json scripts/media-distribution.json -Force
+          node scripts/media-release-gate.js --candidate candidate-inventory.json
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate inventory failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-candidate-inventory
+          path: candidate-inventory.json
+          if-no-files-found: error
       - name: Mandatory approval gate
         run: node scripts/media-release-gate.js --installed
       - name: Build approved installer
