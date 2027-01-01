@@ -1,0 +1,55 @@
+name: Build 296 exact runtime source retrieval (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths: ['.github/workflows/build-296-runtime-source.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retrieve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          run-id: '53058125704'
+          github-token: ${{ github.token }}
+          path: candidate-evidence
+      - name: Retrieve exact source versions from authenticated Ubuntu indexes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev
+          mapfile -t inventories < <(find candidate-evidence -name toolchain.tsv -type f)
+          [[ ${#inventories[@]} -eq 1 ]]
+          mkdir runtime-source
+          awk -F '\t' '$1 ~ /^(gcc-mingw-w64-x86-64-posix-runtime|g\+\+-mingw-w64-x86-64-posix|mingw-w64-x86-64-dev|mingw-w64-common)$/ {print $3 "\t" $4}' "${inventories[0]}" | sort -u > runtime-source/packages.tsv
+          test -s runtime-source/packages.tsv
+          while IFS=$'\t' read -r package version; do
+            [[ "$package" =~ ^[a-z0-9.+-]+$ && "$version" =~ ^[a-zA-Z0-9.+:~_-]+$ ]]
+            dir="runtime-source/$package"
+            mkdir "$dir"
+            (
+              cd "$dir"
+              apt-get source --download-only --only-source "$package=$version"
+              shopt -s nullglob
+              descriptors=(*.dsc)
+              [[ ${#descriptors[@]} -eq 1 ]]
+              dpkg-source -x "${descriptors[0]}" extracted
+              test -s extracted/debian/copyright
+              cp extracted/debian/copyright packaging-copyright.txt
+              rm -rf extracted
+              sha256sum -- * > SHA256SUMS
+            )
+          done < runtime-source/packages.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-runtime-source-review
+          path: runtime-source/
+          if-no-files-found: error
