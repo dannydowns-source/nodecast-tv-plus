@@ -631,6 +631,13 @@ class VideoPlayer {
             }
         });
 
+        // Explicit programme information in the expanded player tools.
+        document.getElementById('player-programme-info')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (this.nowPlaying.classList.contains('hidden')) this.showNowPlayingOverlay();
+            else this.hideNowPlayingOverlay();
+        });
+
         // Fullscreen
         btnFullscreen?.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -706,6 +713,8 @@ class VideoPlayer {
             }
         });
         this.container.addEventListener('touchstart', showOverlay);
+        this.controlsOverlay.addEventListener('focusin', showOverlay);
+        this.controlsOverlay.addEventListener('focusout', resetOverlayTimer);
 
         this.video.addEventListener('play', resetOverlayTimer);
         this.video.addEventListener('pause', showOverlay);
@@ -915,10 +924,11 @@ class VideoPlayer {
 
         // Show overlay
         this.nowPlaying.classList.remove('hidden');
+        document.getElementById('player-programme-info')?.setAttribute('aria-expanded', 'true');
 
         // Hide after duration
         this.overlayTimer = setTimeout(() => {
-            this.nowPlaying.classList.add('hidden');
+            this.hideNowPlayingOverlay();
         }, this.settings.overlayDuration * 1000);
     }
 
@@ -930,6 +940,7 @@ class VideoPlayer {
             clearTimeout(this.overlayTimer);
         }
         this.nowPlaying.classList.add('hidden');
+        document.getElementById('player-programme-info')?.setAttribute('aria-expanded', 'false');
     }
 
     /**
@@ -2380,7 +2391,9 @@ class VideoPlayer {
         this.overlay.classList.remove('hidden'); // Show "Select a channel"
         this.controlsOverlay?.classList.add('hidden'); // Hide controls
         this.loadingSpinner?.classList.remove('show');
-        this.nowPlaying.classList.add('hidden');
+        this.hideNowPlayingOverlay();
+        const programmeSummary = document.getElementById('player-programme-summary');
+        if (programmeSummary) { programmeSummary.textContent = ''; programmeSummary.hidden = true; }
 
         // Hide quality badge
         this.currentStreamInfo = null;
@@ -2457,6 +2470,12 @@ class VideoPlayer {
             programTime.textContent = '';
         }
 
+        const programmeSummary = document.getElementById('player-programme-summary');
+        if (programmeSummary) {
+            programmeSummary.textContent = epgData?.current?.title || '';
+            programmeSummary.hidden = !programmeSummary.textContent;
+        }
+
         // Update up next
         upNextList.innerHTML = '';
         if (epgData && epgData.upcoming) {
@@ -2481,7 +2500,11 @@ class VideoPlayer {
      * Handle keyboard shortcuts
      */
     handleKeyboard(e) {
-        if (document.activeElement.tagName === 'INPUT') return;
+        // Remote navigation and focused controls own their keys. Do not also
+        // change playback when a control or another page handled the input.
+        if (e.defaultPrevented || (this.app?.currentPage && this.app.currentPage !== 'live') ||
+            e.target?.closest?.('input, textarea, select, button, a, [contenteditable], [role="button"], dialog') ||
+            document.querySelector('dialog[open]')) return;
 
         switch (e.key) {
             case ' ':

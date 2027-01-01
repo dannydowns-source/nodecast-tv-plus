@@ -72,7 +72,8 @@ class LivePage {
     }
 
     handleKeydown(e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.defaultPrevented || e.target?.closest?.('input, textarea, select, button, a, [contenteditable], [role="button"], dialog') ||
+            document.querySelector('dialog[open]')) return;
 
         switch (e.key) {
             case 'ArrowUp':

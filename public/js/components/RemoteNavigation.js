@@ -30,9 +30,13 @@ function openMenu(doc){
 }
 function handle(e,doc=document){
  const focused=doc.activeElement, modal=doc.querySelector('dialog[open]');
+ const playerScope=focused?.closest?.('[data-player-chrome]');
  const multiviewFullscreen=doc.fullscreenElement?.classList?.contains('multiview-tile')?doc.fullscreenElement:null;
  if(!e.defaultPrevented&&!modal&&multiviewFullscreen&&['Escape','BrowserBack','GoBack'].includes(e.key)){
   e.preventDefault();void Promise.resolve(doc.exitFullscreen?.()).catch(()=>{});return;
+ }
+ if(!e.defaultPrevented&&e.key==='Select'&&playerScope&&focused?.matches?.('button:not(:disabled)')){
+  e.preventDefault();if(!e.repeat)focused.click();return;
  }
  if(!e.defaultPrevented&&!e.repeat&&['Enter','Select'].includes(e.key)&&focused?.hasAttribute?.('data-remote-card')){
   e.preventDefault();focused.click();return;
@@ -43,6 +47,7 @@ function handle(e,doc=document){
  if(!e.defaultPrevented&&!e.repeat&&['BrowserBack','GoBack','Escape'].includes(e.key)&&!focused?.closest?.('input,textarea,select,[contenteditable]')){
   const opened=openMenu(doc);
   if(opened?.trigger){e.preventDefault();opened.trigger.click();opened.trigger.focus();return;}
+  if(playerScope?.playerChromeCollapse?.()){e.preventDefault();return;}
   const app=typeof window!=='undefined'?window.app:null;
   if(app?.currentPage==='watch'){const back=doc.getElementById('watch-back-btn');if(back){e.preventDefault();back.click();return;}}
   if(app?.currentPage==='series'){const back=doc.querySelector('.series-back-btn');if(back?.getClientRects().length){e.preventDefault();back.click();return;}}
@@ -50,8 +55,11 @@ function handle(e,doc=document){
  }
  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
  const current=doc.activeElement,dialog=doc.querySelector('dialog[open]');
- if(current?.closest?.('input,select,textarea,[contenteditable]'))return;
- const scope=dialog||multiviewFullscreen||openMenu(doc)?.menu||doc;
+ // Horizontal keys adjust a playback slider natively; vertical keys can
+ // leave that slider for another visible control on the same player.
+ const verticalPlayerRange=playerScope&&current?.matches?.('input[type="range"]')&&['ArrowUp','ArrowDown'].includes(e.key);
+ if(current?.closest?.('input,select,textarea,[contenteditable]')&&!verticalPlayerRange)return;
+ const scope=dialog||multiviewFullscreen||openMenu(doc)?.menu||playerScope||doc;
  const visible=el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
  const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
  if(!nodes.length)return;

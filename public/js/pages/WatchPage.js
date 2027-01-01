@@ -312,6 +312,8 @@ class WatchPage {
         const watchSection = document.querySelector('.watch-video-section');
         watchSection?.addEventListener('mousemove', () => this.showOverlay());
         watchSection?.addEventListener('touchstart', () => this.showOverlay());
+        this.overlay?.addEventListener('focusin', () => this.showOverlay());
+        this.overlay?.addEventListener('focusout', () => this.startOverlayTimer());
         watchSection?.addEventListener('click', (e) => {
             this.showOverlay();
             // Only toggle play if clicking on video area (not controls)
@@ -2841,7 +2843,7 @@ class WatchPage {
     }
 
     hideOverlay() {
-        if (!this.video?.paused) {
+        if (!this.video?.paused && !this.overlay?.contains(document.activeElement)) {
             this.overlay?.classList.add('hidden');
             this.overlayVisible = false;
         }
