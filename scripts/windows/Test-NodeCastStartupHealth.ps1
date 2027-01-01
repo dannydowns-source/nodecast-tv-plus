@@ -5,7 +5,7 @@ $script:attempts=0
 $script:taskReads=0
 # Reproduce a prior task exit result of 1 and initial refused health probes.
 # Status must not trigger an immediate rollback: the fresh pinned probe wins.
-Wait-NodeCastStartupHealth -Probe {
+Wait-NodeCastStartupHealth -CheckHealth {
  $script:attempts++
  return ($script:attempts -ge 3)
 } -ReadTaskStatus {
@@ -18,13 +18,28 @@ if($script:attempts -ne 3 -or $script:taskReads -ne 0){throw 'Premature task-res
 $script:attempts=0
 $failed=$false
 try{
- Wait-NodeCastStartupHealth -Probe {$script:attempts++;return $false} -ReadTaskStatus {
+ Wait-NodeCastStartupHealth -CheckHealth {$script:attempts++;return $false} -ReadTaskStatus {
   [pscustomobject]@{State='Running';LastTaskResult=0;LastRunTime='current invocation'}
  } -LogPath 'server-startup.log' -TimeoutSeconds 1 -PollMilliseconds 50
 }catch{
  $failed=$_.Exception.Message -like '*did not pass the expected-build health check*last result: 0*'
 }
 if(!$failed -or $script:attempts -lt 2){throw 'Persistent health failure was incorrectly accepted or failed too early.'}
+# Run a real child process from a nested retry callback. The former $Probe
+# parameter shadowed the caller's $probe path through PowerShell dynamic scope.
+$fixtureDir=Join-Path ([IO.Path]::GetTempPath()) ('NodeCast-probe-test-'+[guid]::NewGuid())
+try{
+ New-Item -ItemType Directory -Path $fixtureDir | Out-Null
+ $probe=Join-Path $fixtureDir 'expected build probe.js'
+ "process.exit(process.argv[2]==='3301'&&process.argv[3]==='-'&&process.argv[4]==='test-build'?0:1)" | Set-Content -LiteralPath $probe -Encoding ascii
+ $node=(Get-Command node.exe -ErrorAction Stop).Source
+ Wait-NodeCastStartupHealth -CheckHealth {
+  Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port 3301 -Certificate '' -ExpectedBuild 'test-build'
+ } -ReadTaskStatus {throw 'Task status should not be needed for a healthy probe'} -LogPath 'server-startup.log' -TimeoutSeconds 5 -PollMilliseconds 50
+ if((Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port 3301 -Certificate '' -ExpectedBuild 'wrong-build') -ne $false){throw 'Native probe failure was accepted.'}
+}finally{
+ if(Test-Path -LiteralPath $fixtureDir){Remove-Item -LiteralPath $fixtureDir -Recurse -Force}
+}
 foreach($file in @('NodeCastStartupHealth.ps1','Start-NodeCast.ps1','Install-NodeCast.ps1','Upgrade-NodeCast.ps1')){
  $tokens=$null;$errors=$null
  [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file),[ref]$tokens,[ref]$errors) | Out-Null

@@ -26,9 +26,9 @@ function Wait-NodeCastStopped {
 }
 . (Join-Path $PSScriptRoot 'NodeCastStartupHealth.ps1')
 function Wait-NodeCastHealthy([string]$ExpectedBuild) {
- $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
- Wait-NodeCastStartupHealth -Probe {
-  Invoke-NodeCastExpectedBuildProbe -Node $config.node -ProbePath $probe -Port $config.port -Certificate $config.tlsCert -ExpectedBuild $ExpectedBuild
+ $healthProbePath=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ Wait-NodeCastStartupHealth -CheckHealth {
+  Invoke-NodeCastExpectedBuildProbe -Node $config.node -ProbePath $healthProbePath -Port $config.port -Certificate $config.tlsCert -ExpectedBuild $ExpectedBuild
  } -ReadTaskStatus {
   $info=Get-ScheduledTaskInfo -TaskName $task
   [pscustomobject]@{State=(Get-ScheduledTask -TaskName $task).State;LastTaskResult=$info.LastTaskResult;LastRunTime=$info.LastRunTime}

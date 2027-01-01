@@ -16,7 +16,7 @@ function Invoke-NodeCastExpectedBuildProbe {
 function Wait-NodeCastStartupHealth {
  [CmdletBinding()]
  param(
-  [Parameter(Mandatory)][scriptblock]$Probe,
+  [Parameter(Mandatory)][scriptblock]$CheckHealth,
   [Parameter(Mandatory)][scriptblock]$ReadTaskStatus,
   [Parameter(Mandatory)][string]$LogPath,
   [ValidateRange(1,600)][int]$TimeoutSeconds=300,
@@ -24,7 +24,7 @@ function Wait-NodeCastStartupHealth {
  )
  $timer=[Diagnostics.Stopwatch]::StartNew()
  do{
-  $healthy=& $Probe
+  $healthy=& $CheckHealth
   if($healthy -is [bool] -and $healthy){return}
   # Do not roll back because the scheduler still reports the previous exit
   # code or because a new attempt is between retries.

@@ -64,11 +64,11 @@ if(!$NoStartup){
  $shortcut.WorkingDirectory=$app
  $shortcut.Save()
  . (Join-Path $PSScriptRoot 'NodeCastStartupHealth.ps1')
- $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
+ $healthProbePath=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
  $expectedBuild=(Get-Content -Raw (Join-Path $app 'public/enhanced-build.json') | ConvertFrom-Json).build
  if(!$expectedBuild){throw 'Installed application build identifier missing.'}
- Wait-NodeCastStartupHealth -Probe {
-  Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port $Port -Certificate $config.tlsCert -ExpectedBuild $expectedBuild
+ Wait-NodeCastStartupHealth -CheckHealth {
+  Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $healthProbePath -Port $Port -Certificate $config.tlsCert -ExpectedBuild $expectedBuild
  } -ReadTaskStatus {
   $info=Get-ScheduledTaskInfo -TaskName $task
   [pscustomobject]@{State=(Get-ScheduledTask -TaskName $task).State;LastTaskResult=$info.LastTaskResult;LastRunTime=$info.LastRunTime}
