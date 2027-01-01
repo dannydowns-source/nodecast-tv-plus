@@ -18,7 +18,8 @@ jobs:
       - run: node --check server/services/burstSyncSession.js
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: node --check server/services/burstSyncStore.js
-      - run: node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js
+      - run: node --check server/services/burstSyncReplay.js
+      - run: node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js
   baseline-regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 35

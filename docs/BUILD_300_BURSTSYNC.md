@@ -58,8 +58,14 @@ from the next missing timestamp.
 The existing Xtream/M3U replay path is **not** automatically BurstSync-capable.
 Xtream replay URLs round to minute precision, existing archive conversion
 outputs a relative HLS timeline, and neither proves absolute content timestamps.
-A production adapter needs independently verified timestamp/range fidelity and
-confirmed close semantics; it must reject unsupported sources. Server-side
+The staged HLS replay adapter accepts only finite MPEG-TS playlists with explicit
+programme timestamps for every segment. It requests a contiguous exact prefix,
+rejects cross-origin requests, encryption, byte ranges, alternate renditions and
+redirects, and uses a bounded non-pooled pinned socket that must close before
+another object is requested. It also requires independent provider release and
+absolute media time proof hooks. Provider PDT is not sufficient proof; production
+source-specific evidence collectors and account ownership integration are not
+yet implemented. Unsupported or unverified sources must be rejected. Server-side
 media authorization, outbound URL security, authentication and release checks
 must remain intact.
 
@@ -72,7 +78,7 @@ must remain intact.
 | 300.03 | StreamPilot | Initial scheduling model tested |
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
-| 300.06 | Gap Recovery | Partial range repair and gap detection tested; actual media retrieval pending |
+| 300.06 | Gap Recovery | Partial range repair, strict replay manifest and serialized transport tested; real provider evidence pending |
 | 300.07 | Continuous dual playback | Synthetic real-media storage and finite HLS snapshots tested; live sliding playlist and browser integration pending |
 | 300.08 | DriftControl 2.0 | Pure 1.00–1.20x policy tested; ramp, pitch and playback integration pending |
 | 300.09 | SmartStart / InstantPlay | Pending |
@@ -88,7 +94,7 @@ must remain intact.
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -101,8 +107,8 @@ acceptance. Real 24-hour stability, zero connection violations, zero missing
 footage (only when supported), <=2 seconds drift and pitch-preserved acceleration
 must be measured with the actual integrated pipeline before acceptance.
 
-Next: build a secure, timestamp-verifiable replay adapter and wire the local-media
-store into it; integrate shared account ownership into all existing capture routes;
+Next: implement real authorized provider capability evidence collection and
+integrate shared account ownership into all existing capture routes;
 then local HLS for two tiles and media-based integration tests. No user-visible
 BurstSync controls should be enabled until that path is operational. Preserve
 the existing FFmpeg/FFprobe release gate and do not publish a public release.
