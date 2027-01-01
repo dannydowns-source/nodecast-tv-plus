@@ -46,7 +46,7 @@ function createArchiveHls(dependencies = {}) {
     const fetchArchive = dependencies.fetchArchive || (async (url, signal) => {
         const { fetchWithPolicy } = require('./outboundSecurity');
         const { configuredSourceUrls } = require('./mediaAccess');
-        return fetchWithPolicy(url, { signal }, { allowPrivateHosts: await configuredSourceUrls() });
+        return fetchWithPolicy(url, { signal }, { allowPrivateHosts: await configuredSourceUrls(), ordinaryMedia: true });
     });
     const spawnProcess = dependencies.spawnProcess || spawn;
     const resolveBinary = dependencies.resolveBinary || (() => resolveFFmpegPath().path);

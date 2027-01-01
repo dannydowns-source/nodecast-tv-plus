@@ -76,7 +76,12 @@
                     ? { ...account, activeConnections: Math.max(account.activeConnections, own + external) }
                     : account;
                 const denied = admission(effectiveAccount, own, manualLimit);
-                if (denied) throw new Error(denied);
+                if (denied) {
+                    const error=new Error(denied);
+                    if ((count(effectiveAccount?.maxConnections)===1||manualLimit===1)&&
+                        /connection limit reached/i.test(denied))error.code='single_connection_limit';
+                    throw error;
+                }
                 const url = await this.resolve(channel);
                 if (!current()) return null;
                 const tile = this.create(channel, url);
@@ -251,6 +256,17 @@
                             if (tile && this.dialog.open) this.dialog.close();
                         } catch (error) {
                             this.pickerStatus.textContent = error.message || 'Unable to open channel.';
+                            if (error.code==='single_connection_limit' && this.dialog.open &&
+                                typeof API.burstSync?.status==='function') {
+                                // A read-only status check cannot open a stream or
+                                // change the existing player's connection.
+                                try {
+                                    const availability=await API.burstSync.status();
+                                    if (generation===this.searchGeneration && this.dialog.open && !this.session.pending &&
+                                        availability?.supported===false)
+                                        this.pickerStatus.textContent='Single connection limit reached. BurstSync is not yet verified for this provider; main playback is unchanged.';
+                                } catch { /* retain the original provider-limit message */ }
+                            }
                         } finally { if (button.isConnected) button.disabled = this.session.tiles.has(key(channel)); }
                     };
                     this.results.append(button);

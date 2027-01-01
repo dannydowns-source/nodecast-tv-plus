@@ -331,12 +331,12 @@ router.post('/:id/test', auth.requireAdmin, limitSourceTests, async (req, res) =
             const result = await xtreamApi.authenticate(source.url, source.username, source.password);
             res.json({ success: true, data: result });
         } else if (source.type === 'm3u') {
-            const response = await fetchWithPolicy(source.url, {}, { allowPrivateHosts: [source.url] });
+            const response = await fetchWithPolicy(source.url, {}, { allowPrivateHosts: [source.url], ordinaryMedia: true });
             const text = await response.text();
             const isValid = text.includes('#EXTM3U');
             res.json({ success: isValid, message: isValid ? 'Valid M3U playlist' : 'Invalid M3U format' });
         } else if (source.type === 'epg') {
-            const response = await fetchWithPolicy(source.url, {}, { allowPrivateHosts: [source.url] });
+            const response = await fetchWithPolicy(source.url, {}, { allowPrivateHosts: [source.url], ordinaryMedia: true });
             const text = await response.text();
             const isValid = text.includes('<tv') || text.includes('<?xml');
             res.json({ success: isValid, message: isValid ? 'Valid EPG XML' : 'Invalid EPG format' });

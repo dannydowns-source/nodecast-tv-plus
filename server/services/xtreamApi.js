@@ -46,9 +46,10 @@ class XtreamApi {
         const response = await fetchWithPolicy(
             url,
             { headers: XTREAM_API_HEADERS, signal: this.progress?.signal, onProgress: this.progress?.touch },
-            { allowPrivateHosts: [this.baseUrl] }
+            { allowPrivateHosts: [this.baseUrl], ordinaryMedia: true }
         );
         if (!response.ok) {
+            await response.body?.cancel?.();
             throw new Error(`Xtream API error: ${response.status} ${response.statusText}`);
         }
         return response.json();

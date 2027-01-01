@@ -263,6 +263,8 @@ app.use('/api/favorites', require('./routes/favorites'));
 app.use('/api/transcode', require('./routes/transcode'));
 app.use('/api/timeshift', require('./routes/timeshift'));
 app.use('/api/archive', require('./routes/archive'));
+// Read-only BurstSync discovery. Admission remains unmounted until release gates pass.
+app.use('/api/burstsync', require('./routes/burstSyncStatus'));
 app.use('/api/recordings', require('./routes/recordings'));
 app.use('/api/diagnostics', require('./routes/diagnostics'));
 app.use('/api/remux', require('./routes/remux'));

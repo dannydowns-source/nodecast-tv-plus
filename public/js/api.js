@@ -49,6 +49,9 @@ const API = {
         return result;
     },
 
+    // Read-only availability; not an admission or connection request.
+    burstSync: { status: () => API.request('GET', '/burstsync/status', null, { redirectOnUnauthorized: false }) },
+
     // Sources
     sources: {
         isVisibleIn: (source, section) => source?.contentVisibility?.[section] !== false,

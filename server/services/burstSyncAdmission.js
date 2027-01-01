@@ -168,7 +168,14 @@ class BurstSyncAdmission {
             }
             c.store=await BurstSyncStore.create(storeConfig);
             c.session=new BurstSyncSession({guard:this.#guard,admissionToken:token,adapter:makeAdapter(c.store),
-                evidence:result.evidence,channelKeys:pair.channelKeys,initialPlayheadMs,now,monotonic:this.#monotonic});
+                evidence:result.evidence,channelKeys:pair.channelKeys,initialPlayheadMs,now,monotonic:this.#monotonic,
+                wallClock:this.#clock,renewContract:async request=>{
+                    if(!await stillAuthorized(request))return null;
+                    const contract=await provider.inspectAccount(request);
+                    if(!contract||!Array.isArray(contract.channelKeys)||contract.channelKeys.length!==2||
+                        !pair.channelKeys.every(key=>contract.channelKeys.includes(key)))return null;
+                    return contract;
+                }});
             c.playback=await BurstSyncPlayback.create({session:c.session,store:c.store,targetDurationSeconds});
             const runner=new BurstSyncRunner({playback:c.playback,clock:this.#clock});
             const record=this.#recording?async({channelKey,positionMs,durationMs})=>{

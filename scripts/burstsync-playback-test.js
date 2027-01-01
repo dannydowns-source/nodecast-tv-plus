@@ -16,12 +16,12 @@ function evidence(now=NOW){return {authorized:true,replayAuthorized:true,account
     observations:[A,B].flatMap(channelKey=>Array.from({length:3},(_,i)=>({
         channelKey,at:now-i*1000,startMs:now-60000+i*12000,endMs:now-48000+i*12000,mediaMs:12000,elapsedMs:3000,exactRangeConfirmed:true,releaseConfirmed:true
     })))};}
-async function fixture(t,override={}){
+async function fixture(t,override={},sessionOptions={}){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-controller-'));
     const store=await BurstSyncStore.create({root,channelKeys:[A,B],probe:()=>true});
     const guard=new ConnectionGuard();
     let active=0,peak=0;
-    const session=new BurstSyncSession({guard,evidence:evidence(),channelKeys:[A,B],initialPlayheadMs:START,now:NOW,
+    const session=new BurstSyncSession({guard,evidence:evidence(),channelKeys:[A,B],initialPlayheadMs:START,now:NOW,...sessionOptions,
         adapter:{stillAuthorized:()=>true,async capture(r){
             active++;peak=Math.max(peak,active);let receipts=[];
             for(let at=r.startMs;at<r.endMs;at+=4000)receipts.push(await store.commitSegment({
@@ -210,4 +210,40 @@ test('local clip admission is owner-scoped, single-flight and stop awaits accept
     assert.equal((await stop).canResumeSingle,true);assert.equal(cleaned,true);
     assert.equal((await media.stop(7,id)).canResumeSingle,true);
     assert.throws(()=>media.stop(8,id),{statusCode:404});
+});
+
+test('extended virtual dual playback renews trusted capability from actual bounded disk receipts with one upstream slot', {timeout:240000},async t=>{
+    const hours=Number(process.env.BURSTSYNC_EXTENDED_VIRTUAL_HOURS||2);
+    assert.ok(hours>=0.5&&hours<=24);
+    let renewals=0;
+    const {playback:p,session,store,peak}=await fixture(t,{},{
+        renewContract:async()=>{renewals++;return {...evidence(),channelKeys:[A,B]};}
+    });
+    const originalExpiry=session.report().evidenceExpiresAt;
+    await prefill(p);await p.start([A,B]);
+    let position=START;
+    for(let i=1;i<=hours*1800;i++){
+        position+=2000;
+        await p.observePositions([{channelKey:A,positionMs:position},{channelKey:B,positionMs:position}]);
+        const r=await p.tick(NOW+10000+i*2000);
+        assert.equal(r.state,'playing',JSON.stringify({i,r}));
+        assert.ok(r.tiles.every(x=>x.positionMs===position&&x.bufferedMs>=8000));
+    }
+    assert.ok(renewals>=Math.floor(hours*4));assert.ok(session.report().evidenceExpiresAt>originalExpiry+hours*3600000-900000);
+    assert.equal(peak(),1);assert.ok(store.stats().segments<40);
+    assert.equal((await p.stop()).canResumeSingle,true);
+});
+test('a changed provider contract at renewal stops without continuing on stale evidence', {timeout:15000},async t=>{
+    let renewals=0;
+    const {playback:p,peak}=await fixture(t,{},{
+        renewContract:async()=>{renewals++;return {...evidence(),channelKeys:[A,B],externalConnections:1};}
+    });
+    await prefill(p);await p.start([A,B]);let position=START,r;
+    for(let i=1;i<=400;i++){
+        position+=2000;await p.observePositions([{channelKey:A,positionMs:position},{channelKey:B,positionMs:position}]);
+        r=await p.tick(NOW+10000+i*2000);
+        if(r.state!=='playing')break;
+    }
+    assert.equal(renewals,1);assert.equal(r.state,'stopped');assert.equal(r.reason,'capability_changed');
+    assert.equal(r.canResumeSingle,true);assert.equal(peak(),1);
 });

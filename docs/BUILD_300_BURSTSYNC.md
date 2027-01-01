@@ -373,3 +373,54 @@ remux, application binding visibility/revision checks, owner-only clip
 admission and stop/record races. The staged Chromium CI test additionally
 exercises layout save/restore, local clip export and JWT security-epoch
 isolation. No real IPTV provider is supported by this staging checkpoint.
+
+### Provider ownership audit, production discovery and long-session renewal
+
+The production application now exposes authenticated, same-origin,
+read-only `GET /api/burstsync/status`. It reports unsupported/single mode
+because no real provider has met the admission contract. Ordinary multiview
+keeps its existing admission and player lifecycle; it displays the unavailable
+status only after a single-connection denial. No production admission,
+capture, or recovery endpoint is mounted. There is no environment option
+that can override this gate.
+
+Additional source-facing network requests now acquire the shared ordinary
+transport lease, including archive conversion, Xtream API calls, M3U
+downloads/estimates, EPG downloads and configured-source image requests.
+Non-success responses and early parser cleanup cancel owned input.
+The audited ordinary media transport is non-pooled and holds the lease until
+its socket actually closes. A verified synthetic HTTP fixture confirms
+archive, M3U and API paths open zero sockets while the admission barrier is
+held; a non-success body is cancelled and the ordinary lease is released.
+
+| Ownership area | Current state |
+|---|---|
+| Server stream proxy, provider archive, FFmpeg checkpoint | Shared transport guard; regression tested |
+| Source metadata, playlist/EPG import, provider image proxy | Shared transport guard; full app regression required |
+| Browser direct HLS/native streams and existing direct multiview | Not server-owned; prevent these in a future verified BurstSync operating mode |
+| Android native/external clients, provider-side session accounting | Must be positively attested by a supported provider integration |
+| Plugins, multiple application processes and host-level ownership | Still require production inventory/enforcement |
+| Crash marker | Real child-process termination tested on Linux; Windows CI runs the same test; physical power-loss durability pending |
+
+Capability evidence is no longer limited to the initial fifteen-minute
+window. The active session collects independently validated exact prefixes
+from its *ordinary serialized replay captures*, assembles strictly contiguous
+non-overlapping 12-second samples, bounds the sample history, and requires
+three fresh samples for each tile before it requests a fresh trusted provider
+contract. Every validated capture contributes its actual measured elapsed
+time including closure and validation; missing suffixes do not count. Renewal
+must reconfirm account identity, both channels, no extra connections, exact
+replay, unchanged retention and availability delay, and adequate throughput.
+It cannot improve the admitted capture rate or continue past an expired
+contract. Changed/denied proof stops safely. Renewal uses no extra
+measurement stream. A two-hour virtual playback regression uses real
+bounded disk receipts, and CI additionally runs the same test for 24 virtual
+hours. These are accelerated simulations with synthetic provider data, not
+a real-time 24-hour run or real provider/device acceptance.
+
+Remaining release blockers: complete end-to-end server/client media ownership
+(including direct paths), provider-specific independent proof and trusted
+release inspection, real shared recording reservation, real provider and
+physical Windows/Android testing, final licensing gate and packaging. A
+single-connection provider with ordinary real-time streams only cannot
+supply two continuous real-time programmes, and the app must not claim otherwise.

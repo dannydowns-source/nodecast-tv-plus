@@ -275,8 +275,9 @@ function getCurrentAndUpcoming(programmes, channelId, count = 5) {
  * Fetch and parse XMLTV from URL
  */
 async function fetchAndParse(url) {
-    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url] });
+    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url], ordinaryMedia: true });
     if (!response.ok) {
+        await response.body?.cancel?.();
         throw new Error(`Failed to fetch EPG: ${response.status} ${response.statusText}`);
     }
 
@@ -306,14 +307,15 @@ async function fetchAndParse(url) {
     if (isGzipped) {
         const gunzip = zlib.createGunzip();
         stream.pipe(gunzip);
-        return parse(gunzip);
+        try { return await parse(gunzip); }
+        finally { gunzip.destroy(); await response.body?.cancel?.(); }
     }
 
     // In the previous version we read magic bytes. 
     // To support that with streams we'd need a peek stream.
     // For now let's trust the transparent decompression of fetch or the URL.
 
-    return parse(stream);
+    try { return await parse(stream); } finally { await response.body?.cancel?.(); }
 }
 
 /**
@@ -325,8 +327,9 @@ async function fetchAndParse(url) {
  * @yields {{ channels: Array|null, programmes: Array, isLast: boolean }}
  */
 async function* fetchAndParseStreaming(url, batchSize = 1000) {
-    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url] });
+    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url], ordinaryMedia: true });
     if (!response.ok) {
+        await response.body?.cancel?.();
         throw new Error(`Failed to fetch EPG: ${response.status} ${response.statusText}`);
     }
 
@@ -348,7 +351,8 @@ async function* fetchAndParseStreaming(url, batchSize = 1000) {
     }
 
     // Use async iterator pattern with SAX
-    yield* parseStreaming(stream, batchSize);
+    try { yield* parseStreaming(stream, batchSize); }
+    finally { stream.destroy(); await response.body?.cancel?.(); }
 }
 
 /**

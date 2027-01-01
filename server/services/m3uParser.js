@@ -193,8 +193,9 @@ async function parse(input) {
  * @returns {Promise<{ channels: Array, groups: Array }>}
  */
 async function fetchAndParse(url) {
-    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url] });
+    const response = await fetchWithPolicy(url, {}, { allowPrivateHosts: [url], ordinaryMedia: true });
     if (!response.ok) {
+        await response.body?.cancel?.();
         throw new Error(`Failed to fetch M3U: ${response.status} ${response.statusText}`);
     }
 
@@ -210,7 +211,7 @@ async function fetchAndParse(url) {
         stream = Readable.from([]);
     }
 
-    return parse(stream);
+    try { return await parse(stream); } finally { await response.body?.cancel?.(); }
 }
 
 /**
@@ -294,8 +295,9 @@ async function* parseStreaming(input, batchSize = 500) {
  */
 async function* fetchAndParseStreaming(url, batchSize = 500, progress) {
     progress?.check();
-    const response = await fetchWithPolicy(url, { signal: progress?.signal, onProgress: progress?.touch }, { allowPrivateHosts: [url] });
+    const response = await fetchWithPolicy(url, { signal: progress?.signal, onProgress: progress?.touch }, { allowPrivateHosts: [url], ordinaryMedia: true });
     if (!response.ok) {
+        await response.body?.cancel?.();
         throw new Error(`Failed to fetch M3U: ${response.status} ${response.statusText}`);
     }
 
@@ -309,7 +311,8 @@ async function* fetchAndParseStreaming(url, batchSize = 500, progress) {
     }
 
     if (!progress) {
-        yield* parseStreaming(stream, batchSize);
+        try { yield* parseStreaming(stream, batchSize); }
+        finally { stream.destroy(); await response.body?.cancel?.(); }
         return;
     }
     const original = stream;
@@ -329,6 +332,7 @@ async function* fetchAndParseStreaming(url, batchSize = 500, progress) {
         progress.signal.removeEventListener('abort', abort);
         observed.destroy();
         original.destroy();
+        await response.body?.cancel?.();
     }
 }
 
@@ -343,9 +347,10 @@ async function countEntries(url) {
         headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
-    }, { allowPrivateHosts: [url] });
+    }, { allowPrivateHosts: [url], ordinaryMedia: true });
 
     if (!response.ok) {
+        await response.body?.cancel?.();
         throw new Error(`Failed to fetch playlist: ${response.status}`);
     }
 
