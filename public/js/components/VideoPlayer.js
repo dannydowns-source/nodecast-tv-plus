@@ -634,8 +634,10 @@ class VideoPlayer {
         // Explicit programme information in the expanded player tools.
         document.getElementById('player-programme-info')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (this.nowPlaying.classList.contains('hidden')) this.showNowPlayingOverlay();
-            else this.hideNowPlayingOverlay();
+            if (this.nowPlaying.classList.contains('hidden')) {
+                this.controlsOverlay.playerChromeCollapse?.();
+                this.showNowPlayingOverlay();
+            } else this.hideNowPlayingOverlay();
         });
 
         // Fullscreen

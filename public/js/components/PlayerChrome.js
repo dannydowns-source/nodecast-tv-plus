@@ -54,7 +54,9 @@
                 const top = Math.max(0, header.getBoundingClientRect().bottom - rect.top + 4);
                 const bottom = footer.getBoundingClientRect().top - rect.top - 6;
                 container.style.setProperty('--player-info-top', top + 'px');
-                container.style.setProperty('--player-info-height', Math.max(0, bottom - top) + 'px');
+                const space = Math.max(0, bottom - top);
+                container.style.setProperty('--player-info-height', space + 'px');
+                container.classList.toggle('player-info-no-space', space < 32);
             }
             if (header && footer && typeof ResizeObserver !== 'undefined') {
                 const observer = new ResizeObserver(measure);

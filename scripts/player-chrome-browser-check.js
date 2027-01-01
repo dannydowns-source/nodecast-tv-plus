@@ -112,9 +112,13 @@ async function run() {
         const separated=await page.evaluate(()=>{
             const info=document.getElementById('now-playing').getBoundingClientRect();
             const footer=document.querySelector('#player-controls-overlay .watch-bottom-bar').getBoundingClientRect();
-            return info.bottom<=footer.top+1;
+            return {fits: info.height===0 || info.bottom<=footer.top+1, info:info.toJSON(), footer:footer.toJSON(), space:getComputedStyle(document.getElementById('video-container')).getPropertyValue('--player-info-height')};
         });
-        assert.equal(separated,true,'Programme card obscures playback controls');
+        assert.equal(separated.fits,true,'Programme card obscures playback controls: '+JSON.stringify(separated));
+        await page.locator('#player-tools-toggle').click();
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        const collapsedInfo=await page.locator('#now-playing').evaluate(el=>({height:el.getBoundingClientRect().height,bottom:el.getBoundingClientRect().bottom,footer:document.querySelector('#player-controls-overlay .watch-bottom-bar').getBoundingClientRect().top}));
+        assert.ok(collapsedInfo.height>0&&collapsedInfo.bottom<=collapsedInfo.footer+1,'Programme details must fit after tools collapse: '+JSON.stringify(collapsedInfo));
         await page.evaluate(()=>{document.getElementById('now-playing').classList.add('hidden');activate('watch')});
         assert.equal(await visible('watch-os-search'),false);
         await page.locator('#watch-tools-toggle').click();
