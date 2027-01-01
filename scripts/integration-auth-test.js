@@ -28,8 +28,8 @@ test('Trakt activation link is unavailable until a code exists and code survives
  await elements.connect.onclick();assert.equal(elements.activate.hidden,false);assert.match(elements.code.textContent,/ABCD1234/);assert.equal(elements.activate.href,'https://trakt.tv/activate');
  await elements.poll.onclick();assert.match(elements.code.textContent,/ABCD1234/);assert.match(status.textContent,/Waiting/i);
 });
-test('Trakt public app setup and browser PKCE display do not require a secret',async()=>{
- const ids=['connect','pkce','disconnect','poll','sync','activate','code','client-id','client-secret','redirect-uri','configure','config','config-status'];
+test('Trakt standard setup sends only Client ID and retains preconfigured browser PKCE',async()=>{
+ const ids=['connect','pkce','disconnect','poll','sync','activate','code','client-id','configure','config','config-status'];
  let saved,selected,connected=false;
  const {page,elements,status}=ui('trakt',ids,async(method,endpoint,body)=>{
   if(endpoint.endsWith('/configuration')){saved=body;return {};}
@@ -38,8 +38,9 @@ test('Trakt public app setup and browser PKCE display do not require a secret',a
   return {configured:true,pkceAvailable:true,connected};
  });
  await page.loadTraktSettings();assert.equal(elements.pkce.disabled,false);
- elements['client-id'].value='public-app';elements['redirect-uri'].value='https://tv.example/api/trakt/callback';
- await elements.configure.onclick();assert.deepEqual(JSON.parse(JSON.stringify(saved)),{clientId:'public-app',clientSecret:'',redirectUri:'https://tv.example/api/trakt/callback'});
+ const markup=fs.readFileSync('public/index.html','utf8');assert.doesNotMatch(markup,/id="trakt-(client-secret|redirect-uri)"/);
+ elements['client-id'].value='public-app';
+ await elements.configure.onclick();assert.deepEqual(JSON.parse(JSON.stringify(saved)),{clientId:'public-app'});
  await elements.pkce.onclick();assert.equal(selected,'pkce');assert.equal(elements.activate.href,'https://auth.trakt.tv/oauth/authorize?state=public');assert.match(elements.code.textContent,/browser/i);
  await elements.poll.onclick();assert.equal(status.textContent,'Connected');assert.equal(elements.activate.hidden,true);
 });
@@ -50,7 +51,8 @@ test('Application configuration is persistent, generates independent encryption 
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'integration-config-'));
  try{
   const osConfig=createConfig('opensubtitles',{directory,env:{}}),trConfig=createConfig('trakt',{directory,env:{}});
-  osConfig.save({apiKey:'subtitle-key'});trConfig.save({clientId:'client-id',clientSecret:'client-secret'});
+  osConfig.save({apiKey:'subtitle-key'});trConfig.save({clientId:'client-id',clientSecret:'client-secret',redirectUri:'https://tv.example/api/trakt/callback'});
+  const prior=trConfig.get();trConfig.save({clientId:'client-id'});assert.deepEqual(trConfig.get(),prior);
   const key=osConfig.get().secret;assert.ok(key.length>=32);assert.notEqual(key,trConfig.get().secret);
   osConfig.save({apiKey:'replacement'});assert.equal(osConfig.get().secret,key);
   assert.equal(createConfig('opensubtitles',{directory,env:{}}).get().apiKey,'replacement');
@@ -88,3 +90,4 @@ test('Configuration endpoints require admin and authenticated route middleware',
  }
 });
 (async()=>{let failed=0;for(const [name,fn] of tests){try{await fn();console.log('PASS',name);}catch(e){failed++;console.error('FAIL',name,e.message);}}if(failed)process.exitCode=1;})()
+

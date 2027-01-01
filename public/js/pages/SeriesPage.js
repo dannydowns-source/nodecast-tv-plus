@@ -607,7 +607,7 @@ class SeriesPage {
             group.querySelector('.season-watched-count').textContent=' · '+count+'/'+rows.length+' watched';
             total+=rows.length;watched+=count;
         });
-        const summary=this.detailsPanel.querySelector('#series-progress-summary');if(summary)summary.textContent=total?watched+' of '+total+' episodes watched':'';
+        const summary=this.detailsPanel?.querySelector('#series-progress-summary');if(summary)summary.textContent=total?watched+' of '+total+' episodes watched':'';
         this.refreshResume?.();
     }
     async playEpisode(episodeEl) {

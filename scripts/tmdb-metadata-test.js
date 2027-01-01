@@ -175,10 +175,14 @@ async function testSeasonWatchCounters(){
  const label={textContent:''};
  p.seasonsContainer={querySelectorAll:()=>[{dataset:{season:'1'},querySelectorAll:()=>rows,querySelector:()=>label}]};
  p.watchProgress=new Map([[WatchProgress.key(1,'episode',1),{progress:95,duration:100}],[WatchProgress.key(1,'episode',2),{progress:40,duration:100}],[WatchProgress.key(2,'episode',3),{data:{manualWatched:true}}]]);
+ // Season counts must work even when the optional details summary is absent.
  p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');
+ const summary={textContent:''};p.detailsPanel={querySelector:selector=>{assert.equal(selector,'#series-progress-summary');return summary;}};
+ p.updateSeasonWatchedCounts();assert.equal(summary.textContent,'1 of 3 episodes watched');
  p.watchProgress.set(WatchProgress.key(1,'episode',2),{data:{manualWatched:true}});
- p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 2/3 watched');
+ p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 2/3 watched');assert.equal(summary.textContent,'2 of 3 episodes watched');
  p.watchProgress.delete(WatchProgress.key(1,'episode',1));
- p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');
+ p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');assert.equal(summary.textContent,'1 of 3 episodes watched');
+ p.detailsPanel={querySelector:()=>null};p.updateSeasonWatchedCounts();assert.equal(label.textContent,' · 1/3 watched');
 }
 testSeasonWatchCounters().catch(error=>{console.error(error);process.exitCode=1;});
