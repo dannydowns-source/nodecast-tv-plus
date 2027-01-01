@@ -67,7 +67,10 @@ function handle(e,doc=document){
  const visible=el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&el.tabIndex>=0&&!el.closest('[inert],[aria-hidden="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
  const nodes=Array.from(scope.querySelectorAll(selector)).filter(visible);
  if(!nodes.length)return;
- if(!nodes.includes(current)){
+ // A home arrow can become unavailable while retaining focus at a row
+ // boundary. Keep it as a directional origin, not a selectable destination.
+ const homeBoundary=current?.matches?.('#page-home .scroll-arrow[aria-disabled="true"]')&&current.getClientRects().length;
+ if(!nodes.includes(current)&&!homeBoundary){
   if(scope===doc&&!dialog&&doc.getElementById('page-watch')?.classList.contains('active'))return;
   nodes[0].focus();e.preventDefault();return;
  }
@@ -97,3 +100,4 @@ if(typeof document!=='undefined'){
  };
 }
 })();
+

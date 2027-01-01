@@ -1,0 +1,94 @@
+name: Build 296.3 UI refinement staging validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-3-ui-refinement-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Targeted recording and shared-capture startup and handoff
+        run: |
+          node scripts/smartrecord-buffer-test.js
+          node scripts/shared-dvr-recorder-test.js
+          node scripts/native-smartrecord-test.js
+          node scripts/recording-playback-test.js
+          node scripts/recording-scheduler-test.js
+          node scripts/recording-scheduler-route-test.js
+          node scripts/timeshift-controls-test.js
+          node scripts/timeshift-player-auto-test.js
+          node --test scripts/media-release-gate-test.js
+      - run: node scripts/home-refinement-test.js
+      - run: npm test
+      - name: Existing guide and player browser regressions
+        run: |
+          npx playwright install --with-deps chromium
+          node scripts/home-refinement-browser-check.js
+          node scripts/player-chrome-browser-check.js
+          node scripts/recording-playback-browser-check.js
+          npx playwright test tests/e2e/tv-guide-playback.spec.js tests/e2e/premium-guide-layout.spec.js --project=chromium
+  windows-controlled-media:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev --omit=optional
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          github-token: ${{ github.token }}
+          run-id: 53084698086
+          path: candidate-media
+      - name: Test exact approved media pair without republishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $pin=Get-Content -Raw scripts/media-distribution.json | ConvertFrom-Json
+          $approvals=(Get-Content -Raw scripts/media-release-approvals.json | ConvertFrom-Json).approvals
+          $media=(Resolve-Path candidate-media).Path
+          foreach($kind in @('ffmpeg','ffprobe')){
+            $record=@($approvals | Where-Object {$_.kind -eq $kind -and $_.pairId -eq $pin.pairId -and $_.platform -eq 'win32-x64'})
+            if($record.Count -ne 1){throw "Missing exact approved $kind"}
+            if((Get-FileHash -Algorithm SHA256 (Join-Path $media ($kind+'.exe'))).Hash.ToLowerInvariant() -ne $record[0].sha256){throw "Unapproved $kind"}
+          }
+          $env:PATH=$media+';'+$env:PATH
+          foreach($kind in @('ffmpeg','ffprobe')){
+            $exe=(Get-Command ($kind+'.exe') -CommandType Application | Select-Object -First 1).Source
+            if($exe -ne (Join-Path $media ($kind+'.exe'))){throw "Unexpected media tool: $exe"}
+          }
+          node scripts/smartrecord-buffer-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/shared-dvr-recorder-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/native-smartrecord-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-playback-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-scheduler-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/recording-scheduler-route-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/timeshift-native-ffmpeg-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/timeshift-ffmpeg-integration-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+
+
+
+
+
+

@@ -1,0 +1,29 @@
+/* Scoped Build 296.3 home layout; use the active application theme. */
+#home-content .home-toolbar[hidden] { display:none; }
+#home-content .dashboard-section {
+    margin-bottom:1.3rem;
+    padding-bottom:1.1rem;
+    border-bottom:1px solid var(--color-border, #64748b);
+}
+#home-content .home-section-header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+#home-content .home-section-header h2 { margin:0; min-width:0; }
+#home-content .home-section-actions { display:flex; margin-left:auto; align-items:center; gap:8px; flex-wrap:wrap; }
+#home-content .scroll-arrow {
+    display:inline-flex; position:static; transform:none;
+    align-items:center; justify-content:center;
+    width:40px; height:40px; padding:0; border-radius:8px;
+    border:1px solid var(--color-border, #64748b);
+    background:var(--color-surface,#263241);
+    color:var(--color-text-bright,#fff);
+}
+#home-content .scroll-arrow:hover:not([aria-disabled="true"]) { transform:none; border-color:var(--color-accent,#68b5ff); }
+#home-content .scroll-arrow[aria-disabled="true"] { opacity:.42; cursor:default; }
+#home-content .scroll-arrow:focus-visible { outline:3px solid var(--color-accent,#68b5ff); outline-offset:2px; }
+#home-content .horizontal-scroll { scrollbar-width:none; padding:4px 4px 8px; }
+#home-content .horizontal-scroll::-webkit-scrollbar { display:none; height:0; }
+#home-content .horizontal-scroll .channel-tile { scroll-snap-align:start; }
+@media(max-width:480px) {
+    #home-content .home-section-header h2 { font-size:1.2rem; }
+    #home-content .home-section-actions { gap:6px; }
+    #home-content .scroll-arrow { width:36px; height:36px; }
+}

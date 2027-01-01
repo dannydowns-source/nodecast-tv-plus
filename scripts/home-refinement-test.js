@@ -1,0 +1,27 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const sandbox={window:{matchMedia:()=>({matches:true})}};
+vm.runInNewContext(fs.readFileSync(path.join(root,'public/js/pages/HomePage.js'),'utf8'),sandbox);
+const home=new sandbox.window.HomePage({});
+const markup=home.renderSection('continue','Continue Watching','history','Loading','history-section');
+assert.match(markup,/aria-labelledby="history-heading"/);
+assert.equal((markup.match(/aria-controls="history"/g)||[]).length,2);
+function element(){const attributes=new Map(),listeners=new Map();return {listeners,setAttribute:(k,v)=>attributes.set(k,v),getAttribute:k=>attributes.get(k),addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:(k,v)=>{if(listeners.get(k)===v)listeners.delete(k);},emit:(k,e)=>listeners.get(k)?.(e)};}
+const left=element(),right=element(),list=Object.assign(element(),{scrollLeft:0,scrollWidth:1500,clientWidth:400,scrollTo(o){assert.equal(o.behavior,'auto');this.scrollLeft=o.left;this.emit('scroll');}});
+const section={hidden:false,querySelector:k=>({'.horizontal-scroll':list,'.scroll-left':left,'.scroll-right':right}[k])};
+home.container={querySelectorAll:()=>[section]};
+home.initScrollArrows();
+assert.equal(left.getAttribute('aria-disabled'),'true');assert.equal(right.getAttribute('aria-disabled'),'false');
+left.emit('click');assert.equal(list.scrollLeft,0);
+right.emit('click');assert.equal(list.scrollLeft,340);assert.equal(left.getAttribute('aria-disabled'),'false');
+for(let i=0;i<10;i++)right.emit('click');assert.equal(list.scrollLeft,1100);assert.equal(right.getAttribute('aria-disabled'),'true');
+left.emit('click');assert.equal(list.scrollLeft,760);
+let prevented=false;list.emit('wheel',{shiftKey:true,deltaY:-100,deltaX:0,deltaMode:0,preventDefault(){prevented=true;}});assert(prevented);assert.equal(list.scrollLeft,660);
+list.scrollLeft=0;list.scrollWidth=400;home.updateScrollArrows();assert.equal(right.getAttribute('aria-disabled'),'true');
+list.scrollWidth=1500;section.hidden=true;home.updateScrollArrows();assert.equal(right.getAttribute('aria-disabled'),'true');
+home.disposeScrollArrows();assert.equal(list.listeners.size+left.listeners.size+right.listeners.size,0);assert.equal(section._updateArrows,undefined);
+console.log('Home refinement navigation, bounds, wheel and cleanup passed');

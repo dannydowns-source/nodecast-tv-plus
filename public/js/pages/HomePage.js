@@ -8,6 +8,7 @@ class HomePage {
         this.container = null; // Will be set in renderLayout
         this.generation=0;
         this.favoriteChannelsByKey = new Map();
+        this.scrollCleanup=[];
     }
 
     async init() {
@@ -21,6 +22,7 @@ class HomePage {
 
     hide() {
         this.generation++;
+        this.disposeScrollArrows();
         if(this.container)this.container.innerHTML='';
         this.favoriteChannelsByKey.clear();
     }
@@ -29,76 +31,20 @@ class HomePage {
         const pageHome = document.getElementById('page-home');
         if (!pageHome) return;
 
+        this.disposeScrollArrows();
         this.generation++;
+        const rows=[
+            ['continue','Continue Watching','continue-watching-list','Loading history…','continue-watching-section'],
+            ['favorites','Favourite channels','favorite-channels-list','Loading favourites…','favorite-channels-section'],
+            ['recommendedMovies','Recommended Movies','recommended-movies-list','Finding recommendations…'],
+            ['recommendedSeries','Recommended Series','recommended-series-list','Finding recommendations…'],
+            ['recentMovies','Recently Added Movies','recent-movies-list','Loading recently added…'],
+            ['recentSeries','Recently Added Series','recent-series-list','Loading recently added…']
+        ];
         pageHome.innerHTML = `
             <div class="dashboard-content" id="home-content">
-                <div class="home-toolbar"><button type="button" class="btn btn-secondary" id="customize-home">Customize home</button></div>
-
-                <section class="dashboard-section" id="continue-watching-section" data-home-section="continue">
-                    <div class="section-header">
-                        <h2>Continue Watching</h2>
-                    </div>
-                    <div class="scroll-wrapper">
-                        <button class="scroll-arrow scroll-left" aria-label="Scroll left">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
-                        </button>
-                        <div class="horizontal-scroll" id="continue-watching-list">
-                            <div class="loading-state">
-                                <div class="loading"></div>
-                                <span>Loading history...</span>
-                            </div>
-                        </div>
-                        <button class="scroll-arrow scroll-right" aria-label="Scroll right">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
-                        </button>
-                    </div>
-                </section>
-
-                <section class="dashboard-section" id="favorite-channels-section" data-home-section="favorites">
-                    <div class="section-header"><h2>Favourite channels</h2></div>
-                    <div class="horizontal-scroll" id="favorite-channels-list"><p class="hint">Loading favourites…</p></div>
-                </section>
-                <section class="dashboard-section" data-home-section="recommendedMovies"><div class="section-header"><h2>Recommended Movies</h2></div><div class="horizontal-scroll" id="recommended-movies-list"></div></section>
-                <section class="dashboard-section" data-home-section="recommendedSeries"><div class="section-header"><h2>Recommended Series</h2></div><div class="horizontal-scroll" id="recommended-series-list"></div></section>
-                <section class="dashboard-section" data-home-section="recentMovies">
-                    <div class="section-header">
-                        <h2>Recently Added Movies</h2>
-                    </div>
-                    <div class="scroll-wrapper">
-                        <button class="scroll-arrow scroll-left" aria-label="Scroll left">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
-                        </button>
-                        <div class="horizontal-scroll" id="recent-movies-list">
-                            <div class="loading-state">
-                                <div class="loading"></div>
-                                <span>Loading recently added...</span>
-                            </div>
-                        </div>
-                        <button class="scroll-arrow scroll-right" aria-label="Scroll right">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
-                        </button>
-                    </div>
-                </section>
-
-                <section class="dashboard-section" data-home-section="recentSeries">
-                    <div class="section-header">
-                        <h2>Recently Added Series</h2>
-                    </div>
-                    <div class="scroll-wrapper">
-                        <button class="scroll-arrow scroll-left" aria-label="Scroll left">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
-                        </button>
-                        <div class="horizontal-scroll" id="recent-series-list">
-                            <div class="loading-state">
-                                <div class="loading"></div>
-                                <span>Loading recently added...</span>
-                            </div>
-                        </div>
-                        <button class="scroll-arrow scroll-right" aria-label="Scroll right">
-                            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
-                        </button>
-                    </div>
-                </section>
+                <div class="home-toolbar" hidden><button type="button" class="btn btn-secondary" id="customize-home">Customize Home</button></div>
+                ${rows.map(row=>this.renderSection(...row)).join('')}
             </div>
         `;
         this.container = document.getElementById('home-content');
@@ -108,6 +54,14 @@ class HomePage {
         for(const [id,tab] of [['favorites','live'],['recommendedMovies','movies'],['recentMovies','movies'],['recommendedSeries','series'],['recentSeries','series']]){
             if(visibility[tab]===false){const section=this.container.querySelector('[data-home-section="'+id+'"]');if(section)section.hidden=true;}
         }
+        // Customization must remain available even when Continue Watching
+        // is hidden or moved in the personalized home layout.
+        const preferred=this.container.querySelector('[data-home-section="continue"]:not([hidden])')||
+            this.container.querySelector('[data-home-section]:not([hidden])');
+        const toolbar=this.container.querySelector('.home-toolbar');
+        const customize=this.container.querySelector('#customize-home');
+        if(preferred)preferred.querySelector('.home-section-actions').append(customize);
+        else toolbar.hidden=false;
         if(!this.container.querySelector('[data-home-section]:not([hidden])')){const message=document.createElement('p');message.className='hint';message.textContent='Choose a home section linked to a visible navigation page.';this.container.append(message);}
         this.container.querySelector('#customize-home').onclick=()=>{
             this.app.navigateTo('settings');this.app.pages.settings?.switchTab('preferences');
@@ -117,50 +71,75 @@ class HomePage {
         this.initScrollArrows();
     }
 
+    renderSection(key,title,listId,loading,sectionId=''){
+        // All values are fixed, trusted layout descriptors above.
+        return `<section class="dashboard-section" ${sectionId?'id="'+sectionId+'"':''} data-home-section="${key}" aria-labelledby="${listId}-heading">
+            <div class="section-header home-section-header">
+                <h2 id="${listId}-heading">${title}</h2>
+                <div class="home-section-actions">
+                    <button type="button" class="scroll-arrow scroll-left" aria-controls="${listId}" aria-label="Scroll ${title} left" aria-disabled="true">
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+                    </button>
+                    <button type="button" class="scroll-arrow scroll-right" aria-controls="${listId}" aria-label="Scroll ${title} right" aria-disabled="true">
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="scroll-wrapper"><div class="horizontal-scroll" id="${listId}"><p class="hint">${loading}</p></div></div>
+        </section>`;
+    }
+
+    disposeScrollArrows(){
+        for(const dispose of this.scrollCleanup||[])dispose();
+        this.scrollCleanup=[];
+    }
+
     initScrollArrows() {
-        this.container.querySelectorAll('.scroll-wrapper').forEach(wrapper => {
-            const scrollContainer = wrapper.querySelector('.horizontal-scroll');
-            const leftBtn = wrapper.querySelector('.scroll-left');
-            const rightBtn = wrapper.querySelector('.scroll-right');
-
-            if (!scrollContainer || !leftBtn || !rightBtn) return;
-
-            const scrollAmount = 300; // pixels to scroll per click
-
-            leftBtn.addEventListener('click', () => {
-                scrollContainer.scrollBy({ left: -scrollAmount, behavior: 'smooth' });
-            });
-
-            rightBtn.addEventListener('click', () => {
-                scrollContainer.scrollBy({ left: scrollAmount, behavior: 'smooth' });
-            });
-
-            // Update arrow visibility based on scroll position
-            const updateArrows = () => {
-                const { scrollLeft, scrollWidth, clientWidth } = scrollContainer;
-                leftBtn.classList.toggle('hidden', scrollLeft <= 0);
-                rightBtn.classList.toggle('hidden', scrollLeft + clientWidth >= scrollWidth - 5);
+        this.container.querySelectorAll('[data-home-section]').forEach(section => {
+            const list=section.querySelector('.horizontal-scroll');
+            const left=section.querySelector('.scroll-left'),right=section.querySelector('.scroll-right');
+            if(!list||!left||!right)return;
+            const max=()=>Math.max(0,list.scrollWidth-list.clientWidth);
+            const sync=()=>{
+                const unavailable=section.hidden||list.clientWidth===0;
+                left.setAttribute('aria-disabled',String(unavailable||list.scrollLeft<=2));
+                right.setAttribute('aria-disabled',String(unavailable||list.scrollLeft>=max()-2));
             };
-
-            // Store reference for later updates
-            wrapper._updateArrows = updateArrows;
-
-            scrollContainer.addEventListener('scroll', updateArrows);
-            // Initial check after content loads
-            setTimeout(updateArrows, 100);
+            const move=direction=>{
+                if((direction<0?left:right).getAttribute('aria-disabled')==='true')return;
+                const target=Math.max(0,Math.min(max(),list.scrollLeft+direction*Math.max(100,list.clientWidth*.85)));
+                const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                list.scrollTo({left:target,behavior:reduced?'auto':'smooth'});
+            };
+            const previous=()=>move(-1),next=()=>move(1);
+            left.addEventListener('click',previous);right.addEventListener('click',next);
+            list.addEventListener('scroll',sync,{passive:true});
+            // Native touch, trackpad and horizontal wheel scrolling remain
+            // available. Shift + a vertical mouse wheel also scrolls the row.
+            const wheel=event=>{
+                if(!event.shiftKey||event.deltaX||!event.deltaY||max()<=0)return;
+                const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?list.clientWidth:1);
+                const target=Math.max(0,Math.min(max(),list.scrollLeft+delta));
+                if(Math.abs(target-list.scrollLeft)>0){event.preventDefault();list.scrollLeft=target;}
+            };
+            list.addEventListener('wheel',wheel,{passive:false});
+            const resize=typeof ResizeObserver==='function'?new ResizeObserver(sync):null;
+            resize?.observe(list);
+            const mutation=typeof MutationObserver==='function'?new MutationObserver(sync):null;
+            mutation?.observe(list,{childList:true,subtree:true});
+            section._updateArrows=sync;
+            this.scrollCleanup.push(()=>{
+                resize?.disconnect();mutation?.disconnect();
+                left.removeEventListener('click',previous);right.removeEventListener('click',next);
+                list.removeEventListener('scroll',sync);list.removeEventListener('wheel',wheel);
+                delete section._updateArrows;
+            });
+            sync();
         });
     }
 
-    /**
-     * Re-check scroll arrow visibility for all sections
-     * Call this after dynamically loading content
-     */
     updateScrollArrows() {
-        this.container?.querySelectorAll('.scroll-wrapper').forEach(wrapper => {
-            if (wrapper._updateArrows) {
-                wrapper._updateArrows();
-            }
-        });
+        this.container?.querySelectorAll('[data-home-section]').forEach(section=>section._updateArrows?.());
     }
 
 
@@ -186,6 +165,7 @@ class HomePage {
         if(this.sectionVisible('recentMovies'))tasks.push(this.renderRecentMovies(generation));
         if(this.sectionVisible('recentSeries'))tasks.push(this.renderRecentSeries(generation));
         await Promise.allSettled(tasks);
+        if(this.activeGeneration(generation))this.updateScrollArrows();
     }
 
     async renderFavoriteChannels(generation=this.generation) {
@@ -502,3 +482,4 @@ class HomePage {
 }
 
 window.HomePage = HomePage;
+
