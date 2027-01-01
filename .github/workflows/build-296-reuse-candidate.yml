@@ -1,0 +1,64 @@
+name: Build 296 reuse verified candidate (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths: ['.github/workflows/build-296-reuse-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '53058125704'
+          github-token: ${{ github.token }}
+          name: controlled-windows-media
+          path: media
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '53058125704'
+          github-token: ${{ github.token }}
+          name: controlled-corresponding-source-candidate
+          path: media/compliance/source
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '53058125704'
+          github-token: ${{ github.token }}
+          name: controlled-build-evidence
+          path: media/compliance/evidence
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '53059976541'
+          github-token: ${{ github.token }}
+          name: exact-runtime-source-review
+          path: media/compliance/runtime-source
+      - name: Verify candidate hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content docs/build-296-controlled-candidate.json -Raw | ConvertFrom-Json
+          foreach ($name in @('ffmpeg.exe','ffprobe.exe')) {
+            $expected = $manifest.binaries.$name
+            if (!$expected -or (Get-FileHash "media/$name" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "Candidate hash mismatch: $name" }
+          }
+      - name: Mandatory approval gate
+        run: node scripts/media-release-gate.js --installed
+      - name: Build approved installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approved-controlled-installer-candidate
+          path: dist/*.exe
+          if-no-files-found: error
