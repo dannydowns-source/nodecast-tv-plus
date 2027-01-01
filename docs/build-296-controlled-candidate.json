@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "status": "candidate-only",
+  "platform": "win32-x64",
+  "pairId": "nodecast-controlled-53058125704",
+  "runId": 53058125704,
+  "headSha": "d62f68d792d7f93480900a6b9793cf32dd96e53a",
+  "artifacts": {
+    "media": {
+      "id": 18368511764,
+      "sha256": "a45ab97997d102659b6b6c6573b4b965f91e36e9bdeedd7e516a312618549fcc"
+    },
+    "source": {
+      "id": 18368586987,
+      "sha256": "7d61b47b975b9a5064b3dd6e30d44d901489f626c54f25613d9ee2f3eee01a12"
+    },
+    "evidence": {
+      "id": 18367099986,
+      "sha256": "fb78edbdf7ee07fcea4d206f88868c153ee9ce4213521487a1e02a9295fdbf18"
+    }
+  },
+  "binaries": {
+    "ffmpeg.exe": "527153cf2a3fe1a4fa6f91ab93bef05ab74644c66b617206d00d2e769f8a3f90",
+    "ffprobe.exe": "ac745ba1f1e120e2fa17a5bac556fbe4418a4acc96941841d135f33953b9517e"
+  },
+  "runtime": {
+    "gcc": "13.2.0-6ubuntu1+26.1",
+    "mingw": "11.0.1-3build1",
+    "review": "pending exact runtime source and license exception review"
+  },
+  "releaseApproved": false
+}
