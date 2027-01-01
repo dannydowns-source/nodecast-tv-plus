@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/scripts/audit-gcc-source.py'
       - '.github/scripts/test-gcc-source-audit.py'
+      - '.github/scripts/verify-controlled-source-pair.py'
+      - '.github/scripts/test-controlled-source-pair.py'
       - '.github/workflows/build-301-gcc-source.yml'
   workflow_dispatch:
 permissions:
@@ -16,7 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test source identity and snapshot selection
-        run: python3 .github/scripts/test-gcc-source-audit.py
+        run: |
+          python3 .github/scripts/test-gcc-source-audit.py
+          python3 .github/scripts/test-controlled-source-pair.py
       - name: Prepare exact compiler package set and signed source indexes
         shell: bash
         run: |

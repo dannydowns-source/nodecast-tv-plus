@@ -8,6 +8,8 @@ import argparse
 import datetime as dt
 import importlib.util
 import json
+import os
+import shutil
 import pathlib
 import re
 import subprocess
@@ -97,17 +99,24 @@ def download_signed_snapshot(name, version, snapshots, destination):
                 "-o", "Acquire::Check-Valid-Until=false",
                 "-o", "Acquire::Retries=2",
             ]
-            if subprocess.run(["sudo", "apt-get", *opts, "update"]).returncode:
-                continue
-            downloaded = root / "download"
-            downloaded.mkdir()
-            if subprocess.run(["apt-get", *opts, "source", "--download-only", name + "=" + version], cwd=downloaded).returncode:
-                continue
-            record = runtime.verify_dsc(downloaded, name, version)
-            destination.mkdir()
-            for item in downloaded.iterdir():
-                (destination / item.name).write_bytes(item.read_bytes())
-            return snapshot, record
+            try:
+                if subprocess.run(["sudo", "apt-get", *opts, "update"]).returncode:
+                    continue
+                downloaded = root / "download"
+                downloaded.mkdir()
+                if subprocess.run(["apt-get", *opts, "source", "--download-only", name + "=" + version], cwd=downloaded).returncode:
+                    continue
+                record = runtime.verify_dsc(downloaded, name, version)
+                destination.mkdir()
+                for item in downloaded.iterdir():
+                    shutil.copyfile(item, destination / item.name)
+                return snapshot, record
+            finally:
+                # apt update creates root/_apt-owned list state even on failure.
+                # Restore ownership of only this isolated temporary list directory
+                # before TemporaryDirectory removes it. Signature checks are unchanged.
+                subprocess.run(["sudo", "chown", "-R", "--no-dereference",
+                                f"{os.getuid()}:{os.getgid()}", str(lists)], check=True)
     raise RuntimeError("Exact GCC source not found in signed historical snapshots")
 
 
