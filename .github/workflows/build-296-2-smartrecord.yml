@@ -21,6 +21,7 @@ jobs:
       - name: Targeted recording and shared-capture startup and handoff
         run: |
           node scripts/smartrecord-buffer-test.js
+          node scripts/shared-dvr-recorder-test.js
           node scripts/timeshift-controls-test.js
           node scripts/timeshift-player-auto-test.js
           node --test scripts/media-release-gate-test.js
@@ -64,8 +65,11 @@ jobs:
           }
           node scripts/smartrecord-buffer-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          node scripts/shared-dvr-recorder-test.js
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-native-ffmpeg-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           node scripts/timeshift-ffmpeg-integration-test.js
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+
 

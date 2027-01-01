@@ -7,9 +7,7 @@ const MAX_SECONDS = 900;
 
 // Capture only a contiguous tail of completed, compatible MPEG-TS segments.
 // Native fMP4 requires a separate remux path; never silently downgrade HEVC.
-function selectBufferSegments(playlist, seconds) {
-    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > MAX_SECONDS)
-        throw new Error('Invalid clip duration');
+function contiguousBufferTail(playlist) {
     if (typeof playlist !== 'string' || !playlist.startsWith('#EXTM3U') ||
         /#EXT-X-(?:MAP|KEY|BYTERANGE|GAP):?/.test(playlist))
         throw new Error('Compatible DVR buffer required');
@@ -33,6 +31,13 @@ function selectBufferSegments(playlist, seconds) {
             duration = null;
         }
     }
+    return segments;
+}
+
+function selectBufferSegments(playlist, seconds) {
+    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > MAX_SECONDS)
+        throw new Error('Invalid clip duration');
+    const segments = contiguousBufferTail(playlist);
     let elapsed = 0;
     const selected = [];
     for (let i = segments.length - 1; i >= 0; i--) {
@@ -42,6 +47,44 @@ function selectBufferSegments(playlist, seconds) {
     }
     if (!selected.length) throw new Error('DVR buffer is not ready');
     return {segments: selected, durationSeconds: elapsed};
+}
+
+async function copyBufferSegment({catalogue,timeshift,lease,segment,output,bytes,storage,readStorage,maxBytes}) {
+    // A failed copy must never leave a truncated packet in an otherwise
+    // playable partial recording. The continuous writer rolls back to bytes.
+    const filename = await timeshift.getSegmentPath({...lease, segmentName: segment.name});
+    if (!filename) throw new Error('DVR segment expired');
+    const before = await fs.lstat(filename);
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 ||
+        before.size <= 0 || before.size % 188 !== 0 || bytes + before.size > maxBytes)
+        throw new Error('Invalid or oversized DVR media');
+    const recordings = await catalogue.read();
+    const disk = await readStorage(catalogue.directory, {...storage, recordings});
+    if (disk.recordingHeadroomBytes < before.size) throw new Error('Insufficient recording storage');
+    const input = await fs.open(filename, 'r');
+    try {
+        const opened = await input.stat();
+        if (!opened.isFile() || opened.nlink !== 1 || opened.size !== before.size ||
+            opened.ino !== before.ino || opened.dev !== before.dev)
+            throw new Error('DVR segment changed');
+        const buffer = Buffer.alloc(188 * 1024);
+        let copied = 0;
+        while (copied < opened.size) {
+            const count = Math.min(buffer.length, opened.size - copied);
+            const {bytesRead} = await input.read(buffer, 0, count, copied);
+            if (bytesRead !== count) throw new Error('DVR segment changed');
+            for (let i = 0; i < count; i += 188)
+                if (buffer[i] !== 0x47) throw new Error('Invalid MPEG-TS packet');
+            let written = 0;
+            while (written < count) {
+                const result = await output.write(buffer, written, count-written, bytes + copied + written);
+                if (!result.bytesWritten) throw new Error('Recording write failed');
+                written += result.bytesWritten;
+            }
+            copied += count;
+        }
+        return copied;
+    } finally { await input.close(); }
 }
 
 async function saveRecentDvr({ catalogue, timeshift, lease, seconds, title, ownerId, storage = {},
@@ -54,39 +97,7 @@ async function saveRecentDvr({ catalogue, timeshift, lease, seconds, title, owne
         output = await fs.open(catalogue.mediaPath(row.id), 'wx', 0o600);
         ownsOutput = true;
         for (const segment of segments) {
-            const filename = await timeshift.getSegmentPath({...lease, segmentName: segment.name});
-            if (!filename) throw new Error('DVR segment expired');
-            const before = await fs.lstat(filename);
-            if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 ||
-                before.size <= 0 || before.size % 188 !== 0 || bytes + before.size > MAX_BYTES)
-                throw new Error('Invalid or oversized DVR media');
-            const recordings = await catalogue.read();
-            const disk = await readStorage(catalogue.directory, {...storage, recordings});
-            if (disk.recordingHeadroomBytes < before.size) throw new Error('Insufficient recording storage');
-            const input = await fs.open(filename, 'r');
-            try {
-                const opened = await input.stat();
-                if (!opened.isFile() || opened.nlink !== 1 || opened.size !== before.size ||
-                    opened.ino !== before.ino || opened.dev !== before.dev)
-                    throw new Error('DVR segment changed');
-                const buffer = Buffer.alloc(188 * 1024);
-                let copied = 0;
-                while (copied < opened.size) {
-                    const count = Math.min(buffer.length, opened.size - copied);
-                    const {bytesRead} = await input.read(buffer, 0, count, copied);
-                    if (bytesRead !== count) throw new Error('DVR segment changed');
-                    for (let i = 0; i < count; i += 188)
-                        if (buffer[i] !== 0x47) throw new Error('Invalid MPEG-TS packet');
-                    let written = 0;
-                    while (written < count) {
-                        const result = await output.write(buffer, written, count-written, null);
-                        if (!result.bytesWritten) throw new Error('Recording write failed');
-                        written += result.bytesWritten;
-                    }
-                    copied += count;
-                }
-                bytes += copied;
-            } finally { await input.close(); }
+            bytes += await copyBufferSegment({catalogue,timeshift,lease,segment,output,bytes,storage,readStorage,maxBytes:MAX_BYTES});
             await catalogue.transaction(rows => {
                 const current = rows.find(r => r.id === row.id && r.state === 'recording');
                 if (!current) throw new Error('Recording state changed');
@@ -108,4 +119,5 @@ async function saveRecentDvr({ catalogue, timeshift, lease, seconds, title, owne
         }
     }
 }
-module.exports = {selectBufferSegments, saveRecentDvr};
+module.exports = {contiguousBufferTail, selectBufferSegments, copyBufferSegment, saveRecentDvr};
+

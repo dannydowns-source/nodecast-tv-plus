@@ -7,12 +7,15 @@ const { PermanentRecorder } = require('../services/permanentRecorder');
 const timeshift = require('../services/timeshiftService');
 const { resolveChannel } = timeshift;
 const { saveRecentDvr } = require('../services/smartRecordBuffer');
+const { SharedDvrRecorder } = require('../services/sharedDvrRecorder');
 const { readRecordingStorage } = require('../services/recordingStoragePolicy');
 const fs = require('node:fs/promises');
 const router = express.Router();
 const { RecordingScheduler } = require('../services/recordingScheduler');
 let scheduler;
 let recorder;
+let sharedRecorder;
+let closing=false;
 function service() {
     if (!recorder) recorder = new PermanentRecorder(path.join(dataDir, 'recordings'));
     return recorder;
@@ -51,13 +54,31 @@ router.post('/schedule',handle(async(req,res)=>{
 router.delete('/schedule/:id',handle(async(req,res)=>{
     res.json(await schedules().cancel(req.user.id,req.params.id));
 }));
+router.post('/start-shared', handle(async (req,res)=>{
+    const {captureId,viewerLeaseId,title,durationSeconds}=req.body||{};
+    if(typeof captureId!=='string'||typeof viewerLeaseId!=='string'||
+        typeof title!=='string'||!title.trim()||title.length>512||
+        !Number.isSafeInteger(durationSeconds)||durationSeconds<1||durationSeconds>14400)
+        return res.status(400).json({error:'Invalid shared recording request'});
+    const s=service();
+    if(closing||s.starting||s.active.size)return res.status(409).json({error:'Recorder busy'});
+    s.starting=true; // Lock the existing separate recorder, scheduler and clip export.
+    if(!sharedRecorder)sharedRecorder=new SharedDvrRecorder({catalogue:s.catalogue,timeshift,storage:s.storage});
+    try{
+        const result=await sharedRecorder.start({
+            lease:{captureId,viewerLeaseId,viewerId:req.user.id},title,ownerId:req.user.id,durationSeconds,
+            onFinish:()=>{s.starting=false;}
+        });
+        res.status(201).json(result);
+    }catch(error){s.starting=false;throw error;}
+}));
 router.post('/save-buffer', handle(async (req,res) => {
     const {captureId, viewerLeaseId, seconds, title} = req.body || {};
     if (typeof captureId !== 'string' || typeof viewerLeaseId !== 'string' ||
         typeof title !== 'string' || !title.trim() || title.length > 512)
         return res.status(400).json({error:'Invalid DVR clip request'});
     const s = service();
-    if (s.starting || s.active.size) return res.status(409).json({error:'Recorder busy'});
+    if (closing || s.starting || s.active.size) return res.status(409).json({error:'Recorder busy'});
     s.starting = true;
     try {
         const result = await saveRecentDvr({catalogue:s.catalogue, timeshift,
@@ -81,7 +102,7 @@ router.post('/:id/stop', handle(async (req,res) => {
     const s = service();
     const row = (await s.catalogue.listFor(actor(req))).find(r => r.id === req.params.id);
     if (!row) return res.status(404).end();
-    res.json({ stopped:s.stop(row.id) });
+    res.json({ stopped:sharedRecorder?.active?.row.id===row.id ? await sharedRecorder.stop(row.id) : s.stop(row.id) });
 }));
 router.patch('/:id/protection', handle(async (req,res) => {
     res.json(await service().catalogue.setProtected(req.params.id, req.body?.protected, actor(req)));
@@ -97,6 +118,7 @@ router.get('/:id/media', handle(async (req,res) => {
     });
 }));
 router.startScheduler = () => schedules().start();
-router.shutdown = () => { scheduler?.stop(); recorder?.shutdown(); };
+router.shutdown = async () => { closing=true; scheduler?.stop(); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
 module.exports = router;
+
 

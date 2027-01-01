@@ -180,7 +180,9 @@ async function shutdown(signal) {
     startupReadiness.stop();
     releaseUpdateService.stop();
     syncService.stopSyncTimer();
-    require('./routes/recordings').shutdown();
+    await require('./routes/recordings').shutdown().catch(error => {
+        console.error('[Recordings] Shutdown failed:', error.message);
+    });
     await require('./services/timeshiftService').shutdown().catch(error => {
         console.error('[Timeshift] Shutdown failed:', error.message);
     });
@@ -345,4 +347,5 @@ server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || undefined, asyn
         }
     }).catch(err => console.warn('[Startup] Background initialization failed:', err.code || 'background_error'));
 });
+
 

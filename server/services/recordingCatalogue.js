@@ -39,17 +39,18 @@ class RecordingCatalogue {
         this.tail = run.catch(() => {});
         return run;
     }
-    create({ title, ownerId }) {
+    create({ title, ownerId, sourceMode }) {
         if (typeof title !== 'string' || !title.trim() || ownerId == null) throw new Error('Missing recording metadata');
         return this.transaction(rows => {
             const row = { id: randomUUID(), title: title.trim(), ownerId, createdAt: Date.now(),
                 state: 'pending', protected: false, sizeBytes: 0 };
+            if (sourceMode === 'shared-dvr') row.sourceMode = sourceMode;
             rows.push(row);
             return { ...row };
         });
     }
     // Internal recorder lifecycle; never expose directly as a client mutation.
-    transition(id, expected, next, sizeBytes = 0) {
+    transition(id, expected, next, sizeBytes = 0, completion = null) {
         const allowed = { pending: ['recording', 'failed'], recording: ['completed', 'failed'] };
         if (!allowed[expected]?.includes(next) || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0)
             throw new Error('Invalid recording transition');
@@ -62,6 +63,14 @@ class RecordingCatalogue {
                 if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0)
                     throw new Error('Invalid recording media');
                 sizeBytes = stat.size;
+            }
+            if (completion !== null) {
+                if (next !== 'completed' || row.sourceMode !== 'shared-dvr' ||
+                    !['duration','stopped','interrupted','storage-limit','shutdown'].includes(completion.outcome) ||
+                    !Number.isFinite(completion.durationSeconds) || completion.durationSeconds <= 0)
+                    throw new Error('Invalid shared recording completion');
+                row.outcome = completion.outcome;
+                row.durationSeconds = completion.durationSeconds;
             }
             row.state = next;
             row.sizeBytes = sizeBytes;
@@ -157,4 +166,5 @@ class RecordingCatalogue {
     }
 }
 module.exports = { RecordingCatalogue };
+
 
