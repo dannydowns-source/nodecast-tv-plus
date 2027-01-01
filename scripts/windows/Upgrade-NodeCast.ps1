@@ -11,19 +11,14 @@ if(!(Test-Path $app)){throw 'Existing installation required.'}
 if([IO.Path]::GetFullPath($config.app) -ne [IO.Path]::GetFullPath($app)){throw 'Existing configuration points to a different app directory. Upgrade cancelled.'}
 if(!(Test-Path -LiteralPath $config.data -PathType Container)){throw 'Existing data directory is missing. Upgrade cancelled.'}
 if(!(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)){throw 'NodeCast scheduled task is missing. Upgrade cancelled.'}
+. (Join-Path $PSScriptRoot 'NodeCastUpgradeProcesses.ps1')
 function Wait-NodeCastStopped {
  $deadline=[DateTime]::UtcNow.AddSeconds(30)
  do {
   $running=(Get-ScheduledTask -TaskName $task).State -eq 'Running'
   $listener=Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue
-  $owned=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
-   $_.CommandLine -and $_.CommandLine.IndexOf((Join-Path $app 'server\index.js'),[StringComparison]::OrdinalIgnoreCase) -ge 0
-  })
-  if(!$running -and $owned.Count -gt 0){
-   foreach($process in $owned){
-    Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
-   }
-  }
+  if(!$running){Stop-NodeCastOwnedProcesses $app Server}
+  $owned=@(Get-NodeCastOwnedProcesses $app Server)
   if(!$running -and !$listener -and $owned.Count -eq 0){return}
   Start-Sleep -Milliseconds 500
  } while([DateTime]::UtcNow -lt $deadline)
@@ -71,6 +66,9 @@ if(!$expectedBuild){throw 'Build identifier missing from staged application.'}
 # Repair legacy task actions that omitted a process-scoped execution policy.
 $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $app 'scripts/windows/Start-NodeCast.ps1')+'"') -WorkingDirectory $app
 Set-ScheduledTask -TaskName $task -Action $action | Out-Null
+$trayWasRunning=(@(Get-NodeCastOwnedProcesses $app Tray | Where-Object {$_.Name -in @('powershell.exe','pwsh.exe')}).Count -gt 0)
+try {
+Wait-NodeCastTrayStopped $app
 Stop-ScheduledTask -TaskName $task
 try{Wait-NodeCastStopped}catch{Start-ScheduledTask -TaskName $task;throw}
 Set-Location $root
@@ -101,4 +99,9 @@ try{
  }
  Start-ScheduledTask -TaskName $task
  throw $failure
+}
+} finally {
+ if($trayWasRunning -and (Test-Path -LiteralPath $app -PathType Container)){
+  try{Start-NodeCastUpgradeTray $app}catch{Write-Warning ('Restart NodeCast tray using its startup shortcut: '+$_.Exception.Message)}
+ }
 }

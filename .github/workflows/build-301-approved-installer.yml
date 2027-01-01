@@ -8,6 +8,7 @@ on:
       - '.github/scripts/controlled-installer-provenance.py'
       - '.github/scripts/test-controlled-installer-provenance.py'
       - '.github/workflows/build-301-approved-installer.yml'
+      - 'scripts/windows/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -162,6 +163,9 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Verify upgrade process scope and PowerShell syntax
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastUpgradeProcesses.ps1
       - name: Clean installation and same-build upgrade smoke test (isolated runner)
         shell: powershell
         run: |
@@ -178,7 +182,22 @@ jobs:
           $sentinel=Join-Path $config.data 'build301-upgrade-test.txt'
           [guid]::NewGuid().ToString() | Set-Content -LiteralPath $sentinel
           $original=(Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash
+          . ./scripts/windows/NodeCastUpgradeProcesses.ps1
+          $deadline=[DateTime]::UtcNow.AddSeconds(15)
+          do {
+            $trayBefore=@(Get-NodeCastOwnedProcesses $config.app Tray | Where-Object {$_.Name -in @('powershell.exe','pwsh.exe')})
+            if($trayBefore.Count){break}
+            Start-Sleep -Milliseconds 500
+          }while([DateTime]::UtcNow -lt $deadline)
+          if(!$trayBefore.Count){throw 'Expected running tray before upgrade'}
           & ./scripts/windows/Upgrade-NodeCast.ps1
+          $deadline=[DateTime]::UtcNow.AddSeconds(15)
+          do {
+            $trayAfter=@(Get-NodeCastOwnedProcesses $config.app Tray | Where-Object {$_.Name -in @('powershell.exe','pwsh.exe')})
+            if($trayAfter.Count){break}
+            Start-Sleep -Milliseconds 500
+          }while([DateTime]::UtcNow -lt $deadline)
+          if(!$trayAfter.Count -or @($trayAfter | Where-Object {$_.ProcessId -in $trayBefore.ProcessId}).Count){throw 'Tray was not restarted after upgrade'}
           if((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $original){throw 'User data lost during upgrade'}
           & $config.node (Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js') '3301' '-' $build
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
