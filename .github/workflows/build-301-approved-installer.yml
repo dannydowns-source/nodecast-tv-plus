@@ -19,6 +19,7 @@ jobs:
       ready: ${{ steps.plan.outputs.ready }}
       media_run: ${{ steps.plan.outputs.media_run }}
       gcc_run: ${{ steps.plan.outputs.gcc_run }}
+      review_run: ${{ steps.plan.outputs.review_run }}
     steps:
       - uses: actions/checkout@v4
       - name: Test immutable candidate selection
@@ -33,11 +34,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MEDIA_RUN: ${{ steps.plan.outputs.media_run }}
           GCC_RUN: ${{ steps.plan.outputs.gcc_run }}
+          REVIEW_RUN: ${{ steps.plan.outputs.review_run }}
         run: |
           set -euo pipefail
           mkdir metadata
-          for kind in media gcc; do
-            if [[ $kind == media ]]; then id=$MEDIA_RUN; else id=$GCC_RUN; fi
+          for kind in media gcc review; do
+            case $kind in media) id=$MEDIA_RUN;; gcc) id=$GCC_RUN;; review) id=$REVIEW_RUN;; esac
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" > "metadata/$kind-run.json"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" > "metadata/$kind-jobs.json"
           done
@@ -82,12 +84,26 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ needs.provenance.outputs.gcc_run }}
           path: gcc-audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-media-review-binding
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.provenance.outputs.review_run }}
+          path: candidate-review
       - name: Bind complete source evidence to the exact tested compiler packages
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          python .github/scripts/controlled-installer-provenance.py binding scripts/media-distribution.json scripts/media-release-approvals.json --binding candidate-review/review-input.json
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $binding=Get-Content -Raw candidate-review/review-input.json | ConvertFrom-Json
+          foreach($kind in @('ffmpeg','ffprobe')){
+            if((Get-FileHash -Algorithm SHA256 (Join-Path media ($kind+'.exe'))).Hash.ToLowerInvariant() -ne $binding.binaries.$kind){throw "Review binary hash mismatch: $kind"}
+          }
           $manifests=@(Get-ChildItem candidate-evidence -Recurse -Filter source.sha256)
           if($manifests.Count -ne 1){throw 'Missing or ambiguous source manifest'}
+          if((Get-FileHash -Algorithm SHA256 $manifests[0].FullName).Hash.ToLowerInvariant() -ne $binding.sourceManifest){throw 'Review source manifest hash mismatch'}
+          if((Get-FileHash -Algorithm SHA256 gcc-audit/gcc-audit.sha256).Hash.ToLowerInvariant() -ne $binding.gccManifest){throw 'Review GCC manifest hash mismatch'}
           python .github/scripts/verify-controlled-source-pair.py candidate-source $manifests[0].FullName gcc-audit
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           $compliance=Join-Path (Resolve-Path media).Path 'compliance'
@@ -96,6 +112,7 @@ jobs:
           Copy-Item -LiteralPath candidate-source -Destination (Join-Path $compliance 'source') -Recurse
           Copy-Item -LiteralPath candidate-evidence -Destination (Join-Path $compliance 'evidence') -Recurse
           Copy-Item -LiteralPath gcc-audit -Destination (Join-Path $compliance 'gcc-review') -Recurse
+          Copy-Item -LiteralPath candidate-review/review-input.json -Destination (Join-Path $compliance 'review-input.json')
           foreach($notice in @('LICENSE.txt','FFmpeg-LICENSE.md','x264-COPYING.txt','x265-COPYING.txt')){
             if(!(Test-Path -LiteralPath (Join-Path media $notice) -PathType Leaf)){throw "Missing notice: $notice"}
           }

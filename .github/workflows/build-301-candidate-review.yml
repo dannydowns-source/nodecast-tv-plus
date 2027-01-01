@@ -1,0 +1,114 @@
+name: Build 301 exact compiled media source review
+on:
+  push:
+    branches: [nodecast-enhanced/build-301-release-compliance-staging]
+    paths:
+      - 'scripts/controlled-media-review-input.json'
+      - '.github/workflows/build-301-candidate-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-integrity:
+    runs-on: ubuntu-24.04
+    steps:
+      # Checkout must precede downloads: checkout cleans the workspace.
+      - uses: actions/checkout@v4
+      - name: Check exact input run identities
+        id: inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for kind in media gcc; do
+            id=$(jq -er --arg kind "$kind" '.[$kind].id' scripts/controlled-media-review-input.json)
+            sha=$(jq -er --arg kind "$kind" '.[$kind].commit' scripts/controlled-media-review-input.json)
+            [[ $id =~ ^[0-9]+$ && $sha =~ ^[a-f0-9]{40}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $sha and .head_repository.full_name == $repo and .status == "completed"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" > "$kind-jobs.json"
+            if [[ $kind == media ]]; then
+              jq -e '[.jobs[] | select(.name=="compile" or .name=="windows-test") | .conclusion] == ["success", "success"]' media-jobs.json >/dev/null
+            else
+              jq -e '[.jobs[] | select(.name=="gcc-source") | .conclusion] == ["success"]' gcc-jobs.json >/dev/null
+            fi
+            echo "${kind}_run=$id" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.inputs.outputs.media_run }}
+          path: candidate-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.inputs.outputs.media_run }}
+          path: candidate-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: gcc-transitive-source-review
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.inputs.outputs.gcc_run }}
+          path: gcc-audit
+      - name: Verify exact source manifests and combined source coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t manifests < <(find candidate-evidence -type f -name source.sha256)
+          [[ ${#manifests[@]} -eq 1 ]]
+          input=scripts/controlled-media-review-input.json
+          echo "$(jq -er .sourceManifest "$input")  ${manifests[0]}" | sha256sum --check
+          echo "$(jq -er .gccManifest "$input")  gcc-audit/gcc-audit.sha256" | sha256sum --check
+          python3 .github/scripts/verify-controlled-source-pair.py candidate-source "${manifests[0]}" gcc-audit
+          mkdir review
+          cp "$input" review/review-input.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-media-review-binding
+          path: review/
+          if-no-files-found: error
+    outputs:
+      media_run: ${{ steps.inputs.outputs.media_run }}
+  windows-inventory:
+    needs: source-integrity
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.source-integrity.outputs.media_run }}
+          path: candidate-media
+      - name: Capture exact Windows pair versions and GPL configuration for review
+        shell: pwsh
+        run: |
+          @'
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {inspect,sha256}=require('./scripts/media-release-gate');
+          const pin=require('./scripts/controlled-media-review-input.json');
+          if(pin.approval!==false || process.platform!=='win32' || process.arch!=='x64') throw Error('Unexpected review environment');
+          const records=['ffmpeg','ffprobe'].map(kind=>{
+            const binary=path.resolve('candidate-media',kind+'.exe');
+            if(sha256(binary)!==pin.binaries[kind]) throw Error('Binary differs from tested pair: '+kind);
+            const record={...inspect(kind,'managed',binary,'win32-x64'),pairId:pin.pairId};
+            if(!/(?:^|\s)--enable-gpl(?:\s|$)/.test(record.configuration) || !/(?:^|\s)--enable-version3(?:\s|$)/.test(record.configuration) || /(?:^|\s)--enable-nonfree(?:\s|$)/.test(record.configuration)) throw Error('Unexpected licensing configuration');
+            return record;
+          });
+          if(records[0].version.split(' ')[2]!==records[1].version.split(' ')[2]) throw Error('Pair version mismatch');
+          fs.writeFileSync('controlled-review-inventory.json',JSON.stringify({schema:1,approval:false,records},null,2)+'\n');
+          console.log(JSON.stringify(records,null,2));
+          '@ | node -
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-media-review-inventory
+          path: controlled-review-inventory.json
+          if-no-files-found: error

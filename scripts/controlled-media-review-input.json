@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "pairId": "nodecast-controlled-301-53084698086",
+  "media": {"id": 53084698086, "commit": "9ea172f31b851e5f3f15ed5055332dcf03e0ab52"},
+  "gcc": {"id": 53085404115, "commit": "7ea0fed086257e6deb0c2940c33c72b981ca9877"},
+  "binaries": {
+    "ffmpeg": "51fd6dc7d6e7fb03ce3f62bd65e794c647258a381319c7abc8e9e47b368655a3",
+    "ffprobe": "6923eff829ce047180e1b24240b91e85d84df5cc5b09ee24df0bfafa4c913e91"
+  },
+  "sourceManifest": "d1b57edc29042cb64852006609843ac96f9b98a279799027b7ec62a03c8730d5",
+  "gccManifest": "36316b7faf0976ae6a5a7fa4d6571b00646b4cd3a5abb952b67fb9bfd004cc40",
+  "approval": false
+}
