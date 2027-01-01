@@ -50,7 +50,7 @@ function Wait-NodeCastHealthy([string]$ExpectedBuild) {
 }
 New-Item -ItemType Directory $stage | Out-Null
 try {
-foreach($name in @('server','public','scripts','media','package.json','package-lock.json')){
+foreach($name in @('server','public','scripts','media','package.json','package-lock.json','LICENSE','README.md','CHANGELOG.md')){
  Copy-Item -LiteralPath (Join-Path $source $name) -Destination $stage -Recurse
 }
 if(Test-Path -LiteralPath (Join-Path $app '.env') -PathType Leaf){

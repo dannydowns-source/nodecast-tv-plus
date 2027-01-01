@@ -23,7 +23,7 @@ if(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyCont
 $stage=Join-Path $root ('stage-'+[guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $stage,$data | Out-Null
 try {
-foreach($name in @('server','public','scripts','media','package.json','package-lock.json')){
+foreach($name in @('server','public','scripts','media','package.json','package-lock.json','LICENSE','README.md','CHANGELOG.md')){
  Copy-Item -LiteralPath (Join-Path $source $name) -Destination $stage -Recurse
 }
 Push-Location $stage

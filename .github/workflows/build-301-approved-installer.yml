@@ -47,8 +47,41 @@ jobs:
       - name: Report explicit distribution hold
         if: steps.plan.outputs.ready != 'true'
         run: echo 'Installer not built. The controlled distribution pin and reviewed approval records are not present.' >> "$GITHUB_STEP_SUMMARY"
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: node --test scripts/media-release-gate-test.js
+      - run: npm test
+      - run: npm run test:timeshift
+  android-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: node scripts/android-pairing-test.js
+      - run: gradle -p android-tv assembleDebug
+      - run: python3 scripts/android-media-audit.py android-tv/app/build/outputs/apk/debug/app-debug.apk android-media-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-301-android-media-audit
+          path: android-media-audit.json
+          if-no-files-found: error
   approved-installer:
-    needs: provenance
+    needs: [provenance, regression, android-audit]
     if: needs.provenance.outputs.ready == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
@@ -139,6 +172,9 @@ jobs:
           $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
           $build=(Get-Content -Raw public/enhanced-build.json | ConvertFrom-Json).build
           if($config.host -ne '127.0.0.1' -or $config.port -ne 3301){throw 'Unexpected clean install settings'}
+          foreach($notice in @('LICENSE','README.md','CHANGELOG.md')){
+            if(!(Test-Path -LiteralPath (Join-Path $config.app $notice) -PathType Leaf)){throw "Missing installed application notice: $notice"}
+          }
           $sentinel=Join-Path $config.data 'build301-upgrade-test.txt'
           [guid]::NewGuid().ToString() | Set-Content -LiteralPath $sentinel
           $original=(Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash

@@ -1,4 +1,263 @@
 {
   "schema": 1,
-  "approvals": []
+  "approvals": [
+    {
+      "kind": "ffmpeg",
+      "source": "managed",
+      "platform": "win32-x64",
+      "filename": "ffmpeg.exe",
+      "sha256": "51fd6dc7d6e7fb03ce3f62bd65e794c647258a381319c7abc8e9e47b368655a3",
+      "version": "ffmpeg version c9f829d-nodecast-controlled Copyright (c) 2000-2026 the FFmpeg developers",
+      "configuration": "configuration: --prefix=/tmp/tmp.ZgEFwexqIQ/prefix --arch=x86_64 --target-os=mingw32 --enable-cross-compile --cross-prefix=x86_64-w64-mingw32- --cc=x86_64-w64-mingw32-gcc-posix --cxx=x86_64-w64-mingw32-g++-posix --ar=x86_64-w64-mingw32-gcc-ar --ranlib=x86_64-w64-mingw32-gcc-ranlib --nm=x86_64-w64-mingw32-gcc-nm --pkg-config=pkg-config --pkg-config-flags=--static --disable-autodetect --enable-gpl --enable-version3 --enable-static --disable-shared --disable-ffplay --disable-doc --disable-debug --enable-libx264 --enable-libx265 --enable-schannel --enable-d3d11va --enable-dxva2 --extra-cflags=-I/tmp/tmp.ZgEFwexqIQ/prefix/include --extra-ldflags='-L/tmp/tmp.ZgEFwexqIQ/prefix/lib -static -static-libgcc -static-libstdc++' --extra-libs='-lstdc++ -lwinpthread' --extra-version=nodecast-controlled",
+      "pairId": "nodecast-controlled-301-53084698086",
+      "license": "GPL-3.0-or-later",
+      "origin": "https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53084698086",
+      "correspondingSource": "Complete matched source archives with manifest and exact transitive GCC source/notice bundle under media/compliance/source and media/compliance/gcc-review; CI source review 53085858646.",
+      "buildInstructions": "media/compliance/source/build-controlled-media.sh; controlled-media-sources.json; toolchain.cmake; x265.patch; compiled configuration in media/compliance/evidence/controlled/evidence/ffmpeg-config.mak",
+      "reviewedBy": "NodeCast Enhanced technical artifact and open-source compliance review: verified the exact Windows pair, source archives, GNU GPL v3 configuration, x264/x265 GPL v2-or-later source headers, GCC source identity and runtime exception, MinGW notices, and CI source/compatibility results. Not legal or patent clearance.",
+      "evidence": [
+        {
+          "path": "media/LICENSE.txt",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
+        {
+          "path": "media/FFmpeg-LICENSE.md",
+          "sha256": "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af"
+        },
+        {
+          "path": "media/x264-COPYING.txt",
+          "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+        },
+        {
+          "path": "media/x265-COPYING.txt",
+          "sha256": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+        },
+        {
+          "path": "media/compliance/review-input.json",
+          "sha256": "5c80356fff7764b9fef904cb13d64ea2a16aac7e5b2186e3f77926b0f711e020"
+        },
+        {
+          "path": "media/compliance/source/controlled-media-sources.json",
+          "sha256": "21b9bdb49748c078962b395e822d7ed8033cbc1847dcd40c99590e0cf882846f"
+        },
+        {
+          "path": "media/compliance/source/build-controlled-media.sh",
+          "sha256": "9359a925d3c9ae98b000d980b8ed6fc2b1c9370b5b6c1a2d37fe9be7d010e6ad"
+        },
+        {
+          "path": "media/compliance/source/toolchain.cmake",
+          "sha256": "093fa66d995437b25ea278eb089686bc369a55eeef81263bd466dc0aaa483787"
+        },
+        {
+          "path": "media/compliance/source/x265.patch",
+          "sha256": "3a4c594c0e381d896c7d338609bd5b58fe464ed9cd3d0f638317f2243812b5b7"
+        },
+        {
+          "path": "media/compliance/source/runtime/runtime-source-inventory.json",
+          "sha256": "6716f729521cb44f0ca9577b56835cf7b0790c83d98b1bdbe7bffeb83ab324b1"
+        },
+        {
+          "path": "media/compliance/gcc-review/gcc-source-audit.json",
+          "sha256": "e4aa9b9c1dc73b101397fe65f115167c03d9cd45373077a99f5c8d8b474c80ce"
+        },
+        {
+          "path": "media/compliance/gcc-review/gcc-audit.sha256",
+          "sha256": "36316b7faf0976ae6a5a7fa4d6571b00646b4cd3a5abb952b67fb9bfd004cc40"
+        },
+        {
+          "path": "media/compliance/gcc-review/recipe/wrapper/rules",
+          "sha256": "9f1027d5dd2e7c6f0599f845c8c3550e0e88260d48e75da2ec1fa2bc2c7a07f1"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/COPYING3",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/COPYING.RUNTIME",
+          "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/gcc-source-package-copyright.txt",
+          "sha256": "08c6f3dee4c19aa1e57eb7d4ad45829b2e99656313bd07fa0922e2553f500be5"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/mingw-wrapper-copyright.txt",
+          "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/binaries.sha256",
+          "sha256": "54f99f3d441c346b881c5c85d509c8dd5edc9a05606b0e8f52c5666afa698e22"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/source.sha256",
+          "sha256": "d1b57edc29042cb64852006609843ac96f9b98a279799027b7ec62a03c8730d5"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/compiler.txt",
+          "sha256": "756fa240e24021b6d13731cbfede2cfcf44fd1c2a4a3f7d8eb446252387bac45"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/toolchain.tsv",
+          "sha256": "8ebc083cc408a56aa6eb098d508f455df85e8ed5174f1dce3ee2c94b58d82b0d"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffmpeg-config.mak",
+          "sha256": "027d02d94fcc8b9d2094af2075420752943e925d8d6d9f05e6972361bedb6a7d"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffmpeg-imports.txt",
+          "sha256": "ca285bda1a0f4838e023921fd9ad6df6411fd178378a111b4f16a49a6f6f0cb9"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffprobe-imports.txt",
+          "sha256": "ca285bda1a0f4838e023921fd9ad6df6411fd178378a111b4f16a49a6f6f0cb9"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-archives.sha256",
+          "sha256": "4768eecb68d69994e54b227258cd0c32c82edb798e5951428800b7f3367bd737"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/gcc-mingw-w64-x86-64-posix-runtime.txt",
+          "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/mingw-w64-x86-64-dev.txt",
+          "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/mingw-w64-common.txt",
+          "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+        }
+      ]
+    },
+    {
+      "kind": "ffprobe",
+      "source": "managed",
+      "platform": "win32-x64",
+      "filename": "ffprobe.exe",
+      "sha256": "6923eff829ce047180e1b24240b91e85d84df5cc5b09ee24df0bfafa4c913e91",
+      "version": "ffprobe version c9f829d-nodecast-controlled Copyright (c) 2007-2026 the FFmpeg developers",
+      "configuration": "configuration: --prefix=/tmp/tmp.ZgEFwexqIQ/prefix --arch=x86_64 --target-os=mingw32 --enable-cross-compile --cross-prefix=x86_64-w64-mingw32- --cc=x86_64-w64-mingw32-gcc-posix --cxx=x86_64-w64-mingw32-g++-posix --ar=x86_64-w64-mingw32-gcc-ar --ranlib=x86_64-w64-mingw32-gcc-ranlib --nm=x86_64-w64-mingw32-gcc-nm --pkg-config=pkg-config --pkg-config-flags=--static --disable-autodetect --enable-gpl --enable-version3 --enable-static --disable-shared --disable-ffplay --disable-doc --disable-debug --enable-libx264 --enable-libx265 --enable-schannel --enable-d3d11va --enable-dxva2 --extra-cflags=-I/tmp/tmp.ZgEFwexqIQ/prefix/include --extra-ldflags='-L/tmp/tmp.ZgEFwexqIQ/prefix/lib -static -static-libgcc -static-libstdc++' --extra-libs='-lstdc++ -lwinpthread' --extra-version=nodecast-controlled",
+      "pairId": "nodecast-controlled-301-53084698086",
+      "license": "GPL-3.0-or-later",
+      "origin": "https://github.com/dannydowns-source/nodecast-tv-plus/actions/runs/53084698086",
+      "correspondingSource": "Complete matched source archives with manifest and exact transitive GCC source/notice bundle under media/compliance/source and media/compliance/gcc-review; CI source review 53085858646.",
+      "buildInstructions": "media/compliance/source/build-controlled-media.sh; controlled-media-sources.json; toolchain.cmake; x265.patch; compiled configuration in media/compliance/evidence/controlled/evidence/ffmpeg-config.mak",
+      "reviewedBy": "NodeCast Enhanced technical artifact and open-source compliance review: verified the exact Windows pair, source archives, GNU GPL v3 configuration, x264/x265 GPL v2-or-later source headers, GCC source identity and runtime exception, MinGW notices, and CI source/compatibility results. Not legal or patent clearance.",
+      "evidence": [
+        {
+          "path": "media/LICENSE.txt",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
+        {
+          "path": "media/FFmpeg-LICENSE.md",
+          "sha256": "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af"
+        },
+        {
+          "path": "media/x264-COPYING.txt",
+          "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+        },
+        {
+          "path": "media/x265-COPYING.txt",
+          "sha256": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+        },
+        {
+          "path": "media/compliance/review-input.json",
+          "sha256": "5c80356fff7764b9fef904cb13d64ea2a16aac7e5b2186e3f77926b0f711e020"
+        },
+        {
+          "path": "media/compliance/source/controlled-media-sources.json",
+          "sha256": "21b9bdb49748c078962b395e822d7ed8033cbc1847dcd40c99590e0cf882846f"
+        },
+        {
+          "path": "media/compliance/source/build-controlled-media.sh",
+          "sha256": "9359a925d3c9ae98b000d980b8ed6fc2b1c9370b5b6c1a2d37fe9be7d010e6ad"
+        },
+        {
+          "path": "media/compliance/source/toolchain.cmake",
+          "sha256": "093fa66d995437b25ea278eb089686bc369a55eeef81263bd466dc0aaa483787"
+        },
+        {
+          "path": "media/compliance/source/x265.patch",
+          "sha256": "3a4c594c0e381d896c7d338609bd5b58fe464ed9cd3d0f638317f2243812b5b7"
+        },
+        {
+          "path": "media/compliance/source/runtime/runtime-source-inventory.json",
+          "sha256": "6716f729521cb44f0ca9577b56835cf7b0790c83d98b1bdbe7bffeb83ab324b1"
+        },
+        {
+          "path": "media/compliance/gcc-review/gcc-source-audit.json",
+          "sha256": "e4aa9b9c1dc73b101397fe65f115167c03d9cd45373077a99f5c8d8b474c80ce"
+        },
+        {
+          "path": "media/compliance/gcc-review/gcc-audit.sha256",
+          "sha256": "36316b7faf0976ae6a5a7fa4d6571b00646b4cd3a5abb952b67fb9bfd004cc40"
+        },
+        {
+          "path": "media/compliance/gcc-review/recipe/wrapper/rules",
+          "sha256": "9f1027d5dd2e7c6f0599f845c8c3550e0e88260d48e75da2ec1fa2bc2c7a07f1"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/COPYING3",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/COPYING.RUNTIME",
+          "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/gcc-source-package-copyright.txt",
+          "sha256": "08c6f3dee4c19aa1e57eb7d4ad45829b2e99656313bd07fa0922e2553f500be5"
+        },
+        {
+          "path": "media/compliance/gcc-review/notices/mingw-wrapper-copyright.txt",
+          "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/binaries.sha256",
+          "sha256": "54f99f3d441c346b881c5c85d509c8dd5edc9a05606b0e8f52c5666afa698e22"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/source.sha256",
+          "sha256": "d1b57edc29042cb64852006609843ac96f9b98a279799027b7ec62a03c8730d5"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/compiler.txt",
+          "sha256": "756fa240e24021b6d13731cbfede2cfcf44fd1c2a4a3f7d8eb446252387bac45"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/toolchain.tsv",
+          "sha256": "8ebc083cc408a56aa6eb098d508f455df85e8ed5174f1dce3ee2c94b58d82b0d"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffmpeg-config.mak",
+          "sha256": "027d02d94fcc8b9d2094af2075420752943e925d8d6d9f05e6972361bedb6a7d"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffmpeg-imports.txt",
+          "sha256": "ca285bda1a0f4838e023921fd9ad6df6411fd178378a111b4f16a49a6f6f0cb9"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/ffprobe-imports.txt",
+          "sha256": "ca285bda1a0f4838e023921fd9ad6df6411fd178378a111b4f16a49a6f6f0cb9"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-archives.sha256",
+          "sha256": "4768eecb68d69994e54b227258cd0c32c82edb798e5951428800b7f3367bd737"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/gcc-mingw-w64-x86-64-posix-runtime.txt",
+          "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/mingw-w64-x86-64-dev.txt",
+          "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+        },
+        {
+          "path": "media/compliance/evidence/controlled/evidence/runtime-licenses/mingw-w64-common.txt",
+          "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+        }
+      ]
+    }
+  ]
 }
