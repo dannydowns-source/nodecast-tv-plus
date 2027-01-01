@@ -30,7 +30,7 @@ function assessCapability(evidence, now = Date.now()) {
         return denied('exact_replay_unconfirmed');
     const { observations, retentionMs, availableDelayMs, switchMs } = evidence;
     if (!time(now) || !time(retentionMs) || retentionMs < 60000 ||
-        !time(availableDelayMs) || availableDelayMs >= retentionMs ||
+        !time(availableDelayMs) || availableDelayMs >= Math.min(retentionMs, MAX_WINDOW_MS) ||
         !time(switchMs) || !Array.isArray(observations) ||
         observations.length < MIN_SAMPLE_COUNT * MAX_CHANNELS || observations.length > 30)
         return denied('evidence_incomplete');

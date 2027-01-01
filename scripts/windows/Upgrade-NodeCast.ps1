@@ -60,6 +60,15 @@ try {
  & $config.node scripts/media-release-gate.js --installed
  if($LASTEXITCODE -ne 0){throw 'Media binary approval failed; installation or upgrade stopped before starting the new application.'}
 }finally{Pop-Location}
+# An elevated LAN upgrade also repairs missing or stale rules, before stopping playback.
+# Normal non-elevated upgrades remain supported and do not attempt system policy changes.
+if($config.host -eq '0.0.0.0'){
+ $principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+ if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
+  . (Join-Path $PSScriptRoot 'NodeCastFirewall.ps1')
+  Set-NodeCastLanFirewallRule -Name $task -Port $config.port -Program $config.node
+ }else{Write-Warning 'LAN firewall settings unchanged. Run setup elevated if LAN access needs repair.'}
+}
 } catch {Remove-Item -LiteralPath $stage -Recurse -Force;throw}
 $expectedBuild=(Get-Content -Raw (Join-Path $stage 'public/enhanced-build.json') | ConvertFrom-Json).build
 if(!$expectedBuild){throw 'Build identifier missing from staged application.'}

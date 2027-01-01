@@ -27,7 +27,7 @@ test('CapabilityIQ admits only both channels with fresh measured replay capacity
     for (const bad of [
         {}, evidence(NOW,{replayAuthorized:false}), evidence(NOW,{externalConnections:1}),
         evidence(NOW,{existingInputClosed:false}), evidence(NOW,{exactRange:false}),
-        evidence(NOW,{accountLimit:0}), evidence(NOW-1000000),
+        evidence(NOW,{accountLimit:0}), evidence(NOW,{retentionMs:14400000,availableDelayMs:7200000}), evidence(NOW-1000000),
         evidence(NOW,{observations:evidence().observations.filter(o=>o.channelKey===A)}),
         evidence(NOW,{observations:evidence().observations.map(o=>({...o, elapsedMs:8000}))}),
         evidence(NOW,{observations:evidence().observations.map(o=>({...o, releaseConfirmed:false}))}),

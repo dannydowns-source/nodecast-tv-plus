@@ -73,7 +73,7 @@ must remain intact.
 
 | Stage | Scope | Checkpoint status |
 |---|---|---|
-| 300.01 | CapabilityIQ | Core admission policy tested; real evidence adapter pending |
+| 300.01 | CapabilityIQ | Guarded six-range measurement collector and admission policy tested; real provider evidence adapter pending |
 | 300.02 | Single-connection enforcement | Account/session guard tested; global integration and crash recovery pending |
 | 300.03 | StreamPilot | Initial scheduling model tested |
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
@@ -94,7 +94,7 @@ must remain intact.
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -107,8 +107,21 @@ acceptance. Real 24-hour stability, zero connection violations, zero missing
 footage (only when supported), <=2 seconds drift and pitch-preserved acceleration
 must be measured with the actual integrated pipeline before acceptance.
 
-Next: implement real authorized provider capability evidence collection and
-integrate shared account ownership into all existing capture routes;
+The firewall hotfix from Build 296.3 (`35c6fc8c0358`) is carried forward
+unchanged, and Build 300 CI executes its actual Windows firewall regression.
+The CapabilityIQ collector serially measures three disjoint exact 12-second
+ranges per channel with the same account reservation and operation guard.
+Elapsed time includes authorization, storage validation and confirmed upstream
+closure; admission adds conservative handoff overhead. Failure or unsupported
+source evidence produces single mode, and uncertain closure retains the
+quarantined reservation until trusted release proof. Probe media belongs in a
+separate private measurement store; do not expose it as the playback timeline.
+The collector's ownership inspector must positively verify global exclusivity;
+no existing route or provider flag currently satisfies that contract by itself.
+Synthetic tests demonstrate the internal seam, not real provider capability.
+
+Next: implement source-specific trusted provider evidence and integrate shared
+account ownership into all existing capture routes;
 then local HLS for two tiles and media-based integration tests. No user-visible
 BurstSync controls should be enabled until that path is operational. Preserve
 the existing FFmpeg/FFprobe release gate and do not publish a public release.
