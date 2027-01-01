@@ -11,6 +11,7 @@ const http = require('node:http');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { resolveSafeOutboundTarget } = require('./outboundSecurity');
+const { ownUntilClose, ownHttpRequest } = require('./burstSyncOwnership');
 
 const CHECKPOINT_USER = 'nodecast';
 const PROXY_ENVIRONMENT = /^(?:no_proxy|http_proxy|https_proxy|all_proxy|ftp_proxy)$/i;
@@ -98,7 +99,7 @@ async function handleRequest(req, res, token) {
     }
     if (res.destroyed || req.destroyed) return;
 
-    const upstream = http.request(target.parsed, {
+    const upstream = ownHttpRequest(() => http.request(target.parsed, {
         method: req.method,
         headers: forwardedHeaders(req.headers),
         agent: false,
@@ -110,7 +111,7 @@ async function handleRequest(req, res, token) {
         res.writeHead(response.statusCode, response.statusMessage, forwardedHeaders(response.headers));
         response.pipe(res);
         response.on('error', () => res.destroy());
-    });
+    }));
     upstream.on('error', () => refuse(res, 502, 'Upstream connection failed'));
     res.on('close', () => upstream.destroy());
     req.pipe(upstream);
@@ -142,11 +143,11 @@ async function handleConnect(req, socket, head, token) {
     }
     if (socket.destroyed) return;
 
-    const upstream = net.connect({
+    const upstream = ownUntilClose(() => net.connect({
         host: target.address,
         family: target.family,
         port: Number(requested.port || 443)
-    });
+    }));
     let connected = false;
     upstream.once('connect', () => {
         connected = true;
@@ -169,10 +170,10 @@ async function start() {
         const token = crypto.randomBytes(24).toString('hex');
         const sockets = new Set();
         const server = http.createServer((req, res) => {
-            handleRequest(req, res, token).catch(() => refuse(res, 500, 'Media tool request failed'));
+            handleRequest(req, res, token).catch(error => refuse(res, error.statusCode === 503 ? 503 : 500, 'Media tool request failed'));
         });
         server.on('connect', (req, socket, head) => {
-            handleConnect(req, socket, head, token).catch(() => refuseTunnel(socket, 500, 'Internal Server Error'));
+            handleConnect(req, socket, head, token).catch(error => refuseTunnel(socket, error.statusCode === 503 ? 503 : 500, 'Media tool connection unavailable'));
         });
         server.on('connection', socket => {
             sockets.add(socket);
@@ -235,10 +236,11 @@ function toolEnvironment(environment = process.env) {
 }
 
 function spawnMediaTool(command, args, options = {}) {
-    return spawn(command, withCheckpoint(args), {
+    const checkedArgs = withCheckpoint(args);
+    return ownUntilClose(() => spawn(command, checkedArgs, {
         ...options,
         env: toolEnvironment(options.env || process.env)
-    });
+    }));
 }
 
 module.exports = {

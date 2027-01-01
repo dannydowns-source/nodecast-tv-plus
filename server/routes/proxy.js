@@ -84,7 +84,7 @@ router.get('/archive/:sourceId/:itemId', async (req,res)=>{
             offsetMinutes:Number(req.query.offsetMinutes||0),
             ...(req.query.days?{days:Number(req.query.days)}:{}),format:'ts'
         });
-        const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:req.get('range')?{Range:req.get('range')}:{}},{allowPrivateHosts:await configuredSourceUrls()});
+        const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:req.get('range')?{Range:req.get('range')}:{}},{allowPrivateHosts:await configuredSourceUrls(),ordinaryMedia:true});
         if(!upstream.ok || !upstream.body) {await upstream.body?.cancel();return res.status(502).end();}
         if(/mpegurl|text\/|html|json/i.test(upstream.headers.get('content-type')||'')){await upstream.body.cancel();return res.status(502).end();}
         res.status(upstream.status).set({'Cache-Control':'no-store','Content-Type':'video/mp2t','X-Content-Type-Options':'nosniff'});
@@ -688,7 +688,7 @@ router.get('/native-vod/:sourceId/:kind/:itemId', proxySafetyHeaders, async (req
         const url=source.url.replace(/\/$/,'')+'/'+kind+'/'+encodeURIComponent(source.username)+'/'+encodeURIComponent(source.password)+'/'+itemId+'.'+ext;
         const range=req.get('range');
         if(range&&(!/^bytes=(?:\d+-\d*|-\d+)$/.test(range)||range.length>100))return res.status(416).end();
-        const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:{'Accept-Encoding':'identity',...(range?{Range:range}:{})}},{allowPrivateHosts:await configuredSourceUrls()});
+        const upstream=await fetchWithPolicy(url,{signal:controller.signal,headers:{'Accept-Encoding':'identity',...(range?{Range:range}:{})}},{allowPrivateHosts:await configuredSourceUrls(),ordinaryMedia:true});
         if(!upstream.ok||!upstream.body){await upstream.body?.cancel();return res.status(upstream.status===416?416:502).end();}
         const type=upstream.headers.get('content-type')||'';
         if((upstream.headers.get('content-encoding')||'identity').toLowerCase()!=='identity'||(range&&upstream.status===206&&!/^bytes \d+-\d+\/(?:\d+|\*)$/.test(upstream.headers.get('content-range')||''))){await upstream.body.cancel();return res.status(502).end();}
@@ -747,7 +747,7 @@ router.get('/stream', proxySafetyHeaders, async (req, res) => {
             const response = await fetchWithPolicy(url, {
                 headers,
                 signal: upstreamController.signal
-            }, { allowPrivateHosts: privateHostAllowlist });
+            }, { allowPrivateHosts: privateHostAllowlist, ordinaryMedia: true });
 
             // Retry on 5xx errors (transient upstream issues)
             if (response.status >= 500 && attempt < maxRetries) {

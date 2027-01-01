@@ -74,7 +74,7 @@ must remain intact.
 | Stage | Scope | Checkpoint status |
 |---|---|---|
 | 300.01 | CapabilityIQ | Guarded six-range measurement collector and admission policy tested; real provider evidence adapter pending |
-| 300.02 | Single-connection enforcement | Canonical Xtream account identity and ordinary-media lease barrier tested; all route wiring and crash recovery pending |
+| 300.02 | Single-connection enforcement | Canonical account identity, shared ordinary-media lease barrier and HTTP/FFmpeg transport integration tested; full route inventory, provider proof and crash recovery pending |
 | 300.03 | StreamPilot | Initial scheduling model tested |
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
@@ -94,7 +94,7 @@ must remain intact.
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -137,3 +137,26 @@ account ownership into all existing capture routes;
 then local HLS for two tiles and media-based integration tests. No user-visible
 BurstSync controls should be enabled until that path is operational. Preserve
 the existing FFmpeg/FFprobe release gate and do not publish a public release.
+
+### Shared transport ownership checkpoint
+
+The shared in-process ownership singleton now tracks ordinary child-process
+lifetimes at spawnMediaTool (timeshift, network probe, remux, transcode,
+subtitle extraction, archive conversion and permanent recording callers using
+this helper). The authenticated media-tool HTTP checkpoint independently tracks
+outbound HTTP socket and CONNECT tunnel closure, even if the child exits first.
+The direct archive, VOD and stream proxy routes mark pinned HTTP requests as
+ordinary media; those requests use a dedicated non-pooled socket and retain the
+lease until actual socket close. Normal concurrent ordinary media remains
+permitted. No production API can reserve the shared guard for BurstSync yet.
+
+Local closure is NOT provider acknowledgement or proof that a different device,
+alias, process or server holds no provider connection. Segment-to-segment HLS
+gaps also do not prove an ordinary playback session has ended. Before enabling
+BurstSync, audit every other network path (including source/API and plugin
+calls), wire long-lived session ownership and trusted provider release proof,
+and handle process restart/external connections. Do not treat local guard
+idleness alone as sufficient admission. Tests exercise actual local HTTP,
+TCP, child processes and authenticated HTTP/CONNECT checkpoint denial without
+contacting a real provider. The non-pooled media HTTP transport is a deliberate
+change; full playback regression and device acceptance remain required.

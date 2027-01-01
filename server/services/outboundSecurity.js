@@ -7,6 +7,7 @@ const net = require('node:net');
 const zlib = require('node:zlib');
 const { Transform } = require('node:stream');
 const { validateHttpUrl } = require('./urlSecurity');
+const { ownHttpRequest } = require('./burstSyncOwnership');
 
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -171,10 +172,11 @@ function responseHeaders(headers) {
     };
 }
 
-function performPinnedRequest(target, options = {}) {
+function performPinnedRequest(target, options = {}, ordinaryMedia = false) {
     return new Promise((resolve, reject) => {
         const transport = target.parsed.protocol === 'https:' ? https : http;
-        const request = transport.request(target.parsed, {
+        const createRequest = () => transport.request(target.parsed, {
+            ...(ordinaryMedia ? { agent: false } : {}),
             method: options.method || 'GET',
             headers: options.headers,
             signal: options.signal,
@@ -240,6 +242,7 @@ function performPinnedRequest(target, options = {}) {
                 }
             });
         });
+        const request = ordinaryMedia ? ownHttpRequest(createRequest) : createRequest();
         request.once('error', reject);
         if (options.body !== undefined && options.body !== null) request.write(options.body);
         request.end();
@@ -253,7 +256,7 @@ async function fetchWithPolicy(value, options = {}, policy = {}) {
     for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
         const target = await waitWithSignal(resolveSafeOutboundTarget(currentUrl, policy), options.signal);
         options.signal?.throwIfAborted();
-        const response = await performPinnedRequest(target, currentOptions);
+        const response = await performPinnedRequest(target, currentOptions, policy.ordinaryMedia === true);
         if (!REDIRECT_STATUSES.has(response.status)) return response;
         if (policy.rejectRedirects) {
             await response.body?.cancel();
