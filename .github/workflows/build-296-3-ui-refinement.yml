@@ -171,6 +171,10 @@ jobs:
   approved-installer:
     needs: [provenance, regression, browser-regression, windows-controlled-media, android-audit, windows-firewall-regression]
     if: needs.provenance.outputs.ready == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [loopback, lan]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -255,14 +259,30 @@ jobs:
         run: ./scripts/windows/Test-NodeCastUpgradeProcesses.ps1
       - name: Clean installation and same-build upgrade smoke test (isolated runner)
         shell: powershell
+        env:
+          SMOKE_NETWORK: ${{ matrix.network }}
         run: |
           $ErrorActionPreference='Stop'
           $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
           if(Test-Path $root){throw 'Expected clean runner installation path'}
-          & ./scripts/windows/Install-NodeCast.ps1 -Port 3301
+          $lan=$env:SMOKE_NETWORK -eq 'lan'
+          $task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          if($lan){
+            # Reproduce a standalone install's same-name stale firewall rule.
+            $node=(Get-Command node.exe -ErrorAction Stop).Source
+            New-NetFirewallRule -Name $task -DisplayName 'NodeCast Enhanced (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3302 -Program $node -Profile Private -RemoteAddress LocalSubnet -Enabled False | Out-Null
+          }
+          & ./scripts/windows/Install-NodeCast.ps1 -Port 3301 -EnableLan:$lan
           $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
           $build=(Get-Content -Raw public/enhanced-build.json | ConvertFrom-Json).build
-          if($config.host -ne '127.0.0.1' -or $config.port -ne 3301){throw 'Unexpected clean install settings'}
+          $expectedHost=if($lan){'0.0.0.0'}else{'127.0.0.1'}
+          if($config.host -ne $expectedHost -or $config.port -ne 3301){throw 'Unexpected clean install settings'}
+          $certArg=if($lan){$config.tlsCert}else{'-'}
+          if($lan){
+            if(!(Test-Path -LiteralPath $certArg -PathType Leaf)){throw 'Missing LAN TLS identity'}
+            $rule=Get-NetFirewallRule -Name $task -ErrorAction Stop
+            if($rule.Enabled -ne 'True' -or $rule.Profile -ne 'Private' -or ($rule | Get-NetFirewallPortFilter).LocalPort -ne '3301'){throw 'Stale firewall rule was not repaired'}
+          }
           foreach($notice in @('LICENSE','README.md','CHANGELOG.md')){
             if(!(Test-Path -LiteralPath (Join-Path $config.app $notice) -PathType Leaf)){throw "Missing installed application notice: $notice"}
           }
@@ -277,6 +297,32 @@ jobs:
             Start-Sleep -Milliseconds 500
           }while([DateTime]::UtcNow -lt $deadline)
           if(!$trayBefore.Count){throw 'Expected running tray before upgrade'}
+          if($lan){
+            # Deliberate previous-task failure on this isolated CI runner.
+            # Do not depend on the previous run's result to judge the upgrade.
+            Stop-ScheduledTask -TaskName $task
+            $deadline=[DateTime]::UtcNow.AddSeconds(30)
+            do{
+              Stop-NodeCastOwnedProcesses $config.app Server
+              $listener=Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue
+              if((Get-ScheduledTask -TaskName $task).State -ne 'Running' -and !$listener -and (@(Get-NodeCastOwnedProcesses $config.app Server).Count -eq 0)){break}
+              Start-Sleep -Milliseconds 500
+            }while([DateTime]::UtcNow -lt $deadline)
+            if((Get-ScheduledTask -TaskName $task).State -eq 'Running' -or (Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue) -or @(Get-NodeCastOwnedProcesses $config.app Server).Count){throw 'LAN smoke server did not stop'}
+            $originalSettings=(Get-ScheduledTask -TaskName $task).Settings
+            $oneshot=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+            $failAction=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -Command "exit 1"' -WorkingDirectory $config.app
+            Set-ScheduledTask -TaskName $task -Action $failAction -Settings $oneshot | Out-Null
+            Start-ScheduledTask -TaskName $task
+            $deadline=[DateTime]::UtcNow.AddSeconds(30)
+            do{
+              $result=Get-ScheduledTaskInfo -TaskName $task
+              if((Get-ScheduledTask -TaskName $task).State -ne 'Running' -and $result.LastTaskResult -eq 1){break}
+              Start-Sleep -Milliseconds 300
+            }while([DateTime]::UtcNow -lt $deadline)
+            if($result.LastTaskResult -ne 1){throw 'Failed to reproduce previous task result 1'}
+            Set-ScheduledTask -TaskName $task -Settings $originalSettings | Out-Null
+          }
           & ./scripts/windows/Upgrade-NodeCast.ps1
           $deadline=[DateTime]::UtcNow.AddSeconds(15)
           do {
@@ -286,9 +332,10 @@ jobs:
           }while([DateTime]::UtcNow -lt $deadline)
           if(!$trayAfter.Count -or @($trayAfter | Where-Object {$_.ProcessId -in $trayBefore.ProcessId}).Count){throw 'Tray was not restarted after upgrade'}
           if((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $original){throw 'User data lost during upgrade'}
-          & $config.node (Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js') '3301' '-' $build
+          & $config.node (Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js') '3301' $certArg $build
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - uses: actions/upload-artifact@v4
+        if: matrix.network == 'lan'
         with:
           name: build-296-3-tested-windows-installer
           path: dist/NodeCastEnhanced-Setup.exe

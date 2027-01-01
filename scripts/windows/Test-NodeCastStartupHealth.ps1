@@ -51,3 +51,6 @@ try{
  if(Test-Path -LiteralPath $testRoot){Remove-Item -LiteralPath $testRoot -Recurse -Force}
 }
 Write-Host 'Startup health retry, persistent failure, early diagnostics and PowerShell syntax passed.'
+# The deliberately failing child process was asserted above; do not leak its
+# native exit status into the GitHub Actions PowerShell wrapper.
+$global:LASTEXITCODE=0
