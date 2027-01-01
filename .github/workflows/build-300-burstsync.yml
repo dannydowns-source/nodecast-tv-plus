@@ -21,6 +21,7 @@ jobs:
       - run: node --check server/services/burstSyncStore.js
       - run: node --check server/services/burstSyncReplay.js
       - run: node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js scripts/burstsync-admission-test.js scripts/burstsync-presets-test.js scripts/burstsync-app-bindings-test.js scripts/burstsync-production-status-test.js scripts/burstsync-process-recovery-test.js scripts/burstsync-evidence-window-test.js scripts/burstsync-recording-reservation-test.js
+      - run: node --test scripts/burstsync-client-cancellation-test.js
       - name: 24-hour virtual playback with real rolling disk receipts
         env:
           BURSTSYNC_EXTENDED_VIRTUAL_HOURS: '24'

@@ -16,7 +16,7 @@ class BurstSyncClient {
         this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;
         this.player=new Browser({videos,Hls,origin,onFailure:reason=>{void this.stop(reason);}});
         this.id=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
-        this.stopPromise=null;this.lastGood=0;this.used=false;
+        this.stopPromise=null;this.admissionRequest=null;this.lastGood=0;this.used=false;
     }
     async request(suffix,body){
         const response=await this.fetcher(this.base+suffix,{method:body===undefined?'GET':'POST',
@@ -28,7 +28,7 @@ class BurstSyncClient {
     #serial(fn){
         const work=this.queue.then(fn);this.queue=work.catch(()=>{});return work;
     }
-    #report(status){try{this.onStatus(status);}catch{}return status;}
+    #report(status){if(!this.stopping)try{this.onStatus(status);}catch{}return status;}
     #basicPlan(status){
         if(!this.player.apply({tiles:status.tiles.map(t=>({tile:t.tile,muted:t.muted,rate:1}))}))
             throw new Error('Local presentation failed');
@@ -38,8 +38,12 @@ class BurstSyncClient {
         this.used=true;
         // Only catalogue selections, never a provider URL, proof or account.
         if(!Array.isArray(channels)||channels.length!==2)throw new Error('Select two channels');
-        const result=await this.request('/admit',{channels:channels.map(c=>({sourceId:c.sourceId,itemId:c.itemId}))});
-        if(!result.supported){this.#report(result);return result;}
+        // Retain the raw admission request (not the subsequent attach work).
+        // Cancellation must wait for a possible late server-owned session ID.
+        this.admissionRequest=this.request('/admit',{channels:channels.map(c=>({sourceId:c.sourceId,itemId:c.itemId}))});
+        const result=await this.admissionRequest;
+        if(this.stopping)throw new Error('Local client stopped');
+        if(result.supported!==true){this.#report(result);return result;}
         await this.#attach(result.sessionId);
         return result;
     }
@@ -51,11 +55,7 @@ class BurstSyncClient {
     }
     async #attach(id){
         if(!uuid(id))throw new Error('Invalid local session ID');
-        if(this.stopping){
-            // Stop may have raced against an in-flight admission response.
-            try{await this.request('/'+id+'/stop',{});}catch{}
-            throw new Error('Local client stopped');
-        }
+        if(this.stopping)throw new Error('Local client stopped');
         this.id=id;
         try{
             const deadline=Date.now()+90000;
@@ -71,7 +71,10 @@ class BurstSyncClient {
             while(!this.stopping&&!this.player.ready()&&Date.now()<deadline)await sleep(100);
             if(this.stopping||!this.player.ready())throw new Error('Local players not ready');
             status=await this.request('/'+id+'/start',{readyTiles:['0','1']});
-            await this.player.start();this.started=true;this.lastGood=Date.now();
+            if(this.stopping)throw new Error('Local client stopped');
+            await this.player.start();
+            if(this.stopping)throw new Error('Local client stopped');
+            this.started=true;this.lastGood=Date.now();
             this.#basicPlan(status);this.#report(status);this.#schedule();
             return status;
         }catch(error){await this.stop('local_start_failed');throw error;}
@@ -94,6 +97,7 @@ class BurstSyncClient {
             return this.#report(await this.request('/'+this.id+'/heartbeat',{}));
         }
         const status=await this.request('/'+this.id+'/feedback',{observations});
+        if(this.stopping)return status;
         if(status.state!=='playing'||!status.presentation||!this.player.apply(status.presentation))
             throw new Error('Local playback ended');
         this.lastGood=Date.now();return this.#report(status);
@@ -106,7 +110,9 @@ class BurstSyncClient {
                     await this.player.pauseTile(command.tile,true);
                     await this.#feedback(); // commit the final observed position before marking it paused
                 }
+                if(this.stopping)throw new Error('Local client stopped');
                 const status=await this.request('/'+this.id+'/control',command);
+                if(this.stopping)throw new Error('Local client stopped');
                 if(command.action==='pause'&&command.paused===false)await this.player.pauseTile(command.tile,false);
                 this.#basicPlan(status);return this.#report(status);
             }catch(error){void this.stop('local_control_failed');throw error;}
@@ -135,9 +141,17 @@ class BurstSyncClient {
         if(this.stopPromise)return this.stopPromise;
         this.stopping=true;this.started=false;clearTimeout(this.timer);this.timer=null;
         this.player.dispose();
-        const id=this.id;
-        this.stopPromise=(async()=>{
+        const pendingAdmission=this.admissionRequest;
+        // Publish the closing state without implying the upstream is free.
+        // Assign stopPromise before invoking any externally supplied callback.
+        this.stopPromise=Promise.resolve().then(async()=>{
             let result={state:'closing',canResumeSingle:false,reason};
+            try{this.onStatus(result);}catch{}
+            let id=this.id;
+            if(!id&&pendingAdmission)try{
+                const admitted=await pendingAdmission;
+                if(admitted?.supported===true&&uuid(admitted.sessionId))id=admitted.sessionId;
+            }catch{}
             if(id)try{
                 const stopped=await this.request('/'+id+'/stop',{});
                 result={state:stopped.state,canResumeSingle:stopped.canResumeSingle===true,reason};
@@ -146,7 +160,7 @@ class BurstSyncClient {
             // The caller may resume only on explicit positive release receipt.
             try{this.onEnd(result);}catch{}
             return result;
-        })();
+        });
         return this.stopPromise;
     }
 }
