@@ -44,7 +44,7 @@ jobs:
                 # These dates are search candidates, not proof of the package revision.
                 [[ "$package" == gcc-13 && "$version" == 13.2.0-6ubuntu1 ]]
                 found=0
-                for snapshot in 20231201T000000Z 20231208T000000Z 20231124T000000Z; do
+                for snapshot in 20231124T000000Z; do
                   list="$(mktemp)"
                   printf 'deb-src [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/%s/ noble main universe\n' "$snapshot" > "$list"
                   opts=(-o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=-)
@@ -57,6 +57,7 @@ jobs:
                   rm -f "$list"
                 done
                 [[ "$found" == 1 ]]
+                sudo apt-get update
               fi
               shopt -s nullglob
               descriptors=(*.dsc)
