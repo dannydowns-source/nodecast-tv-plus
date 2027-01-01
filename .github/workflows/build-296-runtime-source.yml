@@ -65,8 +65,14 @@ jobs:
               dpkg-source -x "${descriptors[0]}" extracted
               test -s extracted/debian/copyright
               cp extracted/debian/copyright packaging-copyright.txt
+              if [[ "$package" == mingw-w64 ]]; then
+                mkdir notices
+                cp extracted/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt notices/
+                cp extracted/mingw-w64-libraries/winpthreads/COPYING notices/winpthreads-COPYING.txt
+                cp extracted/COPYING notices/mingw-COPYING.txt
+              fi
               rm -rf extracted
-              sha256sum -- * > SHA256SUMS
+              find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
             )
           done < runtime-source/packages.tsv
       - uses: actions/upload-artifact@v4
