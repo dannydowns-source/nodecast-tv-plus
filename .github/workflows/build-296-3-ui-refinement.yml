@@ -165,6 +165,9 @@ jobs:
       - name: Validate actual Windows firewall create and repair
         shell: powershell
         run: ./scripts/windows/Test-NodeCastFirewall.ps1
+      - name: Startup health retries and early failure diagnostics
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastStartupHealth.ps1
   approved-installer:
     needs: [provenance, regression, browser-regression, windows-controlled-media, android-audit, windows-firewall-regression]
     if: needs.provenance.outputs.ready == 'true'
