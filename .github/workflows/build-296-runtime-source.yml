@@ -39,7 +39,25 @@ jobs:
             mkdir "$dir"
             (
               cd "$dir"
-              apt-get source --download-only --only-source "$package=$version"
+              if ! apt-get source --download-only --only-source "$package=$version"; then
+                # Historical source lookup: retain Ubuntu archive signature verification.
+                # These dates are search candidates, not proof of the package revision.
+                [[ "$package" == gcc-13 && "$version" == 13.2.0-6ubuntu1 ]]
+                found=0
+                for snapshot in 20231201T000000Z 20231208T000000Z 20231124T000000Z; do
+                  list="$(mktemp)"
+                  printf 'deb-src [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/%s/ noble main universe\n' "$snapshot" > "$list"
+                  opts=(-o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=-)
+                  if sudo apt-get "${opts[@]}" update && apt-get "${opts[@]}" source --download-only --only-source "$package=$version"; then
+                    printf '%s\n' "$snapshot" > snapshot.txt
+                    found=1
+                    rm -f "$list"
+                    break
+                  fi
+                  rm -f "$list"
+                done
+                [[ "$found" == 1 ]]
+              fi
               shopt -s nullglob
               descriptors=(*.dsc)
               [[ ${#descriptors[@]} -eq 1 ]]
