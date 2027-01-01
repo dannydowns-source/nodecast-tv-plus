@@ -7,6 +7,8 @@ const { resolveFFmpegPath } = require('./ffmpegBinary');
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 
 class PermanentRecorder {
+    #reservation = null;
+    #closing = false;
     constructor(directory, options = {}) {
         this.catalogue = options.catalogue || new RecordingCatalogue(directory);
         this.authorize = options.authorize || authorizeMediaUrl;
@@ -14,24 +16,44 @@ class PermanentRecorder {
         this.ffmpeg = options.ffmpeg || resolveFFmpegPath().path;
         this.storage = options.storage || {};
         this.active = new Map();
-        this.starting = false;
+    }
+    get starting() { return this.#reservation !== null; }
+    // All recording writers (direct, shared DVR, local clips) acquire the same
+    // synchronous gate before any asynchronous work or catalogue mutation.
+    acquireWriterReservation() {
+        if (this.#closing || this.starting || this.active.size) throw new Error('Recorder busy');
+        let done;
+        const reservation = { drained: new Promise(resolve => { done = resolve; }) };
+        this.#reservation = reservation;
+        return () => {
+            if (this.#reservation !== reservation) return;
+            this.#reservation = null;
+            done();
+        };
+    }
+    async withWriterReservation(work) {
+        if (typeof work !== 'function') throw new Error('Recording work required');
+        const release = this.acquireWriterReservation();
+        try { return await work(); } finally { release(); }
     }
     // Internal API: caller must resolve and authorize channel ownership and
     // source visibility from the current server catalogue, not client URLs.
     async start({ title, ownerId, mediaUrl, durationSeconds }) {
-        if (this.starting || this.active.size) throw new Error('Recorder busy');
         if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 86400)
             throw new Error('Invalid recording duration');
-        this.starting = true;
+        const release = this.acquireWriterReservation();
         let row;
         try {
             const url = await this.authorize(mediaUrl);
+            if (this.#closing) throw new Error('Recorder shutting down');
             if (!this.ffmpeg) throw new Error('FFmpeg unavailable');
             const space = await this.catalogue.reclaim(64 * 1024 * 1024, this.storage);
             if (!space.canFit) throw new Error('Insufficient recording storage');
+            if (this.#closing) throw new Error('Recorder shutting down');
             row = await this.catalogue.create({ title, ownerId });
             await this.catalogue.transition(row.id, 'pending', 'recording');
             const filename = this.catalogue.mediaPath(row.id);
+            if (this.#closing) throw new Error('Recorder shutting down');
             const child = this.spawn(this.ffmpeg, [
                 '-hide_banner', '-nostdin', '-n', '-loglevel', 'error',
                 '-rw_timeout', '15000000', '-protocol_whitelist', FFMPEG_PROTOCOL_WHITELIST,
@@ -82,7 +104,7 @@ class PermanentRecorder {
                     this.catalogue.transition(row.id, 'pending', 'failed').catch(() => {}));
             }
             throw new Error('Unable to start recording');
-        } finally { this.starting = false; }
+        } finally { release(); }
     }
     stop(id) {
         const job = this.active.get(id);
@@ -95,7 +117,9 @@ class PermanentRecorder {
         return true;
     }
     shutdown() {
+        this.#closing = true;
         for (const id of this.active.keys()) this.stop(id);
+        return this.#reservation?.drained ?? Promise.resolve();
     }
 }
 module.exports = { PermanentRecorder };

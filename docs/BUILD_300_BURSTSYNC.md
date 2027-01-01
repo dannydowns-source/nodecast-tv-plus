@@ -437,3 +437,14 @@ only. A failed/absent gate produces no installer. This is not a GitHub release,
 provider enablement, real-device acceptance, or completion of Build 300/301.
 Production single-connection BurstSync remains unavailable until positively
 verified end-to-end provider ownership and replay evidence exist.
+
+### Shared production recorder reservation
+
+The existing permanent recorder now owns a single synchronous writer reservation
+shared by separate-connection recording startup, shared DVR (held through
+finalization), recent DVR clip export and the internal BurstSync recording
+composition seam. The latter returns only the existing catalogue, storage
+policy, verified managed absolute media binaries and a scoped callback; it
+cannot open media or bypass admission. Shutdown closes new admissions and
+waits for outstanding local writer cleanup. No production BurstSync route or
+provider attestation is enabled by this change.

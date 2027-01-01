@@ -10,6 +10,7 @@ const { saveRecentDvr } = require('../services/smartRecordBuffer');
 const { SharedDvrRecorder } = require('../services/sharedDvrRecorder');
 const { RecordingPlayback } = require('../services/recordingPlayback');
 const { readRecordingStorage } = require('../services/recordingStoragePolicy');
+const { resolveFFmpegPath, resolveFFprobePath } = require('../services/ffmpegBinary');
 const fs = require('node:fs/promises');
 const router = express.Router();
 const { RecordingScheduler } = require('../services/recordingScheduler');
@@ -46,12 +47,11 @@ router.get('/storage', handle(async (req,res) => {
 async function startShared({lease,title,ownerId,durationSeconds,deadlineAt=null}){
     const s=service();
     if(closing||s.starting||s.active.size)throw new Error('Recorder busy');
-    s.starting=true;
-    if(!sharedRecorder)sharedRecorder=new SharedDvrRecorder({catalogue:s.catalogue,timeshift,storage:s.storage});
+    const release=s.acquireWriterReservation();
     try{
-        return await sharedRecorder.start({lease,title,ownerId,durationSeconds,deadlineAt,
-            onFinish:()=>{s.starting=false;}});
-    }catch(error){s.starting=false;throw error;}
+        if(!sharedRecorder)sharedRecorder=new SharedDvrRecorder({catalogue:s.catalogue,timeshift,storage:s.storage});
+        return await sharedRecorder.start({lease,title,ownerId,durationSeconds,deadlineAt,onFinish:release});
+    }catch(error){release();throw error;}
 }
 async function launchScheduled(row,durationSeconds){
     const s=service();
@@ -102,13 +102,10 @@ router.post('/save-buffer', handle(async (req,res) => {
         return res.status(400).json({error:'Invalid DVR clip request'});
     const s = service();
     if (closing || s.starting || s.active.size) return res.status(409).json({error:'Recorder busy'});
-    s.starting = true;
-    try {
-        const result = await saveRecentDvr({catalogue:s.catalogue, timeshift,
-            lease:{captureId, viewerLeaseId, viewerId:req.user.id}, seconds,
-            title, ownerId:req.user.id, storage:s.storage});
-        res.status(201).json(result);
-    } finally { s.starting = false; }
+    const result = await s.withWriterReservation(()=>saveRecentDvr({catalogue:s.catalogue, timeshift,
+        lease:{captureId, viewerLeaseId, viewerId:req.user.id}, seconds,
+        title, ownerId:req.user.id, storage:s.storage}));
+    res.status(201).json(result);
 }));
 router.delete('/:id', handle(async(req,res) => {
     // Schedule cancellation has a separate route and remains unchanged.
@@ -118,6 +115,7 @@ router.post('/start', handle(async (req,res) => {
     const { sourceId, itemId, title, durationSeconds, allowSeparateConnection } = req.body || {};
     if(closing||allowSeparateConnection!==true)return res.status(409).json({error:'Separate recording requires explicit additional provider capacity'});
     const resolved = await resolveChannel(sourceId, itemId);
+    if(closing)return res.status(503).json({error:'Server stopping'});
     const result = await service().start({ title, ownerId:req.user.id,
         mediaUrl:resolved.mediaUrl, durationSeconds });
     res.status(201).json(result);
@@ -161,7 +159,28 @@ router.get('/:id/media', handle(async (req,res) => {
     });
 }));
 router.startScheduler = () => { void player().initialize().catch(()=>{}); schedules().start(); };
-router.shutdown = async () => { closing=true; scheduler?.stop(); await playback?.shutdown().catch(()=>{}); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
+// Internal composition seam only. Production BurstSync admission remains
+// fail-closed until trusted provider ownership and replay are established.
+// No HTTP endpoint exposes this service or binary configuration.
+router.burstSyncRecordingDependencies = () => {
+    if(closing)return null;
+    const ffmpeg=resolveFFmpegPath(),ffprobe=resolveFFprobePath();
+    if(ffmpeg.source!=='managed'||ffprobe.source!=='managed'||
+        !path.isAbsolute(ffmpeg.path||'')||!path.isAbsolute(ffprobe.path||''))return null;
+    const s=service();
+    return {catalogue:s.catalogue,storage:s.storage,ffmpeg:ffmpeg.path,ffprobe:ffprobe.path,
+        withReservation:work=>{
+            if(closing)throw new Error('Server stopping');
+            return s.withWriterReservation(work);
+        }};
+};
+router.shutdown = async () => {
+    closing=true; scheduler?.stop();
+    const drained=recorder?.shutdown();
+    await playback?.shutdown().catch(()=>{});
+    await sharedRecorder?.shutdown();
+    await drained;
+};
 module.exports = router;
 
 
