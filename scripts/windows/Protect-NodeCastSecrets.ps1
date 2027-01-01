@@ -18,7 +18,12 @@ function Set-NodeCastPrivateAcl([string]$Path, [bool]$Directory) {
   $rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl',$inherit,'None','Allow')
   $acl.AddAccessRule($rule)
  }
- Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+ # Apply only the constructed private ACL without requesting audit privileges.
+ if($Directory){
+  [System.IO.DirectoryInfo]::new($Path).SetAccessControl($acl)
+ }else{
+  [System.IO.FileInfo]::new($Path).SetAccessControl($acl)
+ }
 }
 
 function Initialize-NodeCastSecretDirectory([string]$DataDirectory) {
