@@ -13,6 +13,8 @@ class TimeshiftControls {
         this.windowSeconds = 120 * 60;
         this.client = null;
         this.ready = false;
+        this.bufferPrepared = false;
+        this.instantStartupSeconds = null;
         this.status = null;
         this.cancelWarmup = null;
         this.startGeneration = 0;
@@ -61,6 +63,13 @@ class TimeshiftControls {
         // not just three segments. Otherwise the player can start at the
         // oldest edge of an undersized playlist and immediately underrun.
         const requiredMs = ((this.player.getLiveBufferSeconds?.() || 15) + 4) * 1000;
+        const instant = Number.isInteger(options.instantStartupSeconds) && options.instantStartupSeconds >= 0 && options.instantStartupSeconds <= 30;
+        // Two completed segments and measured duration are the minimum for early
+        // playback. Never guess an instant-ready duration from a segment count.
+        const startMs = instant ? Math.max(8000, (options.instantStartupSeconds + 4) * 1000) : requiredMs;
+        this.instantStartupSeconds = instant ? options.instantStartupSeconds : null;
+        this.bufferPrepared = false;
+        const { instantStartupSeconds, ...captureOptions } = options;
         const client = this.createClient(status => {
             if (this.client !== client) return;
             this.status = status;
@@ -69,10 +78,11 @@ class TimeshiftControls {
             if (terminal) {
                 if (this.ready) onFailure();
                 else finish(null);
-            } else if (status.state === 'live' && status.segmentCount >= 3) {
-                const availableMs = Number.isFinite(status.bufferDurationMs)
-                    ? status.bufferDurationMs : status.segmentCount * 4000;
-                if (availableMs >= requiredMs) finish(client.getPlaylistUrl());
+            } else if (status.state === 'live') {
+                const measured = Number.isFinite(status.bufferDurationMs) && status.bufferDurationMs >= 0;
+                const availableMs = measured ? status.bufferDurationMs : (instant ? 0 : status.segmentCount * 4000);
+                if (status.segmentCount >= 3 && availableMs >= requiredMs) this.bufferPrepared = true;
+                if (status.segmentCount >= (instant ? 2 : 3) && availableMs >= startMs) finish(client.getPlaylistUrl());
             }
             this.render();
         });
@@ -81,7 +91,7 @@ class TimeshiftControls {
         this.status = { state: 'warming_up' };
         this.render();
         timeout = setTimeout(() => finish(null), this.warmupMs);
-        void client.attach(channel.sourceId, channel.streamId, options).catch(() => finish(null));
+        void client.attach(channel.sourceId, channel.streamId, captureOptions).catch(() => finish(null));
         const url = await warmup;
         if (this.client !== client) return null;
         this.cancelWarmup = null;
@@ -102,6 +112,8 @@ class TimeshiftControls {
             this.cancelWarmup?.();
             this.cancelWarmup = null;
             this.ready = false;
+            this.bufferPrepared = false;
+            this.instantStartupSeconds = null;
             this.status = null;
             this.dragging = false;
             this.handoff = client.closeForHandoff();
@@ -245,9 +257,9 @@ class TimeshiftControls {
         } else if (!active) {
             status.textContent = '';
         } else if (!this.ready) {
-            status.textContent = 'Building live buffer…';
+            status.textContent = this.instantStartupSeconds !== null ? 'Starting live TV · DVR preparing…' : 'Building live buffer…';
         } else if (!range) {
-            status.textContent = 'Loading DVR playback…';
+            status.textContent = this.instantStartupSeconds !== null && !this.bufferPrepared ? 'DVR preparing…' : 'Loading DVR playback…';
         } else {
             const delay = Math.max(0, Math.round(range.live - this.video.currentTime));
             // Do not move the thumb under the user during a drag.
@@ -259,7 +271,7 @@ class TimeshiftControls {
             const seconds = String(delay % 60).padStart(2, '0');
             const position = this.status?.state === 'reconnecting' ? 'Reconnecting…'
                 : delay <= 3 ? 'LIVE' : '-' + minutes + ':' + seconds;
-            status.textContent = position + ' · ' + availableDuration + ' available';
+            status.textContent = position + ' · ' + availableDuration + ' available' + (this.instantStartupSeconds !== null && !this.bufferPrepared ? ' · DVR preparing' : '');
         }
     }
 }

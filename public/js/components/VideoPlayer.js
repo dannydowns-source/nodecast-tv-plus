@@ -139,6 +139,7 @@ class VideoPlayer {
             forceRemux: false,
             autoTranscode: true,
             liveBufferSeconds: 15,
+            instantDvrStartupSeconds: 5,
             streamFormat: 'm3u8',
             epgRefreshInterval: '24'
         };
@@ -318,9 +319,12 @@ class VideoPlayer {
             }).catch(() => {});
         };
         this.updateTranscodeStatus('transcoding', 'Building live DVR buffer…');
+        // Only use the early start strategy for HLS.js, where we can set a
+        // bounded starting latency. Native HLS retains the conservative warmup.
+        const instantStartupSeconds = typeof Hls !== 'undefined' && Hls.isSupported() ? this.getInstantDvrStartupSeconds() : null;
         let playlist;
         try {
-            playlist = await this.timeshiftControls.start(channel, onFailure, { profile });
+            playlist = await this.timeshiftControls.start(channel, onFailure, { profile, ...(instantStartupSeconds === null ? {} : { instantStartupSeconds }) });
         } catch (error) {
             // The attach may already have opened an upstream connection.
             // Propagate an uncertain handoff past the normal probe fallback.
@@ -333,7 +337,7 @@ class VideoPlayer {
         this.currentUrl = playlist;
         this.updateTranscodeStatus('direct', profile === 'hevc-fmp4' ? 'DVR · Native HEVC' : 'DVR · Compatible');
         try {
-            this.playHls(playlist, { playId, timeshift: true, onFatal: onFailure });
+            this.playHls(playlist, { playId, timeshift: true, instantDvrStartupSeconds: instantStartupSeconds, onFatal: onFailure });
         } catch {
             // HLS setup can throw synchronously (unsupported MSE, for example).
             // Do not allow the normal path to start until the capture is gone.
@@ -351,6 +355,11 @@ class VideoPlayer {
         this.fetchEpgData(channel);
         window.dispatchEvent(new CustomEvent('channelChanged', { detail: channel }));
         return true;
+    }
+
+    getInstantDvrStartupSeconds() {
+        const value = this.settings?.instantDvrStartupSeconds;
+        return Number.isInteger(value) && value >= 0 && value <= 30 ? value : 5;
     }
 
     getLiveBufferSeconds() {
@@ -1919,13 +1928,18 @@ class VideoPlayer {
         return support === 'probably' || support === 'maybe';
     }
 
-    createActiveHls(playId, timeshift = false, archive = false) {
+    createActiveHls(playId, timeshift = false, archive = false, instantDvrStartupSeconds = null) {
         this.audioRecovery?.dispose();
         const config = this.getHlsConfig({ live: !archive });
         if (timeshift || archive) {
             // Never force a DVR viewer who has intentionally rewound to jump
             // back to the buffered live edge.
-            if (timeshift) config.liveMaxLatencyDuration = Infinity;
+            if (timeshift) {
+                config.liveMaxLatencyDuration = Infinity;
+                if (Number.isInteger(instantDvrStartupSeconds) && instantDvrStartupSeconds >= 0 && instantDvrStartupSeconds <= 30) {
+                    config.liveSyncDuration = Math.min(this.getLiveBufferSeconds(), Math.max(4, instantDvrStartupSeconds));
+                }
+            }
             else config.liveMaxLatencyDurationCount = Infinity;
             config.maxLiveSyncPlaybackRate = 1;
         }
@@ -1960,7 +1974,7 @@ class VideoPlayer {
     /**
      * Helper to play HLS stream (reduces duplication)
      */
-    playHls(url, { playId = this._playId, timeshift = false, archive = false, onFatal = null } = {}) {
+    playHls(url, { playId = this._playId, timeshift = false, archive = false, instantDvrStartupSeconds = null, onFatal = null } = {}) {
         this.audioRecovery?.dispose();
         this.audioRecovery = null;
         if (this.hls) {
@@ -1986,7 +2000,7 @@ class VideoPlayer {
         }
 
         if (!Hls.isSupported() && onFatal) { onFatal(); return; }
-        const activeHls = this.createActiveHls(playId, timeshift, archive);
+        const activeHls = this.createActiveHls(playId, timeshift, archive, instantDvrStartupSeconds);
         this.hls.loadSource(url);
         this.hls.attachMedia(this.video);
 
@@ -2609,7 +2623,7 @@ class VideoPlayer {
 }
 
 // Saved by dedicated settings controls, never by cached player volume updates.
-VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries', 'liveBufferSeconds']);
+VideoPlayer.SETTINGS_SAVED_ELSEWHERE = Object.freeze(['authLogRetentionDays', 'authLogMaxEntries', 'liveBufferSeconds', 'instantDvrStartupSeconds']);
 
 // Export
 window.VideoPlayer = VideoPlayer;

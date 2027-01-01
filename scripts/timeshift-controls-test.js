@@ -22,11 +22,15 @@ async function main() {
     let update;
     let closed = 0;
     let failed = 0;
+    let attachedOptions;
+    let attaches = 0;
     const controls = new Controls(player, elements, {
         createClient: onStatus => {
             update = onStatus;
             return {
-                attach: async (sourceId, itemId) => {
+                attach: async (sourceId, itemId, options) => {
+                    attaches++;
+                    attachedOptions = options;
                     assert.equal(sourceId, 7);
                     assert.equal(itemId, 'nine');
                     update({ state: 'warming_up' });
@@ -101,6 +105,43 @@ async function main() {
     assert.equal(controls.ready, false);
     update({ state: 'live', segmentCount: 9, bufferDurationMs: 36000 });
     assert.equal(await safer, '/lease/playlist');
+    controls.stop();
+    player.getLiveBufferSeconds = () => 15;
+    const countBefore = attaches;
+    const instant = controls.start(channel, () => failed++, {profile:'hevc-fmp4', instantStartupSeconds:5});
+    await new Promise(setImmediate);
+    update({state:'live',segmentCount:1,bufferDurationMs:12000});
+    assert.equal(controls.ready,false,'One complete segment is never enough for early start.');
+    update({state:'live',segmentCount:7});
+    assert.equal(controls.ready,false,'InstantPlay cannot infer duration from segment count.');
+    update({state:'live',segmentCount:2,bufferDurationMs:8000});
+    assert.equal(controls.ready,false,'Default 5-second delay needs an extra complete-segment margin.');
+    update({state:'live',segmentCount:3,bufferDurationMs:12000});
+    assert.equal(await instant,'/lease/playlist');
+    assert.equal(controls.ready,true);
+    assert.equal(controls.bufferPrepared,false);
+    assert.match(elements.status.textContent,/DVR preparing/);
+    assert.equal(attaches,countBefore+1,'One upstream DVR capture only.');
+    assert.equal(attachedOptions.profile,'hevc-fmp4');
+    assert.equal('instantStartupSeconds' in attachedOptions,false,'Client-only preference is not sent to provider capture API.');
+    update({state:'live',segmentCount:5,bufferDurationMs:20000});
+    assert.equal(controls.bufferPrepared,true);
+    assert.doesNotMatch(elements.status.textContent,/DVR preparing/);
+    assert.equal(attaches,countBefore+1,'Buffer readiness must not reconnect.');
+    controls.stop();
+    const immediate=controls.start(channel,()=>failed++,{instantStartupSeconds:0});
+    await new Promise(setImmediate);
+    update({state:'live',segmentCount:2,bufferDurationMs:7999});
+    assert.equal(controls.ready,false);
+    update({state:'live',segmentCount:2,bufferDurationMs:8000});
+    assert.equal(await immediate,'/lease/playlist');
+    controls.stop();
+    const maximum=controls.start(channel,()=>failed++,{instantStartupSeconds:30});
+    await new Promise(setImmediate);
+    update({state:'live',segmentCount:8,bufferDurationMs:32000});
+    assert.equal(controls.ready,false);
+    update({state:'live',segmentCount:9,bufferDurationMs:36000});
+    assert.equal(await maximum,'/lease/playlist');
     controls.stop();
     player.currentChannel = { type: 'archive' };
     controls.render();

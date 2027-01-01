@@ -85,6 +85,7 @@ function getDefaultSettings() {
     forceRemux: false,
     autoTranscode: true,
     liveBufferSeconds: 15,
+    instantDvrStartupSeconds: 5,
     streamFormat: 'm3u8',
     epgRefreshInterval: '24',
     automaticUpdateChecks: true,

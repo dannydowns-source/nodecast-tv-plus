@@ -416,6 +416,8 @@ class SettingsPage {
         const autoPlayNextToggle = document.getElementById('setting-autoplay-next');
         const liveBufferSelect = document.getElementById('setting-live-buffer-seconds');
         const bufferStatus = document.getElementById('live-buffer-save-status');
+        const instantDvrInput = document.getElementById('setting-instant-dvr-startup');
+        const instantDvrStatus = document.getElementById('instant-dvr-save-status');
 
         // Load current settings
         if (this.app.player?.settings) {
@@ -426,6 +428,7 @@ class SettingsPage {
             rememberVolumeToggle.checked = this.app.player.settings.rememberVolume;
             autoPlayNextToggle.checked = this.app.player.settings.autoPlayNextEpisode;
             if (liveBufferSelect) liveBufferSelect.value = String(this.app.player.getLiveBufferSeconds());
+            if (instantDvrInput) instantDvrInput.value = String(this.app.player.getInstantDvrStartupSeconds());
         }
 
         liveBufferSelect?.addEventListener('change', async () => {
@@ -442,6 +445,28 @@ class SettingsPage {
                 if (bufferStatus) bufferStatus.textContent = 'Could not save the buffer setting. Please try again.';
             } finally {
                 liveBufferSelect.disabled = false;
+            }
+        });
+
+        instantDvrInput?.addEventListener('change', async () => {
+            const previous = this.app.player.getInstantDvrStartupSeconds();
+            const seconds = Number(instantDvrInput.value);
+            if (!instantDvrInput.value.trim() || !Number.isInteger(seconds) || seconds < 0 || seconds > 30) {
+                instantDvrInput.value = String(previous);
+                if (instantDvrStatus) instantDvrStatus.textContent = 'Enter a whole number from 0 to 30.';
+                return;
+            }
+            instantDvrInput.disabled = true;
+            if (instantDvrStatus) instantDvrStatus.textContent = 'Saving…';
+            try {
+                const updated = await API.settings.update({ instantDvrStartupSeconds: seconds });
+                this.app.player.settings.instantDvrStartupSeconds = updated.instantDvrStartupSeconds;
+                if (instantDvrStatus) instantDvrStatus.textContent = 'Saved. Applies on the next channel start.';
+            } catch {
+                instantDvrInput.value = String(previous);
+                if (instantDvrStatus) instantDvrStatus.textContent = 'Could not save the DVR startup setting.';
+            } finally {
+                instantDvrInput.disabled = false;
             }
         });
 
@@ -1437,6 +1462,8 @@ class SettingsPage {
             if (liveBufferSelect && !liveBufferSelect.disabled) {
                 liveBufferSelect.value = String(this.app.player.getLiveBufferSeconds());
             }
+            const instantDvrInput = document.getElementById('setting-instant-dvr-startup');
+            if (instantDvrInput && !instantDvrInput.disabled) instantDvrInput.value = String(this.app.player.getInstantDvrStartupSeconds());
             if (forceProxyToggle) forceProxyToggle.checked = s.forceProxy || false;
             if (forceTranscodeToggle) forceTranscodeToggle.checked = s.forceTranscode || false;
             if (forceRemuxToggle) forceRemuxToggle.checked = s.forceRemux || false;

@@ -51,6 +51,10 @@ router.put('/', authService.requireAdmin, async (req, res) => {
         ) {
             return res.status(400).json({ error: 'liveBufferSeconds must be 10, 15, 20 or 30' });
         }
+        if (Object.prototype.hasOwnProperty.call(updates, 'instantDvrStartupSeconds') &&
+            (!Number.isInteger(updates.instantDvrStartupSeconds) || updates.instantDvrStartupSeconds < 0 || updates.instantDvrStartupSeconds > 30)) {
+            return res.status(400).json({ error: 'instantDvrStartupSeconds must be an integer from 0 to 30' });
+        }
         const updatedSettings = await settings.update(updates);
 
         // If sync interval changed, restart the server-side sync timer
