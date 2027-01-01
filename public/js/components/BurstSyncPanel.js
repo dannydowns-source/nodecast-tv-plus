@@ -24,14 +24,32 @@ class BurstSyncPanel{
             const pause=this.#button('Pause '+(i+1),()=>this.client.control({action:'pause',tile:String(i),paused:!this.latest?.tiles[i].paused}));
             const audio=this.#button('Audio '+(i+1),()=>this.client.control({action:'audio',tile:String(i)}));
             const main=this.#button('Main '+(i+1),()=>this.client.control({action:'main',tile:String(i)}));
+            const record=this.#button('Save clip '+(i+1),async()=>{
+                this.notice.textContent='Saving local clip…';
+                record.disabled=true;
+                try{
+                    const clip=await this.client.recordClip(String(i));
+                    this.notice.textContent='Saved '+clip.durationSeconds+'s to Recordings';
+                }catch{this.notice.textContent='Clip unavailable — playback continues';}
+            });
             const buffer=element('span','burstsync-buffer','0s');
-            bar.append(pause,audio,main,buffer);tile.append(title,video,bar);this.grid.append(tile);
-            return {tile,title,video,pause,audio,main,buffer};
+            bar.append(pause,audio,main,record,buffer);tile.append(title,video,bar);this.grid.append(tile);
+            return {tile,title,video,pause,audio,main,record,buffer};
         });
         const toolbar=element('div','burstsync-toolbar');
         this.layout=this.#button('Side by side',()=>this.client.control({action:'layout',layout:this.latest?.layout==='pip'?'side-by-side':'pip'}));
         this.stop=this.#button('Stop',()=>this.client.stop('requested'));
-        toolbar.append(this.layout,this.stop);root.replaceChildren(this.status,this.metrics,this.grid,toolbar);
+        this.notice=element('div','burstsync-notice');this.notice.setAttribute('role','status');
+        this.savePreset=this.#button('Save layout',async()=>{
+            try{await this.client.savePreset();this.notice.textContent='Layout saved';}
+            catch{this.notice.textContent='Could not save layout';}
+        });
+        this.applyPreset=this.#button('Restore layout',async()=>{
+            try{await this.client.applyPreset();this.notice.textContent='Layout restored';}
+            catch{this.notice.textContent='No saved layout available';}
+        });
+        toolbar.append(this.layout,this.savePreset,this.applyPreset,this.stop);
+        root.replaceChildren(this.status,this.metrics,this.grid,toolbar,this.notice);
         this.client=new Client({videos:this.tiles.map(t=>t.video),Hls,basePath,
             onStatus:s=>this.render(s),onEnd:s=>{this.render(s);try{onEnd(s);}catch{}}});
         this.render({state:'idle',layout:'pip'});
@@ -56,10 +74,11 @@ class BurstSyncPanel{
         this.grid.dataset.layout=s.layout==='side-by-side'?'side-by-side':'pip';
         this.grid.dataset.main=s.mainTile==='1'?'1':'0';
         this.layout.textContent=s.layout==='side-by-side'?'Picture in picture':'Side by side';
-        this.layout.disabled=!playing;this.stop.disabled=['idle','stopped','unavailable','closing'].includes(state);
+        this.layout.disabled=this.savePreset.disabled=this.applyPreset.disabled=!playing;this.stop.disabled=['idle','stopped','unavailable','closing'].includes(state);
         for(let i=0;i<2;i++){
             const t=this.tiles[i],info=s.tiles?.[i];
             t.pause.disabled=t.audio.disabled=t.main.disabled=!playing;
+            t.record.hidden=!s.canRecord;t.record.disabled=!playing||!s.canRecord;
             t.pause.textContent=(info?.paused?'Resume ':'Pause ')+(i+1);
             t.audio.setAttribute('aria-pressed',String(info?.muted===false));
             t.main.setAttribute('aria-pressed',String(s.mainTile===String(i)));

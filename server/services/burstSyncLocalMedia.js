@@ -22,13 +22,13 @@ class BurstSyncLocalMedia {
         if(typeof clock!=='function')throw new Error('Invalid viewer lease clock');
         this.#clock=clock;
     }
-    register(owner,playback,{runner=null,leaseMs=null,onTerminal=async()=>{}}={}){
+    register(owner,playback,{runner=null,leaseMs=null,record=null,onTerminal=async()=>{}}={}){
 
         const key=identity(owner);
         if(!key||!(playback instanceof BurstSyncPlayback)||this.#entries.size>=8||
             (runner!==null&&(!(runner instanceof BurstSyncRunner)||runner.playback!==playback))||
             (leaseMs!==null&&(!Number.isSafeInteger(leaseMs)||leaseMs<15000||leaseMs>120000))||
-            typeof onTerminal!=='function'||
+            typeof onTerminal!=='function'||(record!==null&&typeof record!=='function')||
             [...this.#entries.values()].some(e=>e.owner===key||e.playback===playback))
             throw new Error('Invalid or occupied local playback registration');
         const status=playback.report();
@@ -39,7 +39,7 @@ class BurstSyncLocalMedia {
         if(!Number.isSafeInteger(now)||now<0)throw new Error('Invalid viewer lease clock');
         this.#entries.set(id,{owner:key,playback,runner,channels:status.tiles.map(t=>t.channelKey),
             leaseMs,expiresAt:leaseMs===null?null:now+leaseMs,onTerminal,stopping:false,stopPromise:null,
-            presentation:new BurstSyncPresentation(),lastFeedback:null,feedbackPending:false});
+            record,recordPending:null,presentation:new BurstSyncPresentation(),lastFeedback:null,feedbackPending:false});
         try{runner?.start();}catch(error){this.#entries.delete(id);throw error;}
         return id;
     }
@@ -60,7 +60,7 @@ class BurstSyncLocalMedia {
         const e=this.#entry(owner,id),r=e.playback.report();
         return {state:r.state,reason:r.reason,connection:r.connection,
             canResumeSingle:r.canResumeSingle,layout:r.layout,mainTile:String(e.channels.indexOf(r.mainKey)),
-            captureRate:r.captureRate,tiles:r.tiles.map((t,i)=>({
+            captureRate:r.captureRate,canRecord:!!e.record&&!e.recordPending,tiles:r.tiles.map((t,i)=>({
                 tile:String(i),positionMs:t.positionMs,bufferedMs:t.bufferedMs,paused:t.paused,muted:t.muted
             }))};
     }
@@ -126,6 +126,23 @@ class BurstSyncLocalMedia {
         }
         return this.status(owner,id);
     }
+    preset(owner,id){return this.#entry(owner,id,{renew:true}).playback.preset();}
+    async applyPreset(owner,id,preset){
+        const e=this.#entry(owner,id,{renew:true});
+        await e.playback.applyPreset(preset);
+        return this.status(owner,id);
+    }
+    record(owner,id,tile,durationMs){
+        const e=this.#entry(owner,id,{renew:true});
+        const channelKey=this.#channel(e,tile),status=e.playback.report();
+        if(!e.record||e.recordPending||status.state!=='playing'||!Number.isSafeInteger(durationMs)||
+            durationMs<1000||durationMs>120000)throw Object.assign(new Error('Clip unavailable'),{statusCode:400});
+        const positionMs=status.tiles.find(t=>t.channelKey===channelKey).positionMs;
+        const pending=Promise.resolve().then(()=>e.record({channelKey,positionMs,durationMs}));
+        e.recordPending=pending;
+        pending.finally(()=>{if(e.recordPending===pending)e.recordPending=null;}).catch(()=>{});
+        return pending;
+    }
     heartbeat(owner,id){
         this.#entry(owner,id,{renew:true});
         return this.status(owner,id);
@@ -134,6 +151,8 @@ class BurstSyncLocalMedia {
         if(status.canResumeSingle){
             // If cleanup fails, retain the closing entry and retry; never
             // silently drop the crash journal or orphan the private store.
+            // Stop upstream first; wait for any already accepted local export before store removal.
+            if(e.recordPending)await e.recordPending.catch(()=>{});
             await e.onTerminal();
             this.#entries.delete(id);
             this.#ended.set(id,{owner:e.owner,until:this.#clock()+120000});

@@ -85,16 +85,16 @@ must remain intact.
 | 300.10 | FocusSync / audio | Muting order, selected audio and real Chromium pitch/rate property tested; physical audio tests pending |
 | 300.11 | QualityGuard | Runtime throughput degradation and low-buffer rate protection tested; actual codec/device telemetry pending |
 | 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; simulated restart journal recovery tested; real process/power-loss recovery pending |
-| 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; staged control panel tested in Chromium; preference persistence pending |
+| 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; owner-scoped layout persistence tested; updated panel browser CI pending |
 | 300.14 | Independent controls | Internal per-tile pause, main/audio focus, layout and bounded position observations tested; staged pause/focus/layout UI tested; seek pending |
-| 300.15 | SmartRecord | Exact local clip remux and existing recording catalogue integration tested; continuous recording and authorized UI routes pending |
+| 300.15 | SmartRecord | Exact local clip remux and existing recording catalogue integration tested; owner-only staged clip route and recording lifecycle tested; updated panel browser CI and production shared reservation pending |
 | 300.16 | Control Centre | Owner-scoped status with layout, main tile, buffer, capture capacity and connection state tested; staged control panel tested; production routes pending |
 | 300.17 | Extended provider/stability tests | 24-hour scheduler simulation and short real Chromium sliding playback tested; real 24-hour wall-clock and provider tests pending |
 | 300.18 | Windows and Android acceptance | Pending |
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js scripts/burstsync-admission-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js scripts/burstsync-admission-test.js scripts/burstsync-presets-test.js scripts/burstsync-app-bindings-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -342,3 +342,34 @@ positions, plays past the initial window, switches audio/layout, pauses and
 resumes a tile, checks different login denial, and obtains a confirmed stop
 with the crash marker removed. This is a short real browser test using
 synthetic provider fixtures; no real provider or TV is certified.
+
+### Saved layouts, SmartRecord UI and application identity checkpoint
+
+The application-binding adapter now uses the actual NodeCast database interfaces
+to resolve visible, unambiguous live catalogue rows from an enabled Xtream
+source with a current catalogue import. A source connection revision change
+invalidates the derived channel identity even if canonical account grouping
+remains unchanged. Admission and every replay operation revalidate the signed-in
+viewer. Staged routes use the verified JWT `req.authSession.sid` and security
+epoch, not the unrelated Express OIDC session ID. Real provider attestation,
+production route mounting and route inventory remain outstanding.
+
+A saved layout retains only PiP/side-by-side, main tile and audio tile. Its
+atomic owner-scoped file uses an opaque HMAC filename, persists across logins,
+and contains no provider or channel information. The panel now offers save
+and restore controls. SmartRecord can save up to 30 seconds of available
+complete, already-played local segments via the panel (server cap 120 seconds);
+the server derives the range and owner, requires a trusted shared recording
+reservation, and accepts at most one export per active session. The exporter
+never opens provider media, uses only the approved media binaries passed by
+the trusted application, and refuses incomplete or changed footage. Stop
+signals upstream cancellation before waiting for any accepted local export
+to finish; it releases ordinary playback only after confirmed cleanup.
+Retention eviction may make a clip unavailable; playback continues. There is
+no continuous recording or production shared reservation integration yet.
+
+Core regressions exercise preset persistence/isolation, real H.264/AAC clip
+remux, application binding visibility/revision checks, owner-only clip
+admission and stop/record races. The staged Chromium CI test additionally
+exercises layout save/restore, local clip export and JWT security-epoch
+isolation. No real IPTV provider is supported by this staging checkpoint.

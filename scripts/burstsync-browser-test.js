@@ -13,6 +13,7 @@ const exec=promisify(execFile);
 const {createTsProbe}=require('../server/services/burstSyncStore');
 const {BurstSyncAdmission}=require('../server/services/burstSyncAdmission');
 const {BurstSyncJournal}=require('../server/services/burstSyncJournal');
+const {RecordingCatalogue}=require('../server/services/recordingCatalogue');
 const {ConnectionGuard}=require('../server/services/burstSyncCore');
 const {absoluteObservation,localPair}=require('../public/js/components/BurstSyncBrowser');
 const {createBurstSyncLocalRouter}=require('../server/routes/burstSyncLocal');
@@ -58,9 +59,14 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     const source={id:1,type:'xtream',enabled:1,url:'https://fixture.example',username:'fixture',password:'synthetic'};
     let elapsed=0,active=0,peak=0,requests=0;
     const wallStart=Date.now(),journal=new BurstSyncJournal(root);
-    manager=new BurstSyncAdmission({root,secret,guard,clock:()=>NOW+elapsed+Date.now()-wallStart,monotonic:()=>elapsed,
+    const catalogue=new RecordingCatalogue(path.join(root,'recordings'));
+    let reservations=0;
+    manager=new BurstSyncAdmission({root,secret,guard,recording:{catalogue,ffmpeg,ffprobe,
+        readStorage:async()=>({recordingHeadroomBytes:1024**3}),
+        // Fixture owns the whole recording catalogue; real app must supply its shared reservation.
+        withReservation:async work=>{reservations++;return work();}},clock:()=>NOW+elapsed+Date.now()-wallStart,monotonic:()=>elapsed,
         resolveChannel:async(sourceId,itemId)=>({sourceId,source,channel:{item_id:itemId},key:itemId==='1'?A:B}),
-        authorizePair:({owner})=>owner===7,probe:createTsProbe(ffprobe),
+        authorizePair:({owner})=>owner===7,isViewerCurrent:({owner,sessionId,authEpoch})=>owner===7&&sessionId==='login-7'&&authEpoch===0,probe:createTsProbe(ffprobe),
         providerFor:pair=>({
             stillAuthorized:()=>true,
             inspectAccount:()=>({accountKey:pair.accountKey,channelKeys:pair.channelKeys,authorized:true,replayAuthorized:true,
@@ -112,9 +118,10 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
         }
         next();
     },createBurstSyncLocalRouter({media:manager.media,admission:manager,requireAuth:(req,res,next)=>{
-        if(req.headers.cookie?.includes('fixture=owner7')){req.user={id:7};req.sessionID='login-7';}
-        else if(req.headers.cookie?.includes('fixture=otherLogin')){req.user={id:7};req.sessionID='another-login';}
-        else if(req.headers.cookie?.includes('fixture=other')){req.user={id:8};req.sessionID='login-8';}
+        if(req.headers.cookie?.includes('fixture=owner7')){req.user={id:7};req.authSession={sid:'login-7',authEpoch:0};}
+        else if(req.headers.cookie?.includes('fixture=otherEpoch')){req.user={id:7};req.authSession={sid:'login-7',authEpoch:1};}
+        else if(req.headers.cookie?.includes('fixture=otherLogin')){req.user={id:7};req.authSession={sid:'another-login',authEpoch:0};}
+        else if(req.headers.cookie?.includes('fixture=other')){req.user={id:8};req.authSession={sid:'login-8',authEpoch:0};}
         else return res.status(401).end();
         next();
     }}));
@@ -135,7 +142,7 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     assert.equal(result.supported,true,JSON.stringify(result));
     const localBase=base+'/api/burstsync/local/'+result.sessionId;
     assert.equal((await fetch(localBase+'/status')).status,401);
-    for(const cookie of ['fixture=other','fixture=otherLogin']){
+    for(const cookie of ['fixture=other','fixture=otherLogin','fixture=otherEpoch']){
         assert.equal((await fetch(localBase+'/status',{headers:{Cookie:cookie}})).status,404);
         assert.equal((await fetch(localBase+'/stop',{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json'},body:'{}'})).status,404);
     }
@@ -147,6 +154,11 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     assert.ok(observed.obs?.every(o=>o.positionMs>=START+26000),JSON.stringify(observed));
     assert.ok(Math.abs(observed.obs[0].positionMs-observed.obs[1].positionMs)<=2000,JSON.stringify(observed));
     assert.ok(laterRequests.every(x=>x.size>0),'Both players must request newly published local media');
+    await page.getByRole('button',{name:'Save clip 1',exact:true}).click();
+    await page.waitForFunction(()=>panel.notice.textContent.startsWith('Saved ')||panel.notice.textContent.includes('unavailable'),{},{timeout:15000});
+    assert.match(await page.evaluate(()=>panel.notice.textContent),/^Saved /);
+    const recorded=await catalogue.listFor({id:7});assert.equal(recorded.length,1);assert.equal(recorded[0].state,'completed');
+    assert.equal((await catalogue.listFor({id:8})).length,0);assert.equal(reservations,1);
     await page.getByRole('button',{name:'Audio 2'}).click();
     await page.waitForFunction(()=>videos[0].muted&& !videos[1].muted);
     await page.getByRole('button',{name:'Pause 2'}).click();
@@ -158,6 +170,12 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     assert.equal(await page.evaluate(()=>window.end),undefined);
     await page.getByRole('button',{name:'Side by side'}).click();
     await page.waitForFunction(()=>panel.grid.dataset.layout==='side-by-side');
+    await page.getByRole('button',{name:'Save layout',exact:true}).click();
+    await page.waitForFunction(()=>panel.notice.textContent==='Layout saved');
+    await page.getByRole('button',{name:'Picture in picture',exact:true}).click();
+    await page.waitForFunction(()=>panel.grid.dataset.layout==='pip');
+    await page.getByRole('button',{name:'Restore layout',exact:true}).click();
+    await page.waitForFunction(()=>panel.grid.dataset.layout==='side-by-side'&&panel.notice.textContent==='Layout restored');
     await page.getByRole('button',{name:'Stop',exact:true}).click();
     await page.waitForFunction(()=>window.end);
     assert.equal(await page.evaluate(()=>window.end.canResumeSingle),true);

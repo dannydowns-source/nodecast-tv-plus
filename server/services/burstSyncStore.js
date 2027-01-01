@@ -310,6 +310,25 @@ class BurstSyncStore {
         });
     }
 
+    // Select complete, contiguous segments already consumed by this tile.
+    // The last partial segment is excluded; never save unplayed future footage.
+    recentRecordingRange(channelKey,positionMs,maxDurationMs) {
+        return this.#serial(()=>{
+            this.#check();
+            if(!this.#channels.has(channelKey)||!time(positionMs)||!time(maxDurationMs)||
+                maxDurationMs<1000||maxDurationMs>120000)throw failure('invalid_recording_range');
+            const eligible=this.#ordered(channelKey).filter(s=>s.endMs<=positionMs&&s.startMs>=positionMs-maxDurationMs);
+            const last=eligible.at(-1);
+            if(!last||positionMs-last.endMs>10000)throw failure('recording_gap');
+            let start=last.startMs;
+            for(let i=eligible.length-2;i>=0;i--){
+                if(eligible[i].endMs!==start)break;
+                start=eligible[i].startMs;
+            }
+            return {startMs:start,endMs:last.endMs};
+        });
+    }
+
     // Trusted local clip planner. A subsequent read can still fail if its
     // receipt was evicted; the exporter must abort rather than skip media.
     recordingRange(channelKey,startMs,endMs) {

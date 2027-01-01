@@ -13,6 +13,9 @@ const {CapabilityCollector}=require('./burstSyncCapability');
 const {BurstSyncSession}=require('./burstSyncSession');
 const {BurstSyncPlayback}=require('./burstSyncPlayback');
 const {BurstSyncRunner}=require('./burstSyncRunner');
+const {BurstSyncPresets}=require('./burstSyncPresets');
+const {saveBurstSyncClip}=require('./burstSyncSmartRecord');
+const {RecordingCatalogue}=require('./recordingCatalogue');
 const {BurstSyncLocalMedia}=require('./burstSyncLocalMedia');
 const denied=reason=>({supported:false,mode:'single',reason});
 const validTime=n=>Number.isSafeInteger(n)&&n>=0;
@@ -20,10 +23,10 @@ const secretOk=s=>(typeof s==='string'||Buffer.isBuffer(s))&&Buffer.byteLength(s
 
 // Derive from the existing verified user identity and authenticated session ID,
 // not a browser query/body field. This distinguishes two logins by one user.
-function createViewerPrincipal(secret,owner,sessionId){
+function createViewerPrincipal(secret,owner,sessionId,authEpoch=0){
     if(!secretOk(secret)||!['string','number'].includes(typeof owner)||!String(owner).length||
-        String(owner).length>128||typeof sessionId!=='string'||!sessionId||sessionId.length>512)return null;
-    return createHmac('sha256',secret).update(JSON.stringify(['burstsync-viewer-v1',String(owner),sessionId])).digest('hex');
+        String(owner).length>128||typeof sessionId!=='string'||!sessionId||sessionId.length>512||!Number.isSafeInteger(authEpoch)||authEpoch<0)return null;
+    return createHmac('sha256',secret).update(JSON.stringify(['burstsync-viewer-v1',String(owner),sessionId,authEpoch])).digest('hex');
 }
 
 /**
@@ -33,23 +36,37 @@ function createViewerPrincipal(secret,owner,sessionId){
  * Must initialize before any ordinary media operations when eventually mounted.
  */
 class BurstSyncAdmission {
-    #guard;#journal;#media;#root;#secret;#resolve;#authorize;#providerFor;#probe;
-    #clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
+    #guard;#journal;#media;#root;#secret;#resolve;#authorize;#viewerCurrent;#providerFor;#probe;
+    #presets;#recording;#clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
     #current=null;#crash=null;#pending=null;#blocked=false;#recovering=false;
-    constructor({root,secret,resolveChannel,authorizePair,providerFor=()=>null,probe,
-        guard=sharedGuard,clock=Date.now,monotonic=()=>performance.now(),leaseMs=60000}={}){
+    constructor({root,secret,resolveChannel,authorizePair,isViewerCurrent,providerFor=()=>null,probe,
+        recording=null,guard=sharedGuard,clock=Date.now,monotonic=()=>performance.now(),leaseMs=60000}={}){
         if(!path.isAbsolute(root||'')||!secretOk(secret)||!(guard instanceof ConnectionGuard)||
-            [resolveChannel,authorizePair,providerFor,probe,clock,monotonic].some(f=>typeof f!=='function')||
+            [resolveChannel,authorizePair,isViewerCurrent,providerFor,probe,clock,monotonic].some(f=>typeof f!=='function')||
             !Number.isSafeInteger(leaseMs)||leaseMs<15000||leaseMs>120000)
             throw new Error('Trusted admission dependencies are required');
-        this.#root=root;this.#secret=secret;this.#resolve=resolveChannel;this.#authorize=authorizePair;
+        this.#root=root;this.#secret=secret;this.#resolve=resolveChannel;this.#authorize=authorizePair;this.#viewerCurrent=isViewerCurrent;
         this.#providerFor=providerFor;this.#probe=probe;this.#guard=guard;this.#clock=clock;
         this.#monotonic=monotonic;this.#leaseMs=leaseMs;
         this.#journal=new BurstSyncJournal(root);
+        this.#presets=new BurstSyncPresets(root,secret);
+        if(recording!==null&&(!(recording.catalogue instanceof RecordingCatalogue)||
+            !path.isAbsolute(recording.ffmpeg||'')||!path.isAbsolute(recording.ffprobe||'')||
+            typeof recording.withReservation!=='function'))throw new Error('Trusted shared recording reservation required');
+        this.#recording=recording;
         this.#media=new BurstSyncLocalMedia({clock});
     }
     get media(){return this.#media;}
-    viewerPrincipal(owner,sessionId){return createViewerPrincipal(this.#secret,owner,sessionId);}
+    viewerPrincipal(owner,sessionId,authEpoch=0){return createViewerPrincipal(this.#secret,owner,sessionId,authEpoch);}
+    async readPreset(owner){return this.#presets.read(owner);}
+    async savePreset(owner,principal,id){
+        return this.#presets.save(owner,this.#media.preset(principal,id));
+    }
+    async applyPreset(owner,principal,id){
+        const preset=await this.#presets.read(owner);
+        if(!preset)throw Object.assign(new Error('No preset saved'),{statusCode:404});
+        return this.#media.applyPreset(principal,id,preset);
+    }
     status(){
         return {state:this.#blocked||this.#crash||(this.#current&&
             (this.#guard.status(this.#current.accountKey).state==='quarantined'||!this.#pending&&!this.#current.id))?'recovery_required':
@@ -83,21 +100,22 @@ class BurstSyncAdmission {
         const pair=identifyResolvedPair(resolved,this.#secret);
         return pair.supported?{resolved,...pair}:null;
     }
-    admit({owner,sessionId,channels}={}){
+    admit({owner,sessionId,authEpoch=0,channels}={}){
         if(!this.#initialized||this.#closing)return Promise.resolve(denied('admission_unavailable'));
         if(this.#blocked||this.#crash)return Promise.resolve(denied('provider_recovery_required'));
         if(this.#pending||this.#current)return Promise.resolve(denied('connection_busy'));
-        const principal=createViewerPrincipal(this.#secret,owner,sessionId);
+        const principal=createViewerPrincipal(this.#secret,owner,sessionId,authEpoch);
         if(!principal)return Promise.resolve(denied('viewer_identity_unconfirmed'));
         const selected=Array.isArray(channels)?channels.map(c=>({sourceId:c?.sourceId,itemId:c?.itemId})):null;
-        const pending=this.#admit({owner,principal,channels:selected});
+        const pending=this.#admit({owner,sessionId,authEpoch,principal,channels:selected});
         this.#pending=pending;
         pending.finally(()=>{if(this.#pending===pending)this.#pending=null;}).catch(()=>{});
         return pending;
     }
-    async #admit({owner,principal,channels}){
+    async #admit({owner,sessionId,authEpoch,principal,channels}){
         let c;
         try{
+            if(await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return denied('viewer_identity_unconfirmed');
             const pair=await this.#resolvePair(owner,channels);
             if(!pair||this.#closing)return denied('account_identity_unconfirmed');
             // Trusted server registry only; returning null makes no provider request.
@@ -113,7 +131,7 @@ class BurstSyncAdmission {
             this.#current=c;
             c.record=await this.#journal.create(pair.accountKey,this.#clock());
             const stillAuthorized=async request=>{
-                if(this.#closing)return false;
+                if(this.#closing||await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return false;
                 const fresh=await this.#resolvePair(owner,channels);
                 return !!fresh&&fresh.accountKey===pair.accountKey&&fresh.channelKeys.every((k,i)=>k===pair.channelKeys[i])&&
                     !this.#closing&&await provider.stillAuthorized(request)===true;
@@ -153,7 +171,21 @@ class BurstSyncAdmission {
                 evidence:result.evidence,channelKeys:pair.channelKeys,initialPlayheadMs,now,monotonic:this.#monotonic});
             c.playback=await BurstSyncPlayback.create({session:c.session,store:c.store,targetDurationSeconds});
             const runner=new BurstSyncRunner({playback:c.playback,clock:this.#clock});
-            c.id=this.#media.register(principal,c.playback,{runner,leaseMs:this.#leaseMs,onTerminal:()=>this.#cleanup(c)});
+            const record=this.#recording?async({channelKey,positionMs,durationMs})=>{
+                if(!await stillAuthorized({channelKey}))throw new Error('Recording authorization changed');
+                const index=pair.channelKeys.indexOf(channelKey);
+                if(index<0)throw new Error('Unknown recording tile');
+                const range=await c.store.recentRecordingRange(channelKey,positionMs,durationMs);
+                // Reservation belongs to the shared recording manager, not a client.
+                // Keep provider capture entirely separate from the local exporter.
+                return this.#recording.withReservation(async()=>{
+                    if(!await stillAuthorized({channelKey}))throw new Error('Recording authorization changed');
+                    const clip=await saveBurstSyncClip({...this.#recording,store:c.store,channelKey,...range,
+                        ownerId:owner,title:'BurstSync saved clip — channel '+(index+1)});
+                    return {id:clip.id,state:clip.state,durationSeconds:clip.durationSeconds};
+                });
+            }:null;
+            c.id=this.#media.register(principal,c.playback,{runner,leaseMs:this.#leaseMs,record,onTerminal:()=>this.#cleanup(c)});
             return {supported:true,mode:'delayed-dual',sessionId:c.id};
         }catch{
             if(c){

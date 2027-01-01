@@ -21,7 +21,10 @@ function createBurstSyncLocalRouter({media,requireAuth,principal=req=>req.user?.
     router.use((req,res,next)=>{
         res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
         if(req.user?.id==null)return res.status(401).end();
-        req.burstSyncPrincipal=admission?admission.viewerPrincipal(req.user.id,req.sessionID):principal(req);
+        // The real application authenticates a JWT, not an Express OIDC
+        // session cookie. Bind to the verified JWT sid + security epoch.
+        req.burstSyncPrincipal=admission?admission.viewerPrincipal(req.user.id,req.authSession?.sid,req.authSession?.authEpoch):principal(req);
+        if(admission&&!Number.isSafeInteger(req.authSession?.authEpoch))return res.status(401).end();
         if(req.burstSyncPrincipal==null)return res.status(401).end();
         next();
     });
@@ -39,7 +42,10 @@ function createBurstSyncLocalRouter({media,requireAuth,principal=req=>req.user?.
     };
     if(admission){
         const admissionLimit=rateLimit({windowMs:60000,limit:4,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-7',legacyHeaders:false});
-        router.post('/admit',admissionLimit,controls(req=>admission.admit({owner:req.user.id,sessionId:req.sessionID,channels:req.body?.channels})));
+        router.post('/admit',admissionLimit,controls(req=>admission.admit({owner:req.user.id,sessionId:req.authSession.sid,authEpoch:req.authSession.authEpoch,channels:req.body?.channels})));
+        router.post('/:id/save-preset',limit,controls(req=>admission.savePreset(req.user.id,req.burstSyncPrincipal,req.params.id)));
+        router.post('/:id/apply-preset',limit,controls(req=>admission.applyPreset(req.user.id,req.burstSyncPrincipal,req.params.id)));
+        router.post('/:id/record-clip',admissionLimit,controls(req=>media.record(req.burstSyncPrincipal,req.params.id,req.body?.tile,req.body?.durationMs)));
     }
     router.get('/:id/status',limit,controls(req=>media.status(req.burstSyncPrincipal,req.params.id)));
     router.get('/:id/:tile/:filename',(req,res)=>media.serve(res,{owner:req.burstSyncPrincipal,id:req.params.id,

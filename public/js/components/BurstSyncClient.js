@@ -112,6 +112,25 @@ class BurstSyncClient {
             }catch(error){void this.stop('local_control_failed');throw error;}
         });
     }
+    savePreset(){
+        return this.#serial(async()=>{
+            if(!this.started||this.stopping)throw new Error('Local playback is not active');
+            return this.request('/'+this.id+'/save-preset',{});
+        });
+    }
+    applyPreset(){
+        return this.#serial(async()=>{
+            if(!this.started||this.stopping)throw new Error('Local playback is not active');
+            const status=await this.request('/'+this.id+'/apply-preset',{});
+            if(!this.stopping){this.#basicPlan(status);this.#report(status);}
+            return status;
+        });
+    }
+    recordClip(tile,durationMs=30000){
+        if(!this.started||this.stopping)return Promise.reject(new Error('Local playback is not active'));
+        // Do not hold the feedback queue during a local remux.
+        return this.request('/'+this.id+'/record-clip',{tile,durationMs});
+    }
     stop(reason='requested'){
         if(this.stopPromise)return this.stopPromise;
         this.stopping=true;this.started=false;clearTimeout(this.timer);this.timer=null;

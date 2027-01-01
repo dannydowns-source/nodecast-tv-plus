@@ -184,3 +184,30 @@ test('layout presets and main/audio selection never reorder local tile identitie
     assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
     assert.equal(peak(),1);
 });
+
+test('local clip admission is owner-scoped, single-flight and stop awaits accepted local export',async t=>{
+    const {BurstSyncLocalMedia}=require('../server/services/burstSyncLocalMedia');
+    const {playback:p}=await fixture(t);
+    const media=new BurstSyncLocalMedia();
+    let release,entered,cleaned=false;
+    const wait=new Promise(resolve=>{release=resolve;});
+    const started=new Promise(resolve=>{entered=resolve;});
+    const id=media.register(7,p,{record:async request=>{
+        assert.deepEqual(request,{channelKey:A,positionMs:START+8000,durationMs:30000});
+        entered();await wait;return {id:'fixture-recording',state:'completed',durationSeconds:8};
+    },onTerminal:async()=>{cleaned=true;}});
+    await prefill(p);await media.start(7,id,['0','1']);await media.position(7,id,'0',START+8000);
+    assert.throws(()=>media.record(8,id,'0',30000),{statusCode:404});
+    assert.throws(()=>media.record(7,id,'0',120001),{statusCode:400});
+    const record=media.record(7,id,'0',30000);await started;
+    assert.equal(media.status(7,id).canRecord,false);
+    assert.throws(()=>media.record(7,id,'1',30000),{statusCode:400});
+    let stopped=false;
+    const stop=media.stop(7,id).then(s=>{stopped=true;return s;});
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(stopped,false);assert.equal(cleaned,false);
+    release();assert.equal((await record).state,'completed');
+    assert.equal((await stop).canResumeSingle,true);assert.equal(cleaned,true);
+    assert.equal((await media.stop(7,id)).canResumeSingle,true);
+    assert.throws(()=>media.stop(8,id),{statusCode:404});
+});

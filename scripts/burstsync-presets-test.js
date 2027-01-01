@@ -1,0 +1,20 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
+const {BurstSyncPresets}=require('../server/services/burstSyncPresets');
+test('layout preference persists across login and process, isolates users and strips source details',async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-presets-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const secret='x'.repeat(32),a=new BurstSyncPresets(root,secret);
+    const preset={layout:'side-by-side',mainTile:1,audioTile:0};
+    assert.equal(await a.read(7),null);
+    assert.deepEqual(await a.save(7,{...preset,url:'https://example.org/secret',channelId:123}),preset);
+    const b=new BurstSyncPresets(root,secret);
+    assert.deepEqual(await b.read(7),preset);assert.equal(await b.read(8),null);
+    const files=await fs.readdir(path.join(root,'burstsync-presets'));
+    assert.equal(files.length,1);assert.match(files[0],/^[a-f0-9]{64}\.json$/);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(root,'burstsync-presets',files[0]),'utf8')),preset);
+    assert.throws(()=>a.save(7,{...preset,audioTile:2}),{statusCode:400});
+    await Promise.all([a.save(7,{...preset,layout:'pip'}),a.save(7,preset)]);
+    assert.deepEqual(await a.read(7),preset);
+});

@@ -21,7 +21,7 @@ async function fixture(t,{unsupported=false,release=true}={}){
     let elapsed=0,active=0,peak=0,requests=0,releaseAllowed=release,allowed=true;
     const manager=new BurstSyncAdmission({root,secret:SECRET,guard,clock:()=>START+elapsed,monotonic:()=>elapsed,
         resolveChannel:async(id,itemId)=>({sourceId:id,source:{...source},key:itemId==='1'?A:B,channel:{item_id:itemId}}),
-        authorizePair:()=>allowed,probe:()=>true,
+        authorizePair:()=>allowed,isViewerCurrent:()=>allowed,probe:()=>true,
         providerFor:pair=>unsupported?null:{
             stillAuthorized:()=>allowed,
             inspectAccount:()=>({accountKey:pair.accountKey,channelKeys:pair.channelKeys,authorized:true,
@@ -58,6 +58,10 @@ test('admission denies unknown provider and active ordinary media without openin
     const f=await fixture(t,{unsupported:true});
     assert.equal((await f.manager.admit(request)).reason,'provider_replay_unverified');
     assert.equal(f.requests(),0);assert.equal(await f.journal.read(),null);
+    const revoked=await fixture(t);
+    revoked.revoke();
+    assert.equal((await revoked.manager.admit(request)).reason,'viewer_identity_unconfirmed');
+    assert.equal(revoked.requests(),0);
     const live=f.guard.beginOrdinary();
     assert.equal(await f.guard.finishOrdinary(live,()=>true),true);
     const g=await fixture(t);
@@ -75,6 +79,13 @@ test('trusted synthetic provider admission holds global barrier across measureme
     assert.equal((await f.manager.admit(request)).reason,'connection_busy');
     assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
     assert.equal(f.manager.media.status(principal,admitted.sessionId).tiles.length,2);
+    assert.deepEqual(await f.manager.savePreset(7,principal,admitted.sessionId),{layout:'pip',mainTile:0,audioTile:0});
+    assert.equal(await f.manager.readPreset(8),null);
+    await f.manager.media.control(principal,admitted.sessionId,{action:'layout',layout:'side-by-side'});
+    assert.equal((await f.manager.applyPreset(7,principal,admitted.sessionId)).layout,'pip');
+    await assert.rejects(f.manager.savePreset(7,createViewerPrincipal(SECRET,7,'another-login'),admitted.sessionId),{statusCode:404});
+    assert.throws(()=>f.manager.media.record(principal,admitted.sessionId,'0',30000),{statusCode:400});
+    assert.throws(()=>f.manager.media.status(createViewerPrincipal(SECRET,7,request.sessionId,1),admitted.sessionId),{statusCode:404});
     assert.throws(()=>f.manager.media.status(createViewerPrincipal(SECRET,7,'same-user-other-login'),admitted.sessionId),{statusCode:404});
     assert.equal((await f.manager.media.stop(principal,admitted.sessionId)).canResumeSingle,true);
     assert.equal(await f.journal.read(),null);
@@ -111,7 +122,7 @@ test('crash marker survives simulated process replacement; stale or mismatched r
     const journal=new BurstSyncJournal(root),record=await journal.create(A,START);
     const guard=new ConnectionGuard();
     const manager=new BurstSyncAdmission({root,secret:SECRET,guard,clock:()=>START+10000,resolveChannel:()=>null,
-        authorizePair:()=>false,probe:()=>true});
+        authorizePair:()=>false,isViewerCurrent:()=>false,probe:()=>true});
     t.after(async()=>{await manager.shutdown();await fs.rm(root,{recursive:true,force:true});});
     assert.equal((await manager.initialize()).state,'recovery_required');
     assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
