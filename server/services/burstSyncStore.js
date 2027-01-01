@@ -310,6 +310,21 @@ class BurstSyncStore {
         });
     }
 
+    // Trusted local clip planner. A subsequent read can still fail if its
+    // receipt was evicted; the exporter must abort rather than skip media.
+    recordingRange(channelKey,startMs,endMs) {
+        return this.#serial(()=>{
+            this.#check();
+            if(!this.#channels.has(channelKey)||!time(startMs)||!time(endMs)||endMs<=startMs)
+                throw failure('invalid_recording_range');
+            const segments=this.#ordered(channelKey).filter(s=>s.startMs>=startMs&&s.endMs<=endMs);
+            let cursor=startMs;
+            for(const s of segments){if(s.startMs!==cursor)throw failure('recording_gap');cursor=s.endMs;}
+            if(cursor!==endMs)throw failure('recording_gap');
+            return segments.map(s=>this.#public(s));
+        });
+    }
+
     // Diagnostic finite HLS snapshot for an already committed contiguous range.
     // This is NOT the production sliding live playlist (stable sequence and
     // reader/eviction coordination are a separate integration requirement).

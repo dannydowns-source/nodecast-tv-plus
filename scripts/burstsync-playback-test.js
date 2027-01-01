@@ -166,3 +166,21 @@ test('owner-scoped local HTTP media permits only registered owner and correct ti
     assert.equal((await media.stop(7,id)).canResumeSingle,true);
     assert.equal((await get('/0/'+file)).status,404);
 });
+
+test('layout presets and main/audio selection never reorder local tile identities or acquire another upstream slot',async t=>{
+    const {playback:p,guard,peak}=await fixture(t);
+    await prefill(p);await p.start([A,B]);
+    const original=p.preset();
+    assert.deepEqual(original,{layout:'pip',mainTile:0,audioTile:0});
+    await p.setLayout('side-by-side');
+    await p.selectMain(B);
+    assert.deepEqual(p.preset(),{layout:'side-by-side',mainTile:1,audioTile:1});
+    assert.deepEqual(p.report().tiles.map(t=>t.channelKey),[A,B]);
+    await p.selectAudio(A);
+    assert.deepEqual(p.preset(),{layout:'side-by-side',mainTile:1,audioTile:0});
+    await p.applyPreset(original);
+    assert.deepEqual(p.preset(),original);
+    await assert.rejects(p.applyPreset({layout:'pip',mainTile:2,audioTile:0}),{code:'invalid_layout_preset'});
+    assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
+    assert.equal(peak(),1);
+});

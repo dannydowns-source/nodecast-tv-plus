@@ -38,7 +38,8 @@ class BurstSyncLocalMedia {
     status(owner,id){
         const e=this.#entry(owner,id),r=e.playback.report();
         return {state:r.state,reason:r.reason,connection:r.connection,
-            canResumeSingle:r.canResumeSingle,tiles:r.tiles.map((t,i)=>({
+            canResumeSingle:r.canResumeSingle,layout:r.layout,mainTile:String(e.channels.indexOf(r.mainKey)),
+            captureRate:r.captureRate,tiles:r.tiles.map((t,i)=>({
                 tile:String(i),positionMs:t.positionMs,bufferedMs:t.bufferedMs,paused:t.paused,muted:t.muted
             }))};
     }

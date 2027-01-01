@@ -22,6 +22,8 @@ class BurstSyncPlayback {
     #ready=false;
     #reason='prefill';
     #audio;
+    #main;
+    #layout='pip';
     #closed=false;
 
     static async create({session,store,targetDurationSeconds=4,maxEntries=128}){
@@ -36,7 +38,7 @@ class BurstSyncPlayback {
                 const reader=await store.openLiveReader(b.channelKey,b.playheadMs,{targetDurationSeconds,maxEntries});
                 p.#tiles.set(b.channelKey,{reader,positionMs:b.playheadMs,paused:false,view:null});
             }
-            p.#audio=initial.buffers[0].channelKey;
+            p.#audio=initial.buffers[0].channelKey;p.#main=p.#audio;
             return p;
         }catch(error){
             session.stop();
@@ -67,7 +69,7 @@ class BurstSyncPlayback {
         return {state:this.#stopped?(s.canResumeSingle?'stopped':'closing'):
             this.#started?'playing':this.#ready?'ready':'prefill',
             reason:this.#reason,connection:s.connection,canResumeSingle:s.canResumeSingle,
-            audioKey:this.#audio,tiles:[...this.#tiles].map(([channelKey,t])=>({
+            audioKey:this.#audio,mainKey:this.#main,layout:this.#layout,captureRate:s.captureRate,tiles:[...this.#tiles].map(([channelKey,t])=>({
                 channelKey,positionMs:t.positionMs,paused:t.paused,muted:channelKey!==this.#audio,
                 bufferedMs:Math.max(0,(t.view?.bufferedThroughMs??t.positionMs)-t.positionMs)
             }))};
@@ -127,6 +129,37 @@ class BurstSyncPlayback {
         return this.#serial(()=>{
             this.#requireActive();this.#tile(channelKey);
             this.#audio=channelKey;
+            return this.report();
+        });
+    }
+    // Stable tile IDs remain independent of visual layout and audio focus.
+    // Presets are internal preference data, not source/connection commands.
+    setLayout(layout){
+        return this.#serial(()=>{
+            this.#requireActive();
+            if(!['pip','side-by-side'].includes(layout))throw fail('invalid_layout');
+            this.#layout=layout;return this.report();
+        });
+    }
+    selectMain(channelKey){
+        return this.#serial(()=>{
+            this.#requireActive();this.#tile(channelKey);
+            if(this.#audio===this.#main)this.#audio=channelKey;
+            this.#main=channelKey;return this.report();
+        });
+    }
+    preset(){
+        const keys=[...this.#tiles.keys()];
+        return {layout:this.#layout,mainTile:keys.indexOf(this.#main),audioTile:keys.indexOf(this.#audio)};
+    }
+    applyPreset(preset){
+        return this.#serial(()=>{
+            this.#requireActive();
+            if(!preset||!['pip','side-by-side'].includes(preset.layout)||
+                ![0,1].includes(preset.mainTile)||![0,1].includes(preset.audioTile))
+                throw fail('invalid_layout_preset');
+            const keys=[...this.#tiles.keys()];
+            this.#layout=preset.layout;this.#main=keys[preset.mainTile];this.#audio=keys[preset.audioTile];
             return this.report();
         });
     }

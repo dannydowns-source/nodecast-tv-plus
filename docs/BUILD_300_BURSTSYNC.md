@@ -85,16 +85,16 @@ must remain intact.
 | 300.10 | FocusSync / audio | Muting order, selected audio and pitch property adapter tested; physical audio tests pending |
 | 300.11 | QualityGuard | Runtime throughput degradation and low-buffer rate protection tested; actual codec/device telemetry pending |
 | 300.12 | FailSafe | Closure quarantine/cancellation and exact-operation recovery through coordinator tested; cross-process recovery pending |
-| 300.13 | Layouts and presets | Pending |
-| 300.14 | Independent controls | Internal per-tile pause, audio and bounded position observations tested; seek and UI pending |
-| 300.15 | SmartRecord | Pending |
-| 300.16 | Control Centre | Owner-scoped local status facade tested; UI and production routes pending |
+| 300.13 | Layouts and presets | Internal PiP/side-by-side, main/audio selection and serializable presets tested; UI and preference persistence pending |
+| 300.14 | Independent controls | Internal per-tile pause, main/audio focus, layout and bounded position observations tested; seek and UI pending |
+| 300.15 | SmartRecord | Exact local clip remux and existing recording catalogue integration tested; continuous recording and authorized UI routes pending |
+| 300.16 | Control Centre | Owner-scoped status with layout, main tile, buffer, capture capacity and connection state tested; UI and production routes pending |
 | 300.17 | Extended provider/stability tests | 24-hour simulated model only; real wall-clock and provider tests pending |
 | 300.18 | Windows and Android acceptance | Pending |
 
 ## Verification
 
-Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js`
+Run `node --test scripts/burstsync-core-test.js scripts/burstsync-store-test.js scripts/burstsync-replay-test.js scripts/burstsync-capability-test.js scripts/burstsync-ownership-test.js scripts/burstsync-transport-ownership-test.js scripts/burstsync-playback-test.js scripts/burstsync-smartrecord-test.js`
 with FFmpeg and FFprobe installed (set BURSTSYNC_FFMPEG and BURSTSYNC_FFPROBE
 for non-default absolute paths). The suite includes a
 24-hour *virtual-time* scheduler run based on a deterministic authorized 4x
@@ -231,3 +231,27 @@ The new primitives remain internal. No production BurstSync controls,
 provider admission, or release is enabled. Source-specific proof, complete
 ownership lifecycle wiring, actual player integration, recordings, presets
 and extended acceptance tests remain.
+
+### Local SmartRecord and layouts checkpoint
+
+Internal SmartRecord can now save a complete exact, contiguous local buffered
+clip (up to 120 seconds in this prototype) into the existing recording
+catalogue without an additional provider connection. It uses only trusted local
+store receipts, verifies segment integrity and matching audio/video stream
+signatures, rejects gaps/expired receipts, remuxes through a file-only FFmpeg
+concat input and verifies duration and stream signature before publishing a
+completed owner-scoped recording. It checks storage headroom, does not reclaim
+other recordings, and removes its own failed staging/output. A synthetic test
+decodes all 100 frames of a four-second saved clip and checks owner visibility
+and insufficient-space/gap refusal. Binary paths must come from the existing
+approved media binary policy when integrated. The actual shared recording
+manager must coordinate concurrent reservations, storage pressure and crash
+cleanup; continuous recording, HEVC/audio variations and Windows testing remain.
+
+The controller now supports stable two-tile PiP and side-by-side layout
+preferences, selection of the main picture, independent audio focus and
+serializable presets. Changing layout or focus never reorders media identities,
+opens a provider connection or seeks playback. The owner-scoped status facade
+reports the layout, main tile, measured capture rate and tile buffer state.
+Physical layouts, persisted settings, remote controls and actual production
+routes are not yet implemented. All new features remain internal staging.
