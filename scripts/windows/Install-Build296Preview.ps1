@@ -7,7 +7,6 @@ $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced-Build296-Preview'
 $app=Join-Path $root 'app'
 $data=Join-Path $root 'data'
 $configPath=Join-Path $root 'config.json'
-$task='NodeCastEnhanced-Build296-Preview-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $build=(Get-Content -Raw (Join-Path $source 'public/enhanced-build.json') | ConvertFrom-Json).build
 if($build -ne '296-developer-preview'){throw 'Use the verified Build 296 Developer Preview archive, not a regular release.'}
 $node=(Get-Command node.exe -ErrorAction Stop).Source
@@ -46,7 +45,6 @@ if($existing){
 }else{
  if(Test-Path -LiteralPath $configPath){throw 'Unexpected preview configuration; existing files were preserved.'}
  if(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue){throw "Preview port $Port is already in use."}
- if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){throw 'Unexpected preview scheduled task; existing files were preserved.'}
  $stage=Join-Path $root ('stage-'+[guid]::NewGuid())
  New-Item -ItemType Directory -Path $stage | Out-Null
  try{
@@ -65,17 +63,8 @@ if($existing){
  $config=@{node=$node;app=$app;data=$data;port=$Port;host='127.0.0.1';mediaPath=$MediaDirectory}
  $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
 }
-$runner=Join-Path $app 'scripts/windows/Start-Build296Preview.ps1'
-$action=New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$runner+'"') -WorkingDirectory $app
-$settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-$principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-if(!(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)){
- Register-ScheduledTask -TaskName $task -Action $action -Settings $settings -Principal $principal | Out-Null
-}
-if((Get-ScheduledTask -TaskName $task).State -ne 'Running'){
- if(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue){throw "Preview port $Port is already in use."}
- Start-ScheduledTask -TaskName $task
-}
+. (Join-Path $app 'scripts/windows/Build296PreviewProcess.ps1')
+Start-PreviewServer $config
 $probe=Join-Path $app 'scripts/windows/Test-NodeCastHealth.js'
 $deadline=[DateTime]::UtcNow.AddMinutes(3)
 $ready=$false
@@ -84,9 +73,16 @@ do{
  try{& $node $probe ([string]$Port) '-' $build; $probeExit=$LASTEXITCODE}
  finally{$ErrorActionPreference='Stop'}
  if($probeExit -eq 0){$ready=$true;break}
+ if(!(Get-PreviewProcesses $config)){break}
  Start-Sleep -Seconds 2
 }while([DateTime]::UtcNow -lt $deadline)
-if(!$ready){throw "The preview did not become healthy. See $root\server-startup.log"}
+if(!$ready){
+ foreach($name in @('launcher-stderr.log','launcher-stdout.log','server-startup.log')){
+  $file=Join-Path $root $name
+  if(Test-Path -LiteralPath $file){Write-Host "--- $name ---"; Get-Content -LiteralPath $file -Tail 40 | Write-Host}
+ }
+ throw "The preview did not become healthy. See $root\server-startup.log"
+}
 if(!$NoTray){
  $tray=Join-Path $app 'scripts/windows/Manage-NodeCast.ps1'
  Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "'+$tray+'" -DeveloperPreview') -WorkingDirectory $app

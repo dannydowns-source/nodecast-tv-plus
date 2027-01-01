@@ -5,6 +5,7 @@ Add-Type -AssemblyName System.Drawing
 $root=Join-Path $env:LOCALAPPDATA $(if($DeveloperPreview){'NodeCastEnhanced-Build296-Preview'}else{'NodeCastEnhanced'})
 $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
 $task=$(if($DeveloperPreview){'NodeCastEnhanced-Build296-Preview-'}else{'NodeCastEnhanced-'})+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if($DeveloperPreview){. (Join-Path $PSScriptRoot 'Build296PreviewProcess.ps1')}
 $scheme=if($config.tlsCert){'https'}else{'http'}
 $url="${scheme}://127.0.0.1:$($config.port)"
 $tray=New-Object System.Windows.Forms.NotifyIcon
@@ -14,9 +15,9 @@ $menu=New-Object System.Windows.Forms.ContextMenuStrip
 $status=$menu.Items.Add('Checking server...')
 $status.Enabled=$false
 $menu.Items.Add('Open NodeCast').add_Click({Start-Process $url})
-$menu.Items.Add('Start server').add_Click({try{Start-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
-$menu.Items.Add('Stop server').add_Click({try{Stop-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
-$menu.Items.Add('Restart server').add_Click({try{Stop-ScheduledTask -TaskName $task -ErrorAction Stop; Start-ScheduledTask -TaskName $task -ErrorAction Stop}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('Start server').add_Click({try{if($DeveloperPreview){Start-PreviewServer $config}else{Start-ScheduledTask -TaskName $task -ErrorAction Stop}}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('Stop server').add_Click({try{if($DeveloperPreview){Stop-PreviewServer $config}else{Stop-ScheduledTask -TaskName $task -ErrorAction Stop}}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
+$menu.Items.Add('Restart server').add_Click({try{if($DeveloperPreview){Stop-PreviewServer $config; Start-PreviewServer $config}else{Stop-ScheduledTask -TaskName $task -ErrorAction Stop; Start-ScheduledTask -TaskName $task -ErrorAction Stop}}catch{[System.Windows.Forms.MessageBox]::Show($_.Exception.Message)}})
 $menu.Items.Add('LAN connection addresses').add_Click({
  if($config.host -eq '127.0.0.1'){[System.Windows.Forms.MessageBox]::Show('LAN access is disabled.');return}
  $addresses=Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq 'Preferred'} | ForEach-Object {"${scheme}://$($_.IPAddress):$($config.port)"}

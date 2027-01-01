@@ -20,8 +20,8 @@ $env:NODECAST_BIND_HOST='127.0.0.1'
 $env:PORT=[string]$config.port
 . (Join-Path $PSScriptRoot 'Protect-NodeCastSecrets.ps1')
 $env:NODECAST_WINDOWS_SECRET_DIR=Initialize-NodeCastSecretDirectory $config.data
-[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
-$OutputEncoding=[Console]::OutputEncoding
+$OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+try{[Console]::OutputEncoding=$OutputEncoding}catch{Write-Host 'Console encoding is unavailable; using UTF-8 output.'}
 Set-Location -LiteralPath $config.app
 $log=Join-Path $root 'server-startup.log'
 Set-Content -LiteralPath $log -Value '' -Encoding UTF8

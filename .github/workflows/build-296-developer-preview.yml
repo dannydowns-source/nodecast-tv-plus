@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/build-296-developer-preview.yml'
       - 'scripts/windows/*Build296Preview.ps1'
+      - 'scripts/windows/Build296PreviewProcess.ps1'
       - 'scripts/windows/Manage-NodeCast.ps1'
       - 'Start-Build296-Preview.cmd'
       - 'docs/build-296-developer-preview.md'
@@ -42,7 +43,7 @@ jobs:
       - name: Parse all preview PowerShell scripts
         shell: pwsh
         run: |
-          foreach ($name in @('Install-Build296Preview.ps1','Start-Build296Preview.ps1','Manage-NodeCast.ps1')) {
+          foreach ($name in @('Install-Build296Preview.ps1','Start-Build296Preview.ps1','Manage-NodeCast.ps1','Build296PreviewProcess.ps1')) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "preview/scripts/windows/$name").Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
@@ -80,11 +81,8 @@ jobs:
           $secretDir=Join-Path $config.data '.auth-secrets'
           $before=@(Get-ChildItem -LiteralPath $secretDir -Force -File | Get-FileHash | Select-Object -ExpandProperty Hash)
           if($before.Count -ne 2){throw 'Expected two persisted authentication secrets'}
-          $task='NodeCastEnhanced-Build296-Preview-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          Stop-ScheduledTask -TaskName $task
-          $deadline=[DateTime]::UtcNow.AddSeconds(30)
-          do { Start-Sleep -Seconds 1 } while ((Get-NetTCPConnection -LocalPort 3296 -State Listen -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline)
-          if(Get-NetTCPConnection -LocalPort 3296 -State Listen -ErrorAction SilentlyContinue){throw 'Preview did not stop'}
+          . (Join-Path $config.app 'scripts/windows/Build296PreviewProcess.ps1')
+          Stop-PreviewServer $config
           & $powershell -NoProfile -ExecutionPolicy Bypass -File $installer -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
           if ($LASTEXITCODE -ne 0) { throw 'Preview restart failed' }
           $after=@(Get-ChildItem -LiteralPath $secretDir -Force -File | Get-FileHash | Select-Object -ExpandProperty Hash)
@@ -94,10 +92,12 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          $task='NodeCastEnhanced-Build296-Preview-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){
-            Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $task -Confirm:$false
+          $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced-Build296-Preview'
+          $configPath=Join-Path $root 'config.json'
+          if(Test-Path $configPath){
+            $config=Get-Content -Raw $configPath | ConvertFrom-Json
+            . (Join-Path $config.app 'scripts/windows/Build296PreviewProcess.ps1')
+            Stop-PreviewServer $config
           }
       - uses: actions/upload-artifact@v4
         with:
