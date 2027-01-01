@@ -1,0 +1,136 @@
+name: Build 301 approved Windows installer validation
+on:
+  push:
+    branches: [nodecast-enhanced/build-301-release-compliance-staging]
+    paths:
+      - 'scripts/media-distribution.json'
+      - 'scripts/media-release-approvals.json'
+      - '.github/scripts/controlled-installer-provenance.py'
+      - '.github/scripts/test-controlled-installer-provenance.py'
+      - '.github/workflows/build-301-approved-installer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  provenance:
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.plan.outputs.ready }}
+      media_run: ${{ steps.plan.outputs.media_run }}
+      gcc_run: ${{ steps.plan.outputs.gcc_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test immutable candidate selection
+        run: python3 .github/scripts/test-controlled-installer-provenance.py
+      - name: Select reviewed exact pair or hold installer
+        id: plan
+        run: python3 .github/scripts/controlled-installer-provenance.py plan scripts/media-distribution.json scripts/media-release-approvals.json
+      - name: Check required successful jobs on pinned input commits
+        if: steps.plan.outputs.ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEDIA_RUN: ${{ steps.plan.outputs.media_run }}
+          GCC_RUN: ${{ steps.plan.outputs.gcc_run }}
+        run: |
+          set -euo pipefail
+          mkdir metadata
+          for kind in media gcc; do
+            if [[ $kind == media ]]; then id=$MEDIA_RUN; else id=$GCC_RUN; fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" > "metadata/$kind-run.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" > "metadata/$kind-jobs.json"
+          done
+          python3 .github/scripts/controlled-installer-provenance.py verify scripts/media-distribution.json scripts/media-release-approvals.json --repository "$GITHUB_REPOSITORY" --metadata metadata
+      - name: Report explicit distribution hold
+        if: steps.plan.outputs.ready != 'true'
+        run: echo 'Installer not built. The controlled distribution pin and reviewed approval records are not present.' >> "$GITHUB_STEP_SUMMARY"
+  approved-installer:
+    needs: provenance
+    if: needs.provenance.outputs.ready == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.provenance.outputs.media_run }}
+          path: media
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.provenance.outputs.media_run }}
+          path: candidate-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.provenance.outputs.media_run }}
+          path: candidate-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: gcc-transitive-source-review
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.provenance.outputs.gcc_run }}
+          path: gcc-audit
+      - name: Bind complete source evidence to the exact tested compiler packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $manifests=@(Get-ChildItem candidate-evidence -Recurse -Filter source.sha256)
+          if($manifests.Count -ne 1){throw 'Missing or ambiguous source manifest'}
+          python .github/scripts/verify-controlled-source-pair.py candidate-source $manifests[0].FullName gcc-audit
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $compliance=Join-Path (Resolve-Path media).Path 'compliance'
+          if(Test-Path $compliance){throw 'Unexpected pre-existing compliance directory'}
+          New-Item -ItemType Directory $compliance | Out-Null
+          Copy-Item -LiteralPath candidate-source -Destination (Join-Path $compliance 'source') -Recurse
+          Copy-Item -LiteralPath candidate-evidence -Destination (Join-Path $compliance 'evidence') -Recurse
+          Copy-Item -LiteralPath gcc-audit -Destination (Join-Path $compliance 'gcc-review') -Recurse
+          foreach($notice in @('LICENSE.txt','FFmpeg-LICENSE.md','x264-COPYING.txt','x265-COPYING.txt')){
+            if(!(Test-Path -LiteralPath (Join-Path media $notice) -PathType Leaf)){throw "Missing notice: $notice"}
+          }
+      - name: Mandatory exact binary and licensing approval
+        run: node scripts/media-release-gate.js --installed
+      - name: Set exact application build identifier
+        shell: pwsh
+        run: |
+          @{build=('301-'+$env:GITHUB_SHA.Substring(0,12))} | ConvertTo-Json -Compress | Set-Content -Encoding ascii public/enhanced-build.json
+      - name: Build conventional Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Clean installation and same-build upgrade smoke test (isolated runner)
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+          if(Test-Path $root){throw 'Expected clean runner installation path'}
+          & ./scripts/windows/Install-NodeCast.ps1 -Port 3301
+          $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
+          $build=(Get-Content -Raw public/enhanced-build.json | ConvertFrom-Json).build
+          if($config.host -ne '127.0.0.1' -or $config.port -ne 3301){throw 'Unexpected clean install settings'}
+          $sentinel=Join-Path $config.data 'build301-upgrade-test.txt'
+          [guid]::NewGuid().ToString() | Set-Content -LiteralPath $sentinel
+          $original=(Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash
+          & ./scripts/windows/Upgrade-NodeCast.ps1
+          if((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $original){throw 'User data lost during upgrade'}
+          & $config.node (Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js') '3301' '-' $build
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-301-approved-windows-installer
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
