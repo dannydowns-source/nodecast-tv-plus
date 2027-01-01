@@ -31,12 +31,12 @@ $fixtureDir=Join-Path ([IO.Path]::GetTempPath()) ('NodeCast-probe-test-'+[guid]:
 try{
  New-Item -ItemType Directory -Path $fixtureDir | Out-Null
  $probe=Join-Path $fixtureDir 'expected build probe.js'
- "process.exit(process.argv[2]==='3301'&&process.argv[3]==='-'&&process.argv[4]==='test-build'?0:1)" | Set-Content -LiteralPath $probe -Encoding ascii
+ "const ok=process.argv[2]==='3301'&&process.argv[3]==='-'&&process.argv[4]==='test-build';console.log('Native probe argument check: '+ok);process.exit(ok?0:23)" | Set-Content -LiteralPath $probe -Encoding ascii
  $node=(Get-Command node.exe -ErrorAction Stop).Source
  Wait-NodeCastStartupHealth -CheckHealth {
   Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port 3301 -Certificate '' -ExpectedBuild 'test-build'
  } -ReadTaskStatus {throw 'Task status should not be needed for a healthy probe'} -LogPath 'server-startup.log' -TimeoutSeconds 5 -PollMilliseconds 50
- if((Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port 3301 -Certificate '' -ExpectedBuild 'wrong-build') -ne $false){throw 'Native probe failure was accepted.'}
+ if((Invoke-NodeCastExpectedBuildProbe -Node $node -ProbePath $probe -Port 3301 -Certificate '' -ExpectedBuild 'wrong-build') -ne $false -or $global:LASTEXITCODE -ne 23){throw 'Native probe failure or exit code was mishandled.'}
 }finally{
  if(Test-Path -LiteralPath $fixtureDir){Remove-Item -LiteralPath $fixtureDir -Recurse -Force}
 }

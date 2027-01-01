@@ -23,14 +23,14 @@ $env:NODECAST_TLS_CERT=$config.tlsCert
 $env:NODECAST_TLS_KEY=$config.tlsKey
 Set-Location -LiteralPath $config.app
 $ErrorActionPreference='Continue'
-$LASTEXITCODE=-1
+$global:LASTEXITCODE=-1
 & $config.node (Join-Path $config.app 'server/index.js') 2>&1 | ForEach-Object {
  $line=[string]$_
  Add-Content -LiteralPath $log -Value $line -Encoding UTF8
  if($_ -is [System.Management.Automation.ErrorRecord]){Write-Host $line -ForegroundColor Red}
  else{Write-Host $line}
 }
- $code=$LASTEXITCODE
+ $code=$global:LASTEXITCODE
  Add-Content -LiteralPath $log -Value ('NodeCast process exit code: '+$code) -Encoding UTF8
  exit $code
 }catch{

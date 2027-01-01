@@ -9,9 +9,10 @@ function Invoke-NodeCastExpectedBuildProbe {
  }
  $certArg=if($Certificate){$Certificate}else{'-'}
  $ErrorActionPreference='Continue'
- $LASTEXITCODE=-1
+ # Windows PowerShell updates the global native exit code, not a local shadow.
+ $global:LASTEXITCODE=-1
  & $Node $ProbePath ([string]$Port) $certArg $ExpectedBuild 2>&1 | ForEach-Object {Write-Host ([string]$_)}
- return ($LASTEXITCODE -eq 0)
+ return ($global:LASTEXITCODE -eq 0)
 }
 function Wait-NodeCastStartupHealth {
  [CmdletBinding()]
