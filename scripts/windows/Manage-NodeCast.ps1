@@ -1,14 +1,15 @@
 #Requires -Version 5.1
+param([switch]$DeveloperPreview)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-$root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+$root=Join-Path $env:LOCALAPPDATA $(if($DeveloperPreview){'NodeCastEnhanced-Build296-Preview'}else{'NodeCastEnhanced'})
 $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
-$task='NodeCastEnhanced-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$task=$(if($DeveloperPreview){'NodeCastEnhanced-Build296-Preview-'}else{'NodeCastEnhanced-'})+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $scheme=if($config.tlsCert){'https'}else{'http'}
 $url="${scheme}://127.0.0.1:$($config.port)"
 $tray=New-Object System.Windows.Forms.NotifyIcon
 $tray.Icon=[System.Drawing.SystemIcons]::Application
-$tray.Text='NodeCast Enhanced'
+$tray.Text=$(if($DeveloperPreview){'NodeCast Build 296 Preview'}else{'NodeCast Enhanced'})
 $menu=New-Object System.Windows.Forms.ContextMenuStrip
 $status=$menu.Items.Add('Checking server...')
 $status.Enabled=$false

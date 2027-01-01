@@ -1,0 +1,107 @@
+name: Build 296 isolated Windows developer preview
+on:
+  push:
+    branches: [nodecast-enhanced/build-296-premium-guide-staging]
+    paths:
+      - '.github/workflows/build-296-developer-preview.yml'
+      - 'scripts/windows/*Build296Preview.ps1'
+      - 'scripts/windows/Manage-NodeCast.ps1'
+      - 'Start-Build296-Preview.cmd'
+      - 'docs/build-296-developer-preview.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install runner-only system media tools
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Runner FFmpeg installation failed' }
+          $bin = Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg/tools" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (!$bin -or !(Test-Path (Join-Path $bin.DirectoryName 'ffprobe.exe'))) { throw 'Runner media pair missing' }
+          $bin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "PREVIEW_MEDIA_DIR=$($bin.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Package source only
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=preview-source.zip HEAD server public scripts package.json package-lock.json LICENSE README.md CHANGELOG.md Start-Build296-Preview.cmd docs/build-296-developer-preview.md
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          Expand-Archive preview-source.zip preview
+          @{build='296-developer-preview';commit=$env:GITHUB_SHA} | ConvertTo-Json -Compress | Set-Content preview/public/enhanced-build.json -Encoding utf8NoBOM
+          Copy-Item preview/docs/build-296-developer-preview.md preview/START-HERE.md
+          $forbidden = Get-ChildItem preview -Recurse -File | Where-Object { $_.Extension -in @('.exe','.dll','.msi','.node') }
+          if ($forbidden) { throw 'The source-only preview contains unexpected executable binaries' }
+      - name: Parse all preview PowerShell scripts
+        shell: pwsh
+        run: |
+          foreach ($name in @('Install-Build296Preview.ps1','Start-Build296Preview.ps1','Manage-NodeCast.ps1')) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "preview/scripts/windows/$name").Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+      - name: Run targeted regression tests
+        shell: pwsh
+        run: |
+          npm ci --omit=optional
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm run test:configuration
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration regression failed' }
+          npm run test:guide-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Guide regression failed' }
+          npm run test:ffmpeg-binary
+          if ($LASTEXITCODE -ne 0) { throw 'Resolver regression failed' }
+      - name: Exercise isolated Windows installation and restart
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced-Build296-Preview'
+          $regular=Join-Path $env:LOCALAPPDATA 'NodeCastEnhanced'
+          if(Test-Path $regular){throw 'Unexpected regular installation on runner'}
+          $installer=(Resolve-Path preview/scripts/windows/Install-Build296Preview.ps1).Path
+          $powershell="$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe"
+          & $powershell -NoProfile -ExecutionPolicy Bypass -File $installer -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
+          if ($LASTEXITCODE -ne 0) { throw 'Preview clean install failed' }
+          $config=Get-Content -Raw (Join-Path $root 'config.json') | ConvertFrom-Json
+          if ($config.host -ne '127.0.0.1' -or $config.port -ne 3296) { throw 'Unsafe preview settings' }
+          if (Test-Path $regular) { throw 'Preview wrote to the regular installation' }
+          $probe=Join-Path $config.app 'scripts/windows/Test-NodeCastHealth.js'
+          & node $probe 3296 '-' '296-developer-preview'
+          if($LASTEXITCODE -ne 0){throw 'Build identity or health failed'}
+          $startupLog=Get-Content -Raw (Join-Path $root 'server-startup.log')
+          if($startupLog -notmatch 'ffmpeg binary configured \(system\)' -or $startupLog -notmatch 'ffprobe binary configured \(system\)'){throw 'Preview did not use system media'}
+          $secretDir=Join-Path $config.data '.auth-secrets'
+          $before=@(Get-ChildItem -LiteralPath $secretDir -Force -File | Get-FileHash | Select-Object -ExpandProperty Hash)
+          if($before.Count -ne 2){throw 'Expected two persisted authentication secrets'}
+          $task='NodeCastEnhanced-Build296-Preview-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Stop-ScheduledTask -TaskName $task
+          $deadline=[DateTime]::UtcNow.AddSeconds(30)
+          do { Start-Sleep -Seconds 1 } while ((Get-NetTCPConnection -LocalPort 3296 -State Listen -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline)
+          if(Get-NetTCPConnection -LocalPort 3296 -State Listen -ErrorAction SilentlyContinue){throw 'Preview did not stop'}
+          & $powershell -NoProfile -ExecutionPolicy Bypass -File $installer -MediaDirectory $env:PREVIEW_MEDIA_DIR -NoTray
+          if ($LASTEXITCODE -ne 0) { throw 'Preview restart failed' }
+          $after=@(Get-ChildItem -LiteralPath $secretDir -Force -File | Get-FileHash | Select-Object -ExpandProperty Hash)
+          if(Compare-Object $before $after){throw 'Preview secrets changed on relaunch'}
+          if (Test-Path $regular) { throw 'Preview touched the regular installation' }
+      - name: Stop isolated preview
+        if: always()
+        shell: pwsh
+        run: |
+          $task='NodeCastEnhanced-Build296-Preview-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){
+            Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $task -Confirm:$false
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NodeCast-Enhanced-Build-296-Windows-Developer-Preview
+          path: preview/
+          if-no-files-found: error
+          retention-days: 14
