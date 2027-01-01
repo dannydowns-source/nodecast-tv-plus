@@ -30,6 +30,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Private secret ACL and legacy migration regression
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastSecretAcl.ps1
       - name: Regression for stale private LAN rules
         shell: powershell
         run: ./scripts/windows/Test-NodeCastFirewall.ps1
