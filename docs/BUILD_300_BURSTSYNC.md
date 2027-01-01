@@ -45,8 +45,8 @@ is bounded to 120 minutes. The private local storage component enforces byte and
 atomic publication and SHA-256 integrity for every committed segment. Local FFprobe
 checks MPEG-TS duration and a first video keyframe. The adapter must still establish
 absolute programme timestamps independently; FFprobe alone cannot do that. The
-store exposes a finite diagnostic HLS snapshot of contiguous committed segments,
-not a continuous/live sliding playlist. Disk storage and eviction are exercised
+store offers finite diagnostic HLS snapshots and internal per-tile live sliding
+manifests of contiguous committed segments. Disk storage and eviction are exercised
 through the session orchestration seam using real synthetic test media. StreamPilot picks the
 earliest missing range on the least protected channel and never schedules past
 the verified replay edge. BufferGuard protects playback and requests fallback
@@ -79,7 +79,7 @@ must remain intact.
 | 300.04 | BufferIQ / BufferGuard | Initial buffer model tested |
 | 300.05 | Timestamp inventory | Exact interval index and private disk store tested; production integration pending |
 | 300.06 | Gap Recovery | Partial range repair, strict replay manifest and serialized transport tested; real provider evidence pending |
-| 300.07 | Continuous dual playback | Synthetic real-media storage and finite HLS snapshots tested; live sliding playlist and browser integration pending |
+| 300.07 | Continuous dual playback | Local sliding manifests, protected reader windows and simultaneous synthetic HLS decoding tested; browser/TV integration and actual provider media pending |
 | 300.08 | DriftControl 2.0 | Pure 1.00–1.20x policy tested; ramp, pitch and playback integration pending |
 | 300.09 | SmartStart / InstantPlay | Pending |
 | 300.10 | FocusSync / audio | Pending |
@@ -160,3 +160,30 @@ idleness alone as sufficient admission. Tests exercise actual local HTTP,
 TCP, child processes and authenticated HTTP/CONNECT checkpoint denial without
 contacting a real provider. The non-pooled media HTTP transport is a deliberate
 change; full playback regression and device acceptance remain required.
+
+### Local dual-playback window checkpoint
+
+The private store now supports one internal live reader per channel. Each
+manifest starts at a server-selected exact timestamp, publishes only verified
+contiguous committed segments, and keeps immutable sequence numbers across
+refreshes and eviction. It does not publish ENDLIST, skip gaps, fabricate
+footage, or include upstream URLs. Each reader has a fixed target duration,
+bounded entry count and independent playback acknowledgement. It protects
+advertised and future segments from eviction until an explicit trusted
+consumption acknowledgement advances the window, keeping at least two target
+durations of consumed history and three target durations of total window
+coverage when sliding. A paused reader remains pinned; when quotas or window
+limits are reached the store fails closed rather than discarding its media.
+An internal controller must later handle the resulting backpressure and
+reader lifecycle. No public HTTP endpoint or untrusted client acknowledgements
+are wired to these primitives.
+
+New tests cover out-of-order capture and exact gap recovery, independent
+reader identities, stable sequence/discontinuity indices, fixed target
+duration, bounded publication and safe eviction. A real synthetic test
+generates distinct red and blue MPEG-TS clips, validates them with local
+FFprobe, publishes two live HLS manifests and concurrently decodes 75 frames
+from each using local FFmpeg (more than one segment per reader). This proves
+local multi-segment decoding, not continuously refreshed browser playback,
+real provider coverage, audio continuity, exact wall-clock drift, or
+production account ownership. Those remain release gates.

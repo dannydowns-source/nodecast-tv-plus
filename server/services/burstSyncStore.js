@@ -52,6 +52,7 @@ class BurstSyncStore {
     #probe;
     #channels;
     #segments=new Map();
+    #readers=new Map();
     #queue=Promise.resolve();
     #bytes=0;
     #writePending=false;
@@ -179,6 +180,10 @@ class BurstSyncStore {
             this.#check();
             if(!this.#channels.has(channelKey)||!time(cutoffMs))throw failure('invalid_eviction');
             const removed=[];
+            const reader=[...this.#readers.values()].find(r=>r.channelKey===channelKey);
+            // Protect both advertised media and not-yet-advertised future
+            // segments until the direct reader advances or explicitly closes.
+            if(reader)cutoffMs=Math.min(cutoffMs,reader.floorMs);
             for(const s of this.#ordered(channelKey)){
                 if(s.endMs>cutoffMs) break;
                 try {await fs.unlink(this.#file(s.id));}
@@ -187,6 +192,104 @@ class BurstSyncStore {
                 removed.push(this.#public(s));
             }
             return removed;
+        });
+    }
+
+    // Internal, one reader per tile/channel. A trusted playback controller
+    // must own these IDs and acknowledge actually consumed local media.
+    // No automatic timeout or skip: a paused viewer pins its retained range.
+    openLiveReader(channelKey,startMs,{targetDurationSeconds=30,maxEntries=128}={}) {
+        return this.#serial(async()=>{
+            this.#check();
+            if(!this.#channels.has(channelKey)||!time(startMs)||
+                !Number.isSafeInteger(targetDurationSeconds)||targetDurationSeconds<1||targetDurationSeconds>30||
+                !Number.isSafeInteger(maxEntries)||maxEntries<8||maxEntries>256)
+                throw failure('invalid_live_reader');
+            if([...this.#readers.values()].some(r=>r.channelKey===channelKey))
+                throw failure('live_reader_exists');
+            const id=randomUUID();
+            this.#readers.set(id,{channelKey,floorMs:startMs,nextMs:startMs,
+                sequence:0,entries:[],lastAcknowledged:-1,targetDurationSeconds,maxEntries});
+            return id;
+        });
+    }
+
+    #reader(id) {
+        const r=this.#readers.get(id);
+        if(!r)throw failure('live_reader_not_found');
+        return r;
+    }
+
+    // Publish a contiguous append-only prefix. No ENDLIST or EXT-X-PLAYLIST-TYPE:
+    // a live manifest can grow and slide. Sequence numbers are never recycled.
+    liveManifest(readerId) {
+        return this.#serial(async()=>{
+            this.#check();
+            const r=this.#reader(readerId);
+            const added=[];
+            let cursor=r.nextMs;
+            for(const s of this.#ordered(r.channelKey)){
+                if(s.endMs<=cursor)continue;
+                if(s.startMs!==cursor||r.entries.length+added.length>=r.maxEntries)break;
+                if(s.endMs-s.startMs>r.targetDurationSeconds*1000)
+                    throw failure('live_target_duration_exceeded');
+                await this.#verifiedBytes(s);
+                added.push(s);
+                cursor=s.endMs;
+            }
+            r.entries.push(...added);
+            r.nextMs=cursor;
+            if(!r.entries.length)return {manifest:null,sequence:r.sequence,
+                waitingForMs:r.nextMs,bufferedThroughMs:r.nextMs,segments:[]};
+            const manifest=['#EXTM3U','#EXT-X-VERSION:3',
+                '#EXT-X-TARGETDURATION:'+r.targetDurationSeconds,
+                '#EXT-X-MEDIA-SEQUENCE:'+r.sequence,
+                '#EXT-X-DISCONTINUITY-SEQUENCE:'+r.sequence,
+                ...r.entries.flatMap((s,i)=>[...(i?['#EXT-X-DISCONTINUITY']:[]),
+                    '#EXT-X-PROGRAM-DATE-TIME:'+new Date(s.startMs).toISOString(),
+                    '#EXTINF:'+((s.endMs-s.startMs)/1000).toFixed(3)+',',s.id+'.ts']),
+                ''].join('\n');
+            return {manifest,sequence:r.sequence,waitingForMs:r.nextMs,
+                bufferedThroughMs:r.nextMs,segments:r.entries.map(s=>this.#public(s))};
+        });
+    }
+
+    // A caller may acknowledge only a segment already advertised to this
+    // reader, never a raw timestamp. Retain at least two target durations of
+    // consumed history and three target durations of total playlist coverage.
+    acknowledgeLiveSegment(readerId,segmentId) {
+        return this.#serial(async()=>{
+            this.#check();
+            const r=this.#reader(readerId), index=r.entries.findIndex(s=>s.id===segmentId);
+            if(index<0||r.sequence+index<r.lastAcknowledged)throw failure('invalid_live_ack');
+            r.lastAcknowledged=r.sequence+index;
+            const targetMs=r.targetDurationSeconds*1000;
+            const cutoff=Math.min(r.entries[index].endMs-2*targetMs,r.nextMs-3*targetMs);
+            let count=0;
+            while(count<index&&r.entries[count].endMs<=cutoff)count++;
+            if(count){
+                r.entries.splice(0,count);
+                r.sequence+=count;
+                r.floorMs=r.entries[0].startMs;
+            }
+            return {sequence:r.sequence,protectedFromMs:r.floorMs};
+        });
+    }
+
+    readLiveSegment(readerId,segmentId) {
+        return this.#serial(async()=>{
+            this.#check();
+            const r=this.#reader(readerId);
+            const s=r.entries.find(e=>e.id===segmentId);
+            if(!s||this.#segments.get(s.id)!==s)throw failure('segment_not_found');
+            return this.#verifiedBytes(s);
+        });
+    }
+
+    closeLiveReader(readerId) {
+        return this.#serial(async()=>{
+            this.#check();
+            return this.#readers.delete(readerId);
         });
     }
 
@@ -218,7 +321,7 @@ class BurstSyncStore {
             if(this.#closed)return;
             // Mark closed only after successful cleanup; permit cleanup retry.
             await fs.rm(this.#directory,{recursive:true,force:true,maxRetries:3,retryDelay:100});
-            this.#closed=true;this.#segments.clear();this.#bytes=0;
+            this.#closed=true;this.#segments.clear();this.#readers.clear();this.#bytes=0;
         });
     }
 }

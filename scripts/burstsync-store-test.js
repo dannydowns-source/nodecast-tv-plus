@@ -150,3 +150,91 @@ test('session and rolling store integration: two independent real synthetic clip
     }
     assert.equal(session.stop().canResumeSingle,true);
 });
+
+test('live readers append only exact contiguous media, slide with stable sequences, and protect paused readers',async t=>{
+    const {store}=await useStore(t,{windowMs:120000});
+    const ra=await store.openLiveReader(A,NOW,{targetDurationSeconds:4,maxEntries:8});
+    const rb=await store.openLiveReader(B,NOW,{targetDurationSeconds:4,maxEntries:8});
+    await assert.rejects(store.openLiveReader(A,NOW),{code:'live_reader_exists'});
+    assert.equal((await store.liveManifest(ra)).manifest,null);
+    const a=[];
+    // Deliberately leave a gap at the second segment.
+    for(const i of [0,2,3,4,5,6,7,8,9]){
+        a[i]=await store.commitSegment(input(A,NOW+i*4000,NOW+(i+1)*4000));
+    }
+    const b=await store.commitSegment(input(B,NOW,NOW+4000));
+    let m=await store.liveManifest(ra);
+    assert.equal(m.segments.length,1);
+    assert.equal(m.waitingForMs,NOW+4000);
+    assert.deepEqual(await store.evictBefore(A,NOW+40000),[]);
+    assert.deepEqual(await store.readLiveSegment(ra,a[0].id),Buffer.alloc(400));
+    await assert.rejects(store.readLiveSegment(ra,a[2].id),{code:'segment_not_found'});
+    await assert.rejects(store.acknowledgeLiveSegment(ra,a[2].id),{code:'invalid_live_ack'});
+    a[1]=await store.commitSegment(input(A,NOW+4000,NOW+8000));
+    m=await store.liveManifest(ra);
+    assert.equal(m.segments.length,8);
+    assert.deepEqual(m.segments.map(s=>s.id),a.slice(0,8).map(s=>s.id));
+    assert.match(m.manifest,/#EXT-X-MEDIA-SEQUENCE:0\n/);
+    assert.doesNotMatch(m.manifest,/ENDLIST|PLAYLIST-TYPE|https?:/);
+    const bm=await store.liveManifest(rb);
+    assert.equal(bm.segments.length,1);
+    assert.ok(!bm.manifest.includes(a[0].id));
+    await assert.rejects(store.readLiveSegment(rb,a[0].id),{code:'segment_not_found'});
+    const ack=await store.acknowledgeLiveSegment(ra,a[7].id);
+    assert.equal(ack.sequence,5);
+    assert.equal(ack.protectedFromMs,NOW+20000);
+    assert.deepEqual(await store.evictBefore(A,NOW+40000),a.slice(0,5));
+    m=await store.liveManifest(ra);
+    assert.match(m.manifest,/#EXT-X-MEDIA-SEQUENCE:5\n/);
+    assert.match(m.manifest,/#EXT-X-DISCONTINUITY-SEQUENCE:5\n/);
+    assert.deepEqual(m.segments.map(s=>s.id),a.slice(5).map(s=>s.id));
+    await assert.rejects(store.readLiveSegment(ra,a[0].id),{code:'segment_not_found'});
+    await assert.rejects(store.acknowledgeLiveSegment(ra,a[5].id),{code:'invalid_live_ack'});
+    assert.deepEqual(await store.evictBefore(B,NOW+40000),[]);
+    await store.closeLiveReader(rb);
+    assert.deepEqual(await store.evictBefore(B,NOW+40000),[b]);
+    await assert.rejects(store.liveManifest(rb),{code:'live_reader_not_found'});
+});
+
+test('live reader refuses a segment above fixed target duration without publishing a partial update',async t=>{
+    const {store}=await useStore(t);
+    const reader=await store.openLiveReader(A,NOW,{targetDurationSeconds:4});
+    const first=await store.commitSegment(input(A,NOW,NOW+4000));
+    const long=await store.commitSegment(input(A,NOW+4000,NOW+10000));
+    await assert.rejects(store.liveManifest(reader),{code:'live_target_duration_exceeded'});
+    await assert.rejects(store.readLiveSegment(reader,first.id),{code:'segment_not_found'});
+    await assert.rejects(store.readLiveSegment(reader,long.id),{code:'segment_not_found'});
+});
+
+test('two independent real HLS readers decode across segment boundaries using only local generated media',async t=>{
+    const ffmpeg=process.env.BURSTSYNC_FFMPEG||'/usr/bin/ffmpeg';
+    const ffprobe=process.env.BURSTSYNC_FFPROBE||'/usr/bin/ffprobe';
+    const {root,store}=await useStore(t,{probe:createTsProbe(ffprobe)});
+    const ids=[];
+    for(const [key,color] of [[A,'red'],[B,'blue']]){
+        const file=path.join(root,color+'.ts');
+        await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
+            '-t','2','-an','-c:v','mpeg2video','-g','25','-f','mpegts',file],{timeout:15000});
+        const media=await fs.readFile(file);
+        const reader=await store.openLiveReader(key,NOW,{targetDurationSeconds:2});
+        for(let i=0;i<3;i++)await store.commitSegment(input(key,NOW+i*2000,NOW+(i+1)*2000,media));
+        const playlist=await store.liveManifest(reader);
+        assert.equal(playlist.segments.length,3);
+        const dir=path.join(root,color);
+        await fs.mkdir(dir);
+        for(const receipt of playlist.segments)
+            await fs.writeFile(path.join(dir,receipt.id+'.ts'),await store.readLiveSegment(reader,receipt.id));
+        const manifest=path.join(dir,'index.m3u8');
+        await fs.writeFile(manifest,playlist.manifest);
+        ids.push(manifest);
+    }
+    // Decode 75 frames from each 25fps playlist concurrently. Each segment
+    // has only 50 frames, so this must cross a discontinuity/segment boundary.
+    const outputs=await Promise.all(ids.map(file=>exec(ffmpeg,['-v','error','-protocol_whitelist','file,crypto,data',
+        '-live_start_index','0','-i',file,'-frames:v','75','-an','-f','framemd5','-'],
+        {timeout:15000,maxBuffer:1024*1024})));
+    const frames=outputs.map(({stdout})=>stdout.split('\n').filter(line=>/^\d+,/.test(line)));
+    assert.equal(frames[0].length,75);
+    assert.equal(frames[1].length,75);
+    assert.notEqual(frames[0][0].split(',').at(-1),frames[1][0].split(',').at(-1));
+});
