@@ -35,6 +35,11 @@ try{
  & $node scripts/media-release-gate.js --installed
  if($LASTEXITCODE -ne 0){throw 'Media binary approval failed; installation or upgrade stopped before starting the new application.'}
 }finally{Pop-Location}
+# Resolve a stale LAN rule before promoting the staged app; leave existing data untouched.
+if($EnableLan){
+ . (Join-Path $PSScriptRoot 'NodeCastFirewall.ps1')
+ Set-NodeCastLanFirewallRule -Name $task -Port $Port -Program $node
+}
 Move-Item -LiteralPath $stage -Destination $app
 } finally {if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
 $config=@{node=$node;app=$app;data=$data;port=$Port;host= $(if($EnableLan){'0.0.0.0'}else{'127.0.0.1'})}
@@ -46,9 +51,6 @@ if($EnableLan){
 }
 $config | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $root 'config.json')
 $runner=Join-Path $app 'scripts/windows/Start-NodeCast.ps1'
-if($EnableLan){
- New-NetFirewallRule -Name $task -DisplayName 'NodeCast Enhanced (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Program $node -Profile Private -RemoteAddress LocalSubnet | Out-Null
-}
 if(!$NoStartup){
  $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$runner+'"') -WorkingDirectory $app
  $trigger=New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)

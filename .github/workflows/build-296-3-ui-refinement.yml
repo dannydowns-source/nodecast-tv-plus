@@ -157,8 +157,16 @@ jobs:
           name: build-296-3-android-media-audit
           path: android-media-audit.json
           if-no-files-found: error
+  windows-firewall-regression:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate actual Windows firewall create and repair
+        shell: powershell
+        run: ./scripts/windows/Test-NodeCastFirewall.ps1
   approved-installer:
-    needs: [provenance, regression, browser-regression, windows-controlled-media, android-audit]
+    needs: [provenance, regression, browser-regression, windows-controlled-media, android-audit, windows-firewall-regression]
     if: needs.provenance.outputs.ready == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
