@@ -1,0 +1,190 @@
+name: Build 301 controlled media and release compliance (no publication)
+on:
+  push:
+    branches: [nodecast-enhanced/build-301-release-compliance-staging]
+    paths:
+      - '.github/scripts/controlled-media-sources.json'
+      - '.github/scripts/build-controlled-media.sh'
+      - '.github/scripts/verify-runtime-source.py'
+      - '.github/scripts/test-runtime-source.py'
+      - '.github/workflows/build-301-controlled-media.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and inventory cross-build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f /etc/apt/sources.list.d/ubuntu.sources
+          sudo sed -i -E 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Types: .*deb-src' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          packages=(gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 nasm cmake ninja-build make pkg-config)
+          pinned=()
+          for p in "${packages[@]}"; do
+            version=$(apt-cache policy "$p" | awk '$1=="Candidate:" {print $2; exit}')
+            [[ -n "$version" && "$version" != "(none)" ]]
+            pinned+=("$p=$version")
+          done
+          printf '%s\n' "${pinned[@]}" | tee toolchain-install.txt
+          sudo apt-get install -y --no-install-recommends "${pinned[@]}"
+      - name: Test exact runtime source verification
+        run: python3 .github/scripts/test-runtime-source.py
+      - name: Retain exact installed runtime package sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/verify-runtime-source.py collect runtime-source
+      - name: Compile controlled media candidate and archive corresponding sources
+        run: bash .github/scripts/build-controlled-media.sh controlled
+      - name: Verify combined source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv runtime-source controlled/source/runtime
+          cp .github/scripts/verify-runtime-source.py controlled/source/
+          (cd controlled/source; find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum) > controlled/evidence/source.sha256
+          python3 .github/scripts/verify-runtime-source.py verify controlled/source controlled/evidence/source.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: controlled-build-evidence
+          path: |
+            controlled/evidence/
+            toolchain-install.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: controlled/media/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: controlled/source/
+          if-no-files-found: error
+  source-integrity:
+    needs: compile
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: candidate-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - uses: actions/checkout@v4
+      - name: Verify source archive inventory and hashes (not licensing approval)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t manifests < <(find candidate-evidence -type f -name source.sha256)
+          [[ ${#manifests[@]} -eq 1 ]]
+          python3 .github/scripts/verify-runtime-source.py verify candidate-source "${manifests[0]}"
+  windows-test:
+    needs: compile
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev --omit=optional
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: candidate-media
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - name: Validate exact controlled binaries and exercise native and fallback DVR
+        shell: pwsh
+        run: |
+          $media=(Resolve-Path candidate-media).Path
+          $env:PATH=$media+';'+$env:PATH
+          $hashFile=Get-ChildItem candidate-evidence -Recurse -Filter binaries.sha256 | Select-Object -First 1
+          if (!$hashFile) { throw 'Missing build hashes' }
+          $entries=@(Get-Content $hashFile.FullName)
+          if ($entries.Count -ne 2) { throw 'Expected exactly two binary hashes' }
+          $seen=@{}
+          foreach ($line in $entries) {
+            if ($line -notmatch '^([a-f0-9]{64})  (ffmpeg|ffprobe)\.exe$') {throw 'Invalid build hash entry'}
+            $name=$Matches[2].ToLowerInvariant()
+            if ($seen.ContainsKey($name)) { throw "Duplicate binary hash: $name" }
+            $seen[$name]=$true
+            $file=Join-Path $media ($name+'.exe')
+            if ((Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant() -ne $Matches[1]) {throw 'Candidate hash mismatch'}
+          }
+          if (!$seen.ContainsKey('ffmpeg') -or !$seen.ContainsKey('ffprobe')) { throw 'Incomplete binary hash manifest' }
+          foreach ($name in @('ffmpeg','ffprobe')) {
+            $exe=(Get-Command ($name+'.exe') -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+            if ($exe -ne (Join-Path $media ($name+'.exe'))) {throw "Unexpected executable: $exe"}
+            & $exe -version
+            if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          }
+          & (Join-Path $media 'ffmpeg.exe') -hwaccels
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/timeshift-native-ffmpeg-test.js
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/timeshift-ffmpeg-integration-test.js
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+
+  installer-candidate:
+    needs: [windows-test, source-integrity]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-windows-media
+          path: media
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-build-evidence
+          path: candidate-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlled-corresponding-source-candidate
+          path: candidate-source
+      - name: Stage corresponding source and compliance evidence for installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $compliance=Join-Path (Resolve-Path media).Path 'compliance'
+          if (Test-Path $compliance) { throw 'Unexpected pre-existing compliance directory' }
+          New-Item -ItemType Directory -Path $compliance | Out-Null
+          Copy-Item -LiteralPath candidate-source -Destination (Join-Path $compliance 'source') -Recurse
+          Copy-Item -LiteralPath candidate-evidence -Destination (Join-Path $compliance 'evidence') -Recurse
+          foreach ($notice in @('LICENSE.txt','FFmpeg-LICENSE.md','x264-COPYING.txt','x265-COPYING.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path media $notice) -PathType Leaf)) { throw "Missing notice: $notice" }
+          }
+      - name: Require reviewed exact managed pair before packaging
+        shell: pwsh
+        run: |
+          node scripts/media-release-gate.js --installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile approved installer candidate (no publication)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" scripts/windows/NodeCast.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlled-installer-candidate
+          path: dist/NodeCastEnhanced-Setup.exe
+          if-no-files-found: error
