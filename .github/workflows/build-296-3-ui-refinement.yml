@@ -312,10 +312,10 @@ jobs:
               Start-Sleep -Milliseconds 500
             }while([DateTime]::UtcNow -lt $deadline)
             if((Get-ScheduledTask -TaskName $task).State -eq 'Running' -or (Get-NetTCPConnection -LocalPort $config.port -State Listen -ErrorAction SilentlyContinue) -or @(Get-NodeCastOwnedProcesses $config.app Server).Count){throw 'LAN smoke server did not stop'}
-            $originalSettings=(Get-ScheduledTask -TaskName $task).Settings
-            $oneshot=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+            # Preserve known-valid scheduler settings rather than rewriting restart XML.
+            $originalAction=(Get-ScheduledTask -TaskName $task).Actions
             $failAction=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -Command "exit 1"' -WorkingDirectory $config.app
-            Set-ScheduledTask -TaskName $task -Action $failAction -Settings $oneshot | Out-Null
+            Set-ScheduledTask -TaskName $task -Action $failAction | Out-Null
             Start-ScheduledTask -TaskName $task
             $deadline=[DateTime]::UtcNow.AddSeconds(30)
             do{
@@ -324,7 +324,7 @@ jobs:
               Start-Sleep -Milliseconds 300
             }while([DateTime]::UtcNow -lt $deadline)
             if($result.LastTaskResult -ne 1){throw 'Failed to reproduce previous task result 1'}
-            Set-ScheduledTask -TaskName $task -Settings $originalSettings | Out-Null
+            Set-ScheduledTask -TaskName $task -Action $originalAction | Out-Null
           }
           & ./scripts/windows/Upgrade-NodeCast.ps1
           $deadline=[DateTime]::UtcNow.AddSeconds(15)
@@ -356,3 +356,29 @@ jobs:
           path: dist/NodeCastEnhanced-Setup.exe
           if-no-files-found: error
 
+  publish-hotfix:
+    needs: [approved-installer]
+    if: success() && needs.approved-installer.result == 'success' && github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-296.3-hotfix]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-296-3-tested-windows-installer
+          path: release-installer
+      - name: Publish validated Windows installer as a prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          exe=release-installer/NodeCastEnhanced-Setup.exe
+          test -s "$exe"
+          tag="enhanced-296.3-hotfix-${GITHUB_SHA:0:12}"
+          sha256sum "$exe" > release-installer/NodeCastEnhanced-Setup.exe.sha256
+          gh release create "$tag" "$exe" release-installer/NodeCastEnhanced-Setup.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "NodeCast Enhanced 296.3 installer hotfix (${GITHUB_SHA:0:12})" \
+            --notes "Windows installer preview. Both loopback and HTTPS/LAN clean install and upgrade tests, private firewall repair, startup recovery, media provenance and regression gates passed. Physical PC and Android acceptance still pending. Upgrade your existing installation; retain your data."
