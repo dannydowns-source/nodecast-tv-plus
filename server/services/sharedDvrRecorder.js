@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('node:fs/promises');
-const { contiguousBufferTail, copyBufferSegment } = require('./smartRecordBuffer');
+const { getBufferTail, copyBufferSegment } = require('./smartRecordBuffer');
 const { readRecordingStorage } = require('./recordingStoragePolicy');
+const {readNativeInit,writeNativeInit,copyNativeSegment}=require('./nativeRecordingMedia');
 
 const MAX_DURATION_SECONDS = 4 * 60 * 60;
 const MAX_RECORDING_BYTES = 20 * 1024 ** 3;
@@ -26,14 +27,22 @@ class SharedDvrRecorder {
         this.starting=true;
         let row,output;
         try{
-            const tail=contiguousBufferTail(await this.timeshift.getPlaylist(lease));
+            const {format,segments:tail}=getBufferTail(await this.timeshift.getPlaylist(lease));
             if(!tail.length)throw new Error('DVR buffer is not ready');
-            row=await this.catalogue.create({title,ownerId,sourceMode:'shared-dvr'});
+            row=await this.catalogue.create({title,ownerId,sourceMode:'shared-dvr',mediaFormat:format});
             await this.catalogue.transition(row.id,'pending','recording');
-            output=await fs.open(this.catalogue.mediaPath(row.id),'wx',0o600);
+            output=await fs.open(this.catalogue.mediaPath(row.id,row.mediaFormat),'wx',0o600);
+            if(this.closed)throw new Error('Recorder shutting down');
+            let native=null,bytes=0;
+            if(format==='fmp4'){
+                native=await readNativeInit(this.timeshift,lease);
+                bytes=await writeNativeInit({catalogue:this.catalogue,output,storage:this.storage,
+                    readStorage:this.readStorage,maxBytes:this.maxBytes},native);
+                await this.catalogue.transaction(rows=>{rows.find(r=>r.id===row.id).sizeBytes=bytes;});
+            }
             if(this.closed)throw new Error('Recorder shutting down');
             const started=this.now();
-            const job={row,lease:{...lease},output,bytes:0,duration:0,durationSeconds,
+            const job={row,lease:{...lease},output,bytes,native,format,duration:0,durationSeconds,
                 previous:tail.at(-1).sequence,started,lastProgress:started,onFinish,
                 timer:null,running:null,closing:null,outcome:null};
             this.active=job;
@@ -41,11 +50,11 @@ class SharedDvrRecorder {
                 job.timer=setInterval(()=>{void this.tick().catch(()=>{});},POLL_MS);
                 job.timer.unref?.();
             }
-            return {id:row.id,state:'recording',sourceMode:'shared-dvr'};
+            return {id:row.id,state:'recording',sourceMode:'shared-dvr',mediaFormat:format};
         }catch(error){
             if(output){
                 await output.close().catch(()=>{});
-                await fs.unlink(this.catalogue.mediaPath(row.id)).catch(()=>{});
+                await fs.unlink(this.catalogue.mediaPath(row.id,row.mediaFormat)).catch(()=>{});
             }
             if(row)await this.catalogue.transition(row.id,'recording','failed').catch(()=>
                 this.catalogue.transition(row.id,'pending','failed').catch(()=>{}));
@@ -64,18 +73,20 @@ class SharedDvrRecorder {
     async consume(job){
         try{
             const playlist=await this.timeshift.getPlaylist(job.lease);
-            const tail=contiguousBufferTail(playlist);
+            const {format,segments:tail}=getBufferTail(playlist);
+            if(format!==job.format){job.outcome="interrupted";return;}
             const previous=tail.findIndex(s=>s.sequence===job.previous);
             // Do not concatenate across reconnects, expired segments or gaps.
             if(previous<0){job.outcome='interrupted';return;}
             for(const segment of tail.slice(previous+1)){
                 if(job.outcome)break;
                 try{
-                    const count=await copyBufferSegment({
+                    const options={
                         catalogue:this.catalogue,timeshift:this.timeshift,lease:job.lease,
                         segment,output:job.output,bytes:job.bytes,storage:this.storage,
                         readStorage:this.readStorage,maxBytes:this.maxBytes
-                    });
+                    };
+                    const count=job.native?await copyNativeSegment(options,job.native):await copyBufferSegment(options);
                     job.bytes+=count;
                     job.duration+=segment.duration;
                     job.previous=segment.sequence;
@@ -116,7 +127,7 @@ class SharedDvrRecorder {
                     await this.catalogue.transition(job.row.id,'recording','completed',0,
                         {outcome:job.outcome,durationSeconds:job.duration});
                 }else{
-                    await fs.unlink(this.catalogue.mediaPath(job.row.id));
+                    await fs.unlink(this.catalogue.mediaPath(job.row.id,job.row.mediaFormat));
                     await this.catalogue.transition(job.row.id,'recording','failed');
                 }
             }catch{
@@ -144,3 +155,4 @@ class SharedDvrRecorder {
     }
 }
 module.exports={SharedDvrRecorder};
+

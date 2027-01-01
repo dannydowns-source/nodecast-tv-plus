@@ -56,8 +56,6 @@ class RecordingLibrary {
             const channel=this.player.currentChannel;
             if(!capture?.captureId||!capture.viewerLeaseId||!channel)
                 throw new Error('Tune to a live channel with DVR first');
-            if(capture.profile==='hevc-fmp4')
-                throw new Error('Native HEVC clip export is not yet supported; playback is unchanged');
             const result=await this.api('/save-buffer','POST',{
                 captureId:capture.captureId,viewerLeaseId:capture.viewerLeaseId,
                 seconds:Number(clipDuration.value)*60,title:channel.name||channel.title||'Live TV clip'
@@ -69,8 +67,6 @@ class RecordingLibrary {
             const channel=this.player.currentChannel;
             if(!capture?.captureId||!capture.viewerLeaseId||!channel)
                 throw new Error('Tune to a live channel with DVR first');
-            if(capture.profile==='hevc-fmp4')
-                throw new Error('Native HEVC recording is not yet supported; playback is unchanged');
             await this.api('/start-shared','POST',{
                 captureId:capture.captureId,viewerLeaseId:capture.viewerLeaseId,
                 durationSeconds:Number(duration.value)*60,title:channel.name||channel.title||'Live TV'
@@ -86,7 +82,7 @@ class RecordingLibrary {
             await this.api('/start','POST',{sourceId:c.sourceId,itemId:c.streamId,title:c.name||c.title||'Live TV',durationSeconds:Number(duration.value)*60});
             await this.refresh();
         },'primary'),this.button('Refresh',()=>this.refresh()));
-        const help=document.createElement('p');help.className='hint';help.textContent='Record current channel saves new compatible DVR segments without another provider connection; switching channels saves the captured portion. Save recent DVR copies existing media. Separate recording requires additional provider capacity. Protect a saved recording to keep it from automatic storage reclamation.';
+        const help=document.createElement('p');help.className='hint';help.textContent='Record current channel saves new DVR segments without another provider connection; switching channels saves the captured portion. Save recent DVR copies existing media. Separate recording requires additional provider capacity. Protect a saved recording to keep it from automatic storage reclamation.';
         const filters=document.createElement('div');filters.className='recording-toolbar';
         this.search=document.createElement('input');this.search.type='search';this.search.placeholder='Find recordings';this.search.setAttribute('aria-label','Find recordings');
         this.filter=document.createElement('select');this.filter.setAttribute('aria-label','Recording status');
@@ -120,6 +116,7 @@ class RecordingLibrary {
             const date=new Date(Number(row.createdAt));
             const facts=[];
             if(Number.isFinite(date.getTime())&&Number(row.createdAt)>0)facts.push(date.toLocaleString());
+            if(row.mediaFormat==="fmp4")facts.push("Native HEVC");
             if(Number(row.durationSeconds)>0)facts.push(Math.round(row.durationSeconds)+' sec saved');
             if(Number(row.sizeBytes)>0)facts.push((Number(row.sizeBytes)/1073741824).toFixed(2)+' GiB');
             meta.textContent=facts.join(' · ');info.append(title,state,meta);
@@ -170,5 +167,6 @@ class RecordingLibrary {
     }
 }
 window.RecordingLibrary=RecordingLibrary;
+
 
 

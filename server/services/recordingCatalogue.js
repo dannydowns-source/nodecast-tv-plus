@@ -39,12 +39,14 @@ class RecordingCatalogue {
         this.tail = run.catch(() => {});
         return run;
     }
-    create({ title, ownerId, sourceMode }) {
+    create({ title, ownerId, sourceMode, mediaFormat = "mpegts" }) {
+        if (!["mpegts","fmp4"].includes(mediaFormat)) throw new Error("Invalid recording format");
         if (typeof title !== 'string' || !title.trim() || ownerId == null) throw new Error('Missing recording metadata');
         return this.transaction(rows => {
             const row = { id: randomUUID(), title: title.trim(), ownerId, createdAt: Date.now(),
                 state: 'pending', protected: false, sizeBytes: 0 };
             if (sourceMode === 'shared-dvr') row.sourceMode = sourceMode;
+            if (mediaFormat === 'fmp4') row.mediaFormat = mediaFormat;
             rows.push(row);
             return { ...row };
         });
@@ -58,7 +60,7 @@ class RecordingCatalogue {
             const row = rows.find(item => item.id === id);
             if (!row || row.state !== expected) throw new Error('Recording state changed');
             if (next === 'completed') {
-                const filename = this.mediaPath(id);
+                const filename = this.mediaPath(id, row.mediaFormat);
                 const stat = await fs.lstat(filename);
                 if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0)
                     throw new Error('Invalid recording media');
@@ -78,10 +80,11 @@ class RecordingCatalogue {
             return { ...row };
         });
     }
-    mediaPath(id) {
+    mediaPath(id, format = "mpegts") {
+        if (!["mpegts","fmp4"].includes(format)) throw new Error("Invalid recording format");
         if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
             throw new Error('Invalid recording ID');
-        return path.join(this.directory, id + '.ts');
+        return path.join(this.directory, id + (format === 'fmp4' ? '.mp4' : '.ts'));
     }
     async listFor(actor) {
         if (!actor || actor.id == null) throw new Error('Authentication required');
@@ -94,12 +97,12 @@ class RecordingCatalogue {
             const row = (await this.read()).find(item => item.id === id);
             if (!row || row.state !== 'completed' || (actor.role !== 'admin' && row.ownerId !== actor.id))
                 throw new Error('Recording not found');
-            const filename = this.mediaPath(id);
+            const filename = this.mediaPath(id, row.mediaFormat);
             const stat = await fs.lstat(filename);
             if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid recording media');
             this.playback.set(id, (this.playback.get(id) || 0) + 1);
             let released = false;
-            return { filename, release: () => {
+            return { filename, mediaFormat:row.mediaFormat || "mpegts", release: () => {
                 if (released) return;
                 released = true;
                 const count = this.playback.get(id) || 0;
@@ -125,7 +128,7 @@ class RecordingCatalogue {
                 const row = rows[index];
                 if (!row || !isEvictable({ ...row, inUse: this.playback.has(id) }))
                     throw new Error('Recording no longer eligible');
-                const filename = this.mediaPath(id);
+                const filename = this.mediaPath(id, row.mediaFormat);
                 const stat = await fs.lstat(filename);
                 if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== row.sizeBytes)
                     throw new Error('Recording media changed; reclamation stopped');
@@ -146,7 +149,7 @@ class RecordingCatalogue {
             const row = rows[index];
             if (row.state !== 'completed' || row.protected !== false || this.playback.has(id))
                 throw new Error('Recording is protected, active, or in use');
-            const filename = this.mediaPath(id);
+            const filename = this.mediaPath(id, row.mediaFormat);
             const stat = await fs.lstat(filename);
             if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== row.sizeBytes)
                 throw new Error('Recording media changed');
@@ -166,5 +169,6 @@ class RecordingCatalogue {
     }
 }
 module.exports = { RecordingCatalogue };
+
 
 

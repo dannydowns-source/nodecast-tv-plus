@@ -111,7 +111,7 @@ router.get('/:id/media', handle(async (req,res) => {
     const lease = await service().catalogue.acquirePlayback(req.params.id, actor(req));
     res.once('close', lease.release);
     res.once('finish', lease.release);
-    res.type('video/mp2t').sendFile(lease.filename, error => {
+    res.type(lease.mediaFormat==='fmp4'?'video/mp4':'video/mp2t').sendFile(lease.filename, error => {
         lease.release();
         if (error && !res.headersSent) res.status(404).end();
         else if (error) res.destroy();
@@ -120,5 +120,6 @@ router.get('/:id/media', handle(async (req,res) => {
 router.startScheduler = () => schedules().start();
 router.shutdown = async () => { closing=true; scheduler?.stop(); await sharedRecorder?.shutdown(); recorder?.shutdown(); };
 module.exports = router;
+
 
 
