@@ -483,3 +483,29 @@ or an ordinary secondary is refused by the single-connection limit. Stale
 results are ignored; even an unexpected positive result cannot stop DVR,
 start a second stream, or invoke admission. This is a production diagnostic
 and safe integration prerequisite, not functional dual-provider playback.
+
+### Exclusive managed DVR handoff coordinator
+
+The admission manager now accepts an optional trusted server-owned DVR stop
+plan. It is never derived from browser input. A plan must identify the exact
+set of currently active ordinary lease tokens, and a trusted provider must
+authorize handoff before the barrier is acquired. A changed, foreign, closing
+or quarantined lease set prevents the stop. Once acquired, the barrier
+rejects new ordinary work and replay reservations until all known ordinary
+leases drain. The durable admission marker precedes the stop request.
+
+After local closure, a fresh, account- and journal-bound provider receipt must
+independently confirm global exclusivity, zero active provider connections and
+closed owned transports. Missing, stale or mismatched receipts retain the
+marker and barrier; no replay starts and ordinary playback cannot resume until
+trusted recovery proves closure. Successful handoff continues into the same
+measured two-channel admission and local playback lifecycle, including final
+release before ordinary playback can resume.
+
+This lifecycle is exercised with a synthetic provider and DVR leases. The
+application must still bind the stop plan to the authenticated DVR viewer,
+protect recording writers and other viewers, and attribute all FFmpeg
+checkpoint sockets to that capture. No real provider adapter or production
+admission route is enabled, and ordinary DVR behavior is unchanged. A real
+provider's authorized exact-range replay and independent closure evidence
+remain mandatory.

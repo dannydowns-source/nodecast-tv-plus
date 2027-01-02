@@ -14,16 +14,30 @@ const request={owner:7,sessionId:'authorized-viewer-session',channels};
 const principal=createViewerPrincipal(SECRET,request.owner,request.sessionId);
 const proof=(r,active)=>({accountKey:r.accountKey,operationId:r.operationId,objectId:r.objectId,
     released:active===0,activeConnections:active,checkedAtMs:Date.now()});
-async function fixture(t,{unsupported=false,release=true}={}){
+async function fixture(t,{unsupported=false,release=true,handoff=false,handoffApproved=true,handoffProof=true,drain=true,proofOverride={}}={}){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-admission-'));
     const guard=new ConnectionGuard();
     const journal=new BurstSyncJournal(root);
-    let elapsed=0,active=0,peak=0,requests=0,releaseAllowed=release,allowed=true;
+    let elapsed=0,active=0,peak=0,requests=0,releaseAllowed=release,allowed=true,ordinary=null,stops=0,handoffAllowed=handoffProof;
     const manager=new BurstSyncAdmission({root,secret:SECRET,guard,clock:()=>START+elapsed,monotonic:()=>elapsed,
         resolveChannel:async(id,itemId)=>({sourceId:id,source:{...source},key:itemId==='1'?A:B,channel:{item_id:itemId}}),
         authorizePair:()=>allowed,isViewerCurrent:()=>allowed,probe:()=>true,
+        ...(handoff?{prepareHandoff:({owner,sessionId,principal:viewer})=>{
+            if(owner!==request.owner||sessionId!==request.sessionId||viewer!==principal)return null;
+            return {ordinaryTokens:[ordinary],release:async()=>{
+                stops++;
+                assert.ok(await journal.read(),'journal must precede DVR stop');
+                assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
+                if(drain)await guard.finishOrdinary(ordinary,()=>true);
+                return true;
+            }};
+        }}:{}),
         providerFor:pair=>unsupported?null:{
             stillAuthorized:()=>allowed,
+            ...(handoff?{authorizeHandoff:()=>handoffApproved,
+                verifyHandoffRelease:({accountKey,journalId})=>({accountKey,journalId,released:handoffAllowed,
+                    globalExclusivityVerified:true,allOwnedTransportsClosed:true,
+                    activeConnections:handoffAllowed?0:1,checkedAtMs:START+elapsed,...proofOverride})}:{}),
             inspectAccount:()=>({accountKey:pair.accountKey,channelKeys:pair.channelKeys,authorized:true,
                 replayAuthorized:true,globalExclusivityVerified:true,accountLimit:1,externalConnections:0,
                 existingInputClosed:true,timestamped:true,exactRange:true,independentRanges:true,
@@ -50,9 +64,11 @@ async function fixture(t,{unsupported=false,release=true}={}){
                 channelKey:r.channelKey,operationId:r.operationId,objectId,sha256,startMs:segment.startMs,endMs:segment.endMs})
         }});
     await manager.initialize();
+    if(handoff){ordinary=guard.beginOrdinary();}
     t.after(async()=>{await manager.shutdown();await fs.rm(root,{recursive:true,force:true});});
     return {root,manager,guard,journal,requests:()=>requests,peak:()=>peak,release:()=>{releaseAllowed=true;},
-        advance:ms=>{elapsed+=ms;},revoke:()=>{allowed=false;}};
+        advance:ms=>{elapsed+=ms;},revoke:()=>{allowed=false;},stops:()=>stops,
+        allowHandoffProof:()=>{handoffAllowed=true;},finishDvr:()=>guard.finishOrdinary(ordinary,()=>true)};
 }
 test('admission denies unknown provider and active ordinary media without opening provider objects',async t=>{
     const f=await fixture(t,{unsupported:true});
@@ -146,4 +162,87 @@ test('global admission token prevents ordinary or unrelated exclusive capture du
     assert.equal(guard.endAdmission(token),false);
     assert.ok(guard.releaseSession(A,next));
     assert.ok(guard.endAdmission(token));assert.ok(guard.beginOrdinary());
+});
+
+test('exclusive DVR handoff drains the existing input under journal, then admits two local tiles',async t=>{
+    const f=await fixture(t,{handoff:true});
+    const second=f.guard.beginOrdinary();
+    await f.guard.finishOrdinary(second,()=>true);
+    const admitted=await f.manager.admit(request);
+    assert.equal(admitted.supported,true,JSON.stringify(admitted));
+    assert.equal(f.stops(),1);assert.equal(f.peak(),1);
+    assert.ok(f.requests()>=24);
+    assert.deepEqual(f.guard.ordinaryStatus(),{active:0,closing:0,quarantined:0});
+    assert.equal(f.manager.media.status(principal,admitted.sessionId).tiles.length,2);
+    assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
+    assert.equal((await f.manager.media.stop(principal,admitted.sessionId)).canResumeSingle,true);
+    assert.equal(await f.journal.read(),null);assert.ok(f.guard.beginOrdinary());
+});
+test('unapproved provider or foreign viewer cannot interrupt ordinary DVR',async t=>{
+    for(const options of [{unsupported:true},{handoffApproved:false},{}]){
+        const f=await fixture(t,{handoff:true,...options});
+        const result=await f.manager.admit({...request,...(!Object.keys(options).length?{sessionId:'other-login'}:{})});
+        assert.equal(result.supported,false);assert.equal(f.stops(),0);assert.equal(f.requests(),0);
+        assert.equal(await f.journal.read(),null);assert.equal(f.guard.ordinaryStatus().active,1);
+        assert.ok(f.guard.beginOrdinary());
+    }
+});
+test('handoff does not open replay before all local leases drain AND exact provider release is proven',async t=>{
+    const f=await fixture(t,{handoff:true,drain:false,handoffProof:false});
+    assert.equal((await f.manager.admit(request)).reason,'provider_recovery_required');
+    assert.equal(f.stops(),1);assert.equal(f.requests(),0);assert.ok(await f.journal.read());
+    assert.equal(f.manager.status().state,'recovery_required');
+    assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
+    assert.equal(await f.manager.recoverCurrent(),false);
+    f.allowHandoffProof();
+    assert.equal(await f.manager.recoverCurrent(),false,'provider proof cannot bypass local outstanding lease');
+    await f.finishDvr();
+    assert.equal(await f.manager.recoverCurrent(),true);
+    assert.equal(await f.journal.read(),null);assert.equal(f.requests(),0);assert.ok(f.guard.beginOrdinary());
+});
+test('handoff local closure alone cannot permit replay or ordinary resume',async t=>{
+    const f=await fixture(t,{handoff:true,handoffProof:false});
+    assert.equal((await f.manager.admit(request)).reason,'provider_recovery_required');
+    assert.equal(f.requests(),0);assert.equal(f.guard.ordinaryStatus().active,0);
+    assert.equal(await f.manager.recoverCurrent(),false);
+    assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
+    f.allowHandoffProof();assert.equal(await f.manager.recoverCurrent(),true);
+    assert.equal(await f.journal.read(),null);assert.ok(f.guard.beginOrdinary());
+});
+test('guard blocks capture and ordinary admission while handoff leases are draining',async()=>{
+    const guard=new ConnectionGuard(),ordinary=guard.beginOrdinary();
+    const token=guard.beginHandoff(A,[ordinary]);
+    assert.equal(guard.handoffDrained(token),false);
+    assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
+    assert.throws(()=>guard.reserveSession(A,token),{code:'connection_busy'});
+    assert.equal(guard.endAdmission(token),false);
+    await guard.finishOrdinary(ordinary,()=>false);
+    assert.equal(guard.handoffDrained(token),false);
+    assert.throws(()=>guard.reserveSession(A,token),{code:'connection_busy'});
+    await guard.finishOrdinary(ordinary,()=>true);
+    assert.equal(guard.handoffDrained(token),true);
+    const reservation=guard.reserveSession(A,token);
+    assert.ok(guard.releaseSession(A,reservation));assert.ok(guard.endAdmission(token));
+});
+
+test('unrelated ordinary lease prevents starting the handoff or interrupting DVR',async t=>{
+    const f=await fixture(t,{handoff:true});
+    const other=f.guard.beginOrdinary();
+    assert.equal((await f.manager.admit(request)).reason,'connection_busy');
+    assert.equal(f.stops(),0);assert.equal(f.requests(),0);
+    assert.equal(await f.journal.read(),null);
+    assert.deepEqual(f.guard.ordinaryStatus(),{active:2,closing:0,quarantined:0});
+    await f.guard.finishOrdinary(other,()=>true);
+    assert.ok(f.guard.beginOrdinary());
+});
+
+test('handoff rejects stale and mismatched provider receipts even with drained local input',async t=>{
+    for(const proofOverride of [{journalId:'foreign'},{accountKey:A},{checkedAtMs:START-5001},
+        {checkedAtMs:START+1},{globalExclusivityVerified:false},{allOwnedTransportsClosed:false}]){
+        const f=await fixture(t,{handoff:true,proofOverride});
+        assert.equal((await f.manager.admit(request)).reason,'provider_recovery_required');
+        assert.equal(f.requests(),0);assert.equal(f.stops(),1);
+        assert.equal(await f.manager.recoverCurrent(),false);
+        assert.ok(await f.journal.read());
+    }
 });

@@ -36,17 +36,18 @@ function createViewerPrincipal(secret,owner,sessionId,authEpoch=0){
  * Must initialize before any ordinary media operations when eventually mounted.
  */
 class BurstSyncAdmission {
-    #guard;#journal;#media;#root;#secret;#resolve;#authorize;#viewerCurrent;#providerFor;#probe;
+    #guard;#journal;#media;#root;#secret;#resolve;#authorize;#viewerCurrent;#providerFor;#probe;#prepareHandoff;
     #presets;#recording;#clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
     #current=null;#crash=null;#pending=null;#blocked=false;#recovering=false;
     constructor({root,secret,resolveChannel,authorizePair,isViewerCurrent,providerFor=()=>null,probe,
-        recording=null,guard=sharedGuard,clock=Date.now,monotonic=()=>performance.now(),leaseMs=60000}={}){
+        recording=null,prepareHandoff=null,guard=sharedGuard,clock=Date.now,monotonic=()=>performance.now(),leaseMs=60000}={}){
         if(!path.isAbsolute(root||'')||!secretOk(secret)||!(guard instanceof ConnectionGuard)||
             [resolveChannel,authorizePair,isViewerCurrent,providerFor,probe,clock,monotonic].some(f=>typeof f!=='function')||
+            (prepareHandoff!==null&&typeof prepareHandoff!=='function')||
             !Number.isSafeInteger(leaseMs)||leaseMs<15000||leaseMs>120000)
             throw new Error('Trusted admission dependencies are required');
         this.#root=root;this.#secret=secret;this.#resolve=resolveChannel;this.#authorize=authorizePair;this.#viewerCurrent=isViewerCurrent;
-        this.#providerFor=providerFor;this.#probe=probe;this.#guard=guard;this.#clock=clock;
+        this.#providerFor=providerFor;this.#probe=probe;this.#prepareHandoff=prepareHandoff;this.#guard=guard;this.#clock=clock;
         this.#monotonic=monotonic;this.#leaseMs=leaseMs;
         this.#journal=new BurstSyncJournal(root);
         this.#presets=new BurstSyncPresets(root,secret);
@@ -123,11 +124,24 @@ class BurstSyncAdmission {
             if(!provider||['inspectAccount','stillAuthorized','resolveReplay','verifyProviderRelease','verifyAbsoluteTime']
                 .some(k=>typeof provider[k]!=='function'))return denied('provider_replay_unverified');
             if(this.#closing)return denied('admission_unavailable');
-            let token;
+            let token,handoff=null;
             try{token=this.#guard.beginAdmission(pair.accountKey);}
-            catch{return denied('connection_busy');}
+            catch{
+                // Only an explicitly trusted application DVR owner can offer
+                // a stop plan. The provider must separately approve exact
+                // replay and exclusivity before interrupting ordinary viewing.
+                if(!this.#prepareHandoff||typeof provider.authorizeHandoff!=='function'||
+                    typeof provider.verifyHandoffRelease!=='function')return denied('connection_busy');
+                handoff=await this.#prepareHandoff({owner,sessionId,authEpoch,principal,pair});
+                if(!handoff||typeof handoff.release!=='function'||!Array.isArray(handoff.ordinaryTokens)||
+                    await provider.authorizeHandoff({accountKey:pair.accountKey,channelKeys:pair.channelKeys})!==true||
+                    this.#closing||await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)
+                    return denied('connection_busy');
+                try{token=this.#guard.beginHandoff(pair.accountKey,handoff.ordinaryTokens);}
+                catch{return denied('connection_busy');}
+            }
             c={accountKey:pair.accountKey,token,principal,record:null,measurement:null,store:null,
-                collector:null,session:null,playback:null,id:null,cleanup:null};
+                collector:null,session:null,playback:null,id:null,cleanup:null,handoffPending:false,verifyHandoff:null};
             this.#current=c;
             c.record=await this.#journal.create(pair.accountKey,this.#clock());
             const stillAuthorized=async request=>{
@@ -136,6 +150,16 @@ class BurstSyncAdmission {
                 return !!fresh&&fresh.accountKey===pair.accountKey&&fresh.channelKeys.every((k,i)=>k===pair.channelKeys[i])&&
                     !this.#closing&&await provider.stillAuthorized(request)===true;
             };
+            if(handoff){
+                // Journal before the first potentially irreversible action.
+                // Keep the barrier and marker on any uncertain closure, even
+                // if the local process disappears or the viewer disconnects.
+                c.handoffPending=true;
+                c.verifyHandoff=()=>this.#verifyHandoff(c,provider);
+                if(!await stillAuthorized({accountKey:pair.accountKey,channelKeys:pair.channelKeys})||
+                    await handoff.release()!==true||!await c.verifyHandoff())
+                    return denied('provider_recovery_required');
+            }
             const makeAdapter=store=>createReplayAdapter({store,stillAuthorized,
                 resolveReplay:req=>provider.resolveReplay(req),
                 verifyProviderRelease:req=>provider.verifyProviderRelease(req),
@@ -203,20 +227,32 @@ class BurstSyncAdmission {
                     // became visible. Retain the barrier on unknown state.
                     try{
                         if(await this.#journal.read())this.#blocked=true;
-                        else{this.#guard.endAdmission(c.token);this.#current=null;}
+                        else if(this.#guard.endAdmission(c.token))this.#current=null;
+                        else this.#blocked=true;
                     }catch{this.#blocked=true;}
-                }else if(!this.#guard.status(c.accountKey).reserved){
+                }else if(!c.handoffPending&&!this.#guard.status(c.accountKey).reserved){
                     await this.#cleanup(c).catch(()=>{});
                 }
             }
             return denied(this.#blocked||c&&this.#current?'provider_recovery_required':'admission_failed');
         }
     }
+    async #verifyHandoff(c,provider){
+        if(!this.#guard.handoffDrained(c.token))return false;
+        const proof=await provider.verifyHandoffRelease({accountKey:c.accountKey,journalId:c.record.journalId});
+        const now=this.#clock();
+        if(proof?.released!==true||proof.accountKey!==c.accountKey||proof.journalId!==c.record.journalId||
+            proof.globalExclusivityVerified!==true||proof.allOwnedTransportsClosed!==true||proof.activeConnections!==0||
+            !validTime(proof.checkedAtMs)||!validTime(now)||proof.checkedAtMs>now||now-proof.checkedAtMs>5000)
+            return false;
+        c.handoffPending=false;
+        return true;
+    }
     #cleanup(c){
         if(c.cleanup)return c.cleanup;
         const pending=(async()=>{
             const state=this.#guard.status(c.accountKey);
-            if(state.reserved||state.state!=='idle')throw new Error('Provider release is unconfirmed');
+            if(c.handoffPending||state.reserved||state.state!=='idle')throw new Error('Provider release is unconfirmed');
             await c.measurement?.close();c.measurement=null;
             await c.store?.close();c.store=null;
             await this.#journal.clear(c.record);
@@ -235,6 +271,10 @@ class BurstSyncAdmission {
             const stopped=await this.#media.stop(c.principal,c.id);
             if(stopped.canResumeSingle)return true;
             return (await this.#media.recover(c.principal,c.id)).canResumeSingle;
+        }
+        if(c.handoffPending){
+            try{if(!await c.verifyHandoff())return false;}
+            catch{return false;}
         }
         if(this.#guard.status(c.accountKey).reserved){
             const recovered=c.session?(await c.session.recoverClosure()).canResumeSingle:

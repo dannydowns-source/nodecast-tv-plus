@@ -133,8 +133,29 @@ class ConnectionGuard {
         return token;
     }
 
+    // Reserve the admission barrier before asking a trusted DVR owner to
+    // stop. Existing leases may drain, but no new ordinary lease, session
+    // reservation or replay operation may start while any remains.
+    beginHandoff(accountKey, ordinaryTokens) {
+        if(!validKey(accountKey)||this.#admission||!this.#ordinary.size||
+            this.#slots.size||this.#reservations.size||
+            !Array.isArray(ordinaryTokens)||ordinaryTokens.length!==this.#ordinary.size||
+            new Set(ordinaryTokens).size!==ordinaryTokens.length||
+            ordinaryTokens.some(token=>this.#ordinary.get(token)!=='active'))
+            throw fail('connection_busy','Exclusive handoff cannot begin.');
+        const token=randomUUID();
+        this.#admission={accountKey,token,handoff:true};
+        return token;
+    }
+
+    handoffDrained(token) {
+        return this.#admission?.token===token&&this.#admission.handoff===true&&
+            this.#ordinary.size===0&&!this.#slots.size&&!this.#reservations.size;
+    }
+
     endAdmission(token) {
-        if(!token||this.#admission?.token!==token||this.#slots.size||this.#reservations.size)return false;
+        if(!token||this.#admission?.token!==token||this.#slots.size||this.#reservations.size||
+            (this.#admission.handoff&&this.#ordinary.size))return false;
         this.#admission=null;
         return true;
     }
