@@ -769,3 +769,28 @@ and replay authorization/closure. The HTTPS fixture now also exercises
 an explicit signed MP4 channel alongside HLS, with real socket closure,
 local remux, FFprobe, dual local manifests and automatic DVR lease release.
 These are not physical-device playback or actual IPTV provider acceptance.
+
+### Build 300.2 — deterministic browser startup positioning
+
+The SmartRemux staging workflow `53297646377` passed its core, baseline
+and Windows regression jobs but failed the real Chromium job with
+`unexpected_seek` at startup. Packaging was correctly withheld.
+
+The client now passes the server-reported initial local programme positions
+to the browser player. The player waits for the first buffered fragment
+matching each anchor, aligns to its first actual buffered point while
+paused, and waits for native seeking to finish before starting either tile.
+Only an initial alignment within 100 ms of that verified first fragment
+boundary is allowed; a delayed native seek event is tolerated only at the
+same boundary, before first feedback and within one second of startup.
+Larger starting holes are not skipped. After the first observation, any
+unexpected seek still ends the session, and the first observation must
+also fit elapsed playback time. No upstream connection or proof behavior
+has changed. Cache query versions for the browser/client are incremented.
+
+Local regression fixtures exercise paused alignment, pending native seek,
+large initial holes, late seeks and an incorrect first programme position.
+The full Chromium integration test ran with pinned HLS.js on local
+Chromium 158 (the GitHub runner uses Chromium 159); both the prior and
+repaired version passed locally, so the intermittent runner failure is
+not claimed reproduced or resolved on GitHub until the new gate passes.

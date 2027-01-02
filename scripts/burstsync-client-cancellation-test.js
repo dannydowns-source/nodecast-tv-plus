@@ -170,3 +170,71 @@ test('denied pre-session DVR handoff polls only its own recovery receipt, requir
     assert.equal(ends.at(-1).canRetryRelease,false);
     assert.ok(calls.slice(1).every(([url,method])=>url.endsWith('/'+sessionId+'/admission-release')&&method==='GET'));
 });
+
+const {BurstSyncBrowser}=require('../public/js/components/BurstSyncBrowser');
+function startupFixture({bufferStart=0.04}={}){
+    const instances=[],failures=[],anchor=1700000000000;
+    let now=1000;
+    class Hls {
+        static isSupported(){return true;}
+        static Events={MANIFEST_PARSED:'manifest',FRAG_CHANGED:'changed',FRAG_BUFFERED:'buffered',ERROR:'error'};
+        constructor(){this.events={};instances.push(this);}
+        on(event,fn){this.events[event]=fn;}
+        emit(event,data){this.events[event]?.(event,data);}
+        attachMedia(){} loadSource(){} destroy(){}
+    }
+    function video(){
+        const listeners=new Map();let position=0;
+        return {readyState:4,paused:true,seeking:false,muted:true,playbackRate:1,
+            buffered:{length:1,start:()=>bufferStart,end:()=>24},
+            get currentTime(){return position;},
+            set currentTime(v){position=v;this.seeking=true;this.emit('seeking');},
+            emit(event){listeners.get(event)?.();},
+            settle(){this.seeking=false;this.emit('seeked');},
+            addEventListener(k,f){listeners.set(k,f);},removeEventListener(k){listeners.delete(k);},
+            play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;},removeAttribute(){},load(){}};
+    }
+    const videos=[video(),video()],player=new BurstSyncBrowser({videos,Hls,origin:'https://local.invalid',clock:()=>now,onFailure:r=>failures.push(r)});
+    player.open([0,1].map(i=>'https://local.invalid/api/burstsync/local/'+sessionId+'/'+i+'/index.m3u8'),[anchor,anchor]);
+    for(const h of instances){
+        h.emit('manifest');
+        h.emit('buffered',{frag:{programDateTime:anchor,start:0,startPTS:0,duration:4}});
+    }
+    return {player,videos,failures,anchor,advance:ms=>{now+=ms;}};
+}
+test('browser aligns only the verified first local buffer boundary while paused and waits for both seeks to settle',async()=>{
+    const f=startupFixture();
+    assert.equal(f.player.ready(),false);
+    assert.equal(f.videos[0].currentTime,0.04);assert.equal(f.videos[0].paused,true);
+    assert.equal(f.player.ready(),false,'pending native seek must not admit playback');
+    f.videos[0].settle();
+    assert.equal(f.player.ready(),false);assert.equal(f.videos[1].currentTime,0.04);
+    f.videos[1].settle();assert.equal(f.player.ready(),true);
+    await f.player.start();
+    f.advance(25);f.videos[0].emit('seeking'); // delayed harmless startup event
+    assert.equal(f.failures.length,0);
+    const obs=f.player.observations();
+    assert.equal(obs[0].positionMs,f.anchor+40);
+    // After first feedback even a small unexpected seek is forbidden.
+    f.videos[0].currentTime=0.05;
+    assert.deepEqual(f.failures,['unexpected_seek']);
+});
+test('browser rejects a missing initial buffer and large seek even before first feedback',async()=>{
+    const g=startupFixture({bufferStart:0.5});
+    assert.equal(g.player.ready(),false);
+    assert.equal(g.videos[0].currentTime,0,'must not skip an unverified opening gap');
+    g.player.dispose();
+    const f=startupFixture({bufferStart:0});
+    assert.equal(f.player.ready(),true);
+    await f.player.start();
+    f.videos[0].currentTime=2;
+    assert.deepEqual(f.failures,['unexpected_seek']);
+});
+test('browser refuses an initial programme position beyond elapsed playback',async()=>{
+    const f=startupFixture({bufferStart:0});
+    assert.equal(f.player.ready(),true);await f.player.start();
+    // Emulate a decoder/currentTime jump without a seeking event.
+    Object.defineProperty(f.videos[0],'currentTime',{value:2,writable:true});
+    assert.equal(f.player.observations(),null);
+    assert.deepEqual(f.failures,['startup_timestamp_jump']);
+});

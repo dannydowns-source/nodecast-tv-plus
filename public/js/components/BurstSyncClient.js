@@ -75,7 +75,8 @@ class BurstSyncClient {
                 await sleep(500);
             }
             if(this.stopping||status?.state!=='ready')throw new Error('Local prefill not ready');
-            this.player.open([0,1].map(i=>this.base+'/'+id+'/'+i+'/index.m3u8'));
+            this.player.open([0,1].map(i=>this.base+'/'+id+'/'+i+'/index.m3u8'),
+                [0,1].map(i=>status.tiles?.find(t=>t.tile===String(i))?.positionMs));
             while(!this.stopping&&!this.player.ready()&&Date.now()<deadline)await sleep(100);
             if(this.stopping||!this.player.ready())throw new Error('Local players not ready');
             status=await this.request('/'+id+'/start',{readyTiles:['0','1']});

@@ -7,6 +7,7 @@
 const uuid='[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
 const localPath=new RegExp('/api/burstsync/local/('+uuid+')/([01])/index\\.m3u8$');
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
+const START_ALIGNMENT_MS=100,START_EVENT_WINDOW_MS=1000;
 
 function localPair(urls,origin){
     if(!Array.isArray(urls)||urls.length!==2)throw new Error('Expected two local manifests');
@@ -50,11 +51,13 @@ class BurstSyncBrowser {
             throw new Error('Dual HLS media elements are unavailable');
         this.videos=videos;this.Hls=Hls;this.origin=origin;this.onFailure=onFailure;this.clock=clock;
         this.tiles=[];this.opened=false;this.started=false;this.failed=false;this.closed=false;
-        this.last=[null,null];this.lastAt=null;this.failure=null;
+        this.last=[null,null];this.lastAt=null;this.failure=null;this.starting=false;this.startAt=null;
     }
-    open(urls){
+    open(urls,anchors){
         if(this.opened||this.closed)throw new Error('Player already used');
         const local=localPair(urls,this.origin);
+        if(!Array.isArray(anchors)||anchors.length!==2||anchors.some(n=>!Number.isSafeInteger(n)||n<0))
+            throw new Error('Verified local startup positions required');
         this.opened=true;
         try{
             for(let i=0;i<2;i++){
@@ -74,14 +77,25 @@ class BurstSyncBrowser {
                             (name!=='index.m3u8'&&!new RegExp('^'+uuid+'\\.ts$').test(name)))
                             throw new Error('Unexpected local HLS request');
                     }});
-                const tile={video,hls,fragment:null,manifest:false,handlers:[]};this.tiles.push(tile);
+                const tile={video,hls,fragment:null,firstFragment:null,anchor:anchors[i],aligned:false,manifest:false,handlers:[]};this.tiles.push(tile);
                 const listen=(event,fn)=>{video.addEventListener(event,fn);tile.handlers.push([event,fn]);};
                 listen('error',()=>this.fail('media_error'));
-                // No independent seek API yet. HLS start positioning may seek
-                // before start; after start unexpected seeking is unsafe.
-                listen('seeking',()=>{if(this.started)this.fail('unexpected_seek');});
+                // Browser/MSE may finish a tiny startup alignment after play()
+                // resolves. Accept only a target at the verified first fragment
+                // boundary, before the first feedback, within a bounded window.
+                // A later user seek or gap jump still ends the dual session.
+                listen('seeking',()=>{
+                    if(!(this.started||this.starting))return;
+                    const elapsed=this.clock()-this.startAt;
+                    if(this.last[i]!==null||!finite(elapsed)||elapsed<0||elapsed>START_EVENT_WINDOW_MS||
+                        !this.#atFirstBoundary(tile))this.fail('unexpected_seek');
+                });
                 hls.on(this.Hls.Events.MANIFEST_PARSED,()=>{tile.manifest=true;});
                 hls.on(this.Hls.Events.FRAG_CHANGED,(_,data)=>{tile.fragment=data?.frag||null;});
+                hls.on(this.Hls.Events.FRAG_BUFFERED,(_,data)=>{
+                    if(data?.frag?.programDateTime===tile.anchor&&!tile.firstFragment)
+                        tile.firstFragment=data.frag;
+                });
                 hls.on(this.Hls.Events.ERROR,(_,data)=>{
                     if(data?.fatal||['bufferSeekOverHole','bufferNudgeOnStall'].includes(data?.details))
                         this.fail('hls_playback_error');
@@ -90,26 +104,55 @@ class BurstSyncBrowser {
             }
         }catch(error){this.fail('player_open_failed');throw error;}
     }
+    #atFirstBoundary(tile){
+        const video=tile.video,fragment=tile.firstFragment;
+        if(!fragment||fragment.programDateTime!==tile.anchor||!video.buffered?.length)return false;
+        const observation=absoluteObservation(video,fragment,this.clock());
+        return !!observation&&observation.positionMs>=tile.anchor&&
+            observation.positionMs<=tile.anchor+START_ALIGNMENT_MS&&
+            Math.abs(video.currentTime-video.buffered.start(0))<=START_ALIGNMENT_MS/1000;
+    }
+    #prepareTile(tile){
+        const video=tile.video,fragment=tile.firstFragment;
+        if(!tile.manifest||!fragment||!video.buffered?.length||video.seeking)return false;
+        const first=video.buffered.start(0),fragmentStart=finite(fragment.startPTS)?fragment.startPTS:fragment.start;
+        if(!finite(first)||!finite(fragmentStart)||first<fragmentStart-0.05||
+            first>fragmentStart+START_ALIGNMENT_MS/1000)return false;
+        // Do the native buffered-start adjustment while paused, not after
+        // both players are deemed running. Do not skip any full frame range.
+        if(video.currentTime<first-0.005&&!tile.aligned){
+            tile.aligned=true;video.currentTime=first;return false;
+        }
+        return video.readyState>=3&&this.#atFirstBoundary(tile)&&
+            video.currentTime>=first-0.005&&video.currentTime<video.buffered.end(0);
+    }
     ready(){
         return !this.failed&&!this.closed&&this.tiles.length===2&&
-            this.tiles.every(t=>t.manifest&&t.video.readyState>=3);
+            this.tiles.every(t=>this.#prepareTile(t));
     }
     async start(){
         if(this.started||!this.ready())throw new Error('Both local players must be ready');
+        this.starting=true;this.startAt=this.clock();
         try{
             await Promise.all(this.tiles.map(t=>t.video.play()));
             if(this.failed||this.closed)throw new Error('Player stopped during startup');
             this.started=true;
         }catch(error){this.fail('dual_start_failed');throw error;}
+        finally{this.starting=false;}
     }
     observations(){
         if(this.failed||!this.started||this.closed)return null;
-        const now=this.clock(),result=this.tiles.map(t=>absoluteObservation(t.video,t.fragment,now));
+        const now=this.clock(),result=this.tiles.map(t=>absoluteObservation(t.video,t.fragment||t.firstFragment,now));
         if(result.some(x=>!x))return null;
         for(let i=0;i<2;i++){
             // PDT must not regress across fragment changes. Allow a frame of
             // observation rounding jitter, but never silently seek a hole.
             const last=this.last[i];
+            if(last===null&&(!finite(this.startAt)||now<this.startAt||
+                result[i].positionMs<this.tiles[i].anchor||
+                result[i].positionMs-this.tiles[i].anchor>(now-this.startAt)*1.2+START_ALIGNMENT_MS)){
+                this.fail('startup_timestamp_jump');return null;
+            }
             if(last!==null&&result[i].positionMs<last-50){this.fail('timestamp_regression');return null;}
             if(last!==null&&this.lastAt!==null&&now>=this.lastAt&&
                 result[i].positionMs-last>(now-this.lastAt)*1.2+250){
