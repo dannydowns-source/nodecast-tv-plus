@@ -81,7 +81,11 @@ function parseReplayManifest(text,manifestUrl,{startMs,endMs}={}){
  * source URL. No redirects. A response body's EOF is not socket close proof.
  * This only establishes TCP/TLS closure, not provider account accounting.
  */
-function requestClosedObject(target,{maxBytes=MAX_SEGMENT_BYTES,timeoutMs=15000}={}){
+function requestClosedObject(target,{maxBytes=MAX_SEGMENT_BYTES,timeoutMs=15000,correlation}={}){
+    // Opt-in only for a reviewed protocol adapter; never user-controlled.
+    const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    if(correlation&&(!uuid(correlation.operationId)||!uuid(correlation.objectId)))
+        return Promise.reject(failure('invalid_replay_correlation'));
     if(!target?.parsed||!['http:','https:'].includes(target.parsed.protocol)||
         ![4,6].includes(target.family)||typeof target.address!=='string'||
         !time(maxBytes)||maxBytes<1||maxBytes>MAX_SEGMENT_BYTES||
@@ -109,7 +113,8 @@ function requestClosedObject(target,{maxBytes=MAX_SEGMENT_BYTES,timeoutMs=15000}
             const transport=target.parsed.protocol==='https:'?https:http;
             req=transport.request(target.parsed,{
                 method:'GET',agent:false,family:target.family,
-                headers:{Connection:'close','Accept-Encoding':'identity'},
+                headers:{Connection:'close','Accept-Encoding':'identity',
+                    ...(correlation?{'X-NodeCast-Operation':correlation.operationId,'X-NodeCast-Object':correlation.objectId}:{})},
                 lookup(_host,options,cb){
                     if(options?.all)cb(null,[{address:target.address,family:target.family}]);
                     else cb(null,target.address,target.family);
@@ -160,7 +165,7 @@ module.exports={parseReplayManifest,requestClosedObject,MAX_MANIFEST_BYTES,MAX_S
  * The default resolver applies current media authorization and outbound security.
  */
 function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProviderRelease,
-    verifyAbsoluteTime,resolveTarget,requestObject=requestClosedObject}={}){
+    verifyAbsoluteTime,resolveTarget,requestObject=(target,{maxBytes})=>requestClosedObject(target,{maxBytes})}={}){
     if(!store||typeof store.commitSegment!=='function'||typeof store.validateStoredRange!=='function'||
         [resolveReplay,stillAuthorized,verifyProviderRelease,verifyAbsoluteTime,requestObject].some(f=>typeof f!=='function'))
         throw failure('replay_adapter_unverified');
@@ -187,7 +192,8 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
         const target=await pin(url); // no media connection yet
         state.closed=false;state.providerReleased=false;
         state.object={objectId:randomUUID(),objectKind};
-        const result=await requestObject(target,{maxBytes});
+        const result=await requestObject(target,{maxBytes,correlation:Object.freeze({
+            operationId:state.request.operationId,objectId:state.object.objectId,objectKind})});
         state.closed=result?.closed===true;
         if(!state.closed)throw failure('release_unconfirmed');
         state.providerReleased=await releaseProof(state);

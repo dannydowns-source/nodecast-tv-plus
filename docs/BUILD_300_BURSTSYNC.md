@@ -606,3 +606,34 @@ returns only after an explicit safe-resume receipt and only in the same live
 view. A lost or uncertain result remains fail-closed. Tests use synthetic
 providers and browser fixtures; they do not establish real-provider support
 or physical Windows/Android acceptance.
+
+### Reviewed provider protocol reference
+
+The new `burstSyncVerifiedProvider.js` is an opt-in signed proof adapter,
+not a claim that Xtream providers implement this protocol. Its reviewed
+server-code binding needs two independently pinned Ed25519 public keys and
+authenticated **non-media** control-plane exchanges. No source metadata,
+configuration flags, or browser request can register one. The provider must
+explicitly attest account-specific authorization, exact replay, global
+exclusivity and per-object release. An independent time authority must attest
+the actual media SHA-256 and exact programme interval. Receipts bind a fresh
+random challenge, account, operation, object and exact requested range as
+applicable, and expire within five seconds. The same key cannot be used for
+both authorities. Replay locators must stay on the authorized HTTPS source
+origin, and the existing outbound resolver/pinned transport still applies.
+
+For this reviewed protocol only, the upstream media request carries
+`X-NodeCast-Operation` and `X-NodeCast-Object` UUID headers. The control plane
+must confirm release of that exact request before the next object opens.
+Ordinary/default replay transport sends neither header. A synthetic signed
+fixture verifies challenge/identity binding, byte-bound programme evidence,
+and serial capture through the existing connection guard. A local HTTP
+fixture verifies correlation delivery and closed transport; neither is a
+real-provider acceptance test.
+
+There is no registered real-provider binding yet. Before registering one,
+obtain the provider's authorization and documented replay, accounting and
+independent timestamp proof interfaces; pin their reviewed keys and implement
+the actual control-plane exchanges. Standard Xtream active-connection
+metadata and archive flags are not substitutes. The runtime remains disabled
+for unknown providers, retaining ordinary DVR.

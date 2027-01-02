@@ -130,3 +130,22 @@ test('replayed or stale release proof and mismatched byte-bound programme proof 
     const mutated=sampleAdapter({verifyAbsoluteTime:args=>{const proof=timeProof(args);args.media[0]^=1;return proof;}});
     await assert.rejects(mutated.adapter.capture(request),{code:'absolute_time_unconfirmed'});
 });
+
+test('reviewed transport sends the exact correlation IDs and rejects malformed IDs before any socket opens',async t=>{
+    const {randomUUID}=require('node:crypto');
+    const operationId=randomUUID(),objectId=randomUUID();
+    let requests=0;
+    const server=http.createServer((req,res)=>{
+        requests++;
+        assert.equal(req.headers['x-nodecast-operation'],operationId);
+        assert.equal(req.headers['x-nodecast-object'],objectId);
+        res.end('fixture');
+    });
+    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    t.after(()=>new Promise(r=>server.close(r)));
+    const target={parsed:new URL('http://127.0.0.1:'+server.address().port+'/ok'),address:'127.0.0.1',family:4};
+    await assert.rejects(requestClosedObject(target,{correlation:{operationId,objectId:'bad'}}),{code:'invalid_replay_correlation'});
+    assert.equal(requests,0);
+    const result=await requestClosedObject(target,{correlation:{operationId,objectId},maxBytes:32,timeoutMs:2000});
+    assert.equal(result.closed,true);assert.equal(result.body.toString(),'fixture');assert.equal(requests,1);
+});
