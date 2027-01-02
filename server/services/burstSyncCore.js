@@ -318,7 +318,8 @@ function planBurst({ capability, channels, now, startBufferMs = 24000,
     const ids = channels.map(c => c?.key);
     if (new Set(ids).size !== MAX_CHANNELS ||
         ids.some(id => !validKey(id) || !capability.channelKeys.includes(id)) ||
-        channels.some(c => !(c.inventory instanceof TimestampInventory) || !time(c.playheadMs)))
+        channels.some(c => !(c.inventory instanceof TimestampInventory) || !time(c.playheadMs) ||
+            (c.wholeRangeMs!==undefined&&(c.wholeRangeMs!==12000||c.wholeRangeMs>burstMs||!time(c.captureAnchorMs)))))
         return fallback('channel_unverified');
     const edge = Math.max(0, now - capability.availableDelayMs);
     const oldest = Math.max(0, now - capability.retentionMs);
@@ -331,12 +332,19 @@ function planBurst({ capability, channels, now, startBufferMs = 24000,
     const needs = candidates.filter(c => c.bufferMs < target);
     if (!needs.length) return { action: playing ? 'wait' : 'ready', reason: 'buffers_protected' };
     for (const c of needs) {
-        const horizon = Math.min(edge, c.playheadMs + target);
         const start = c.playheadMs + c.bufferMs;
-        if (horizon - start < 4000) continue;
+        const quantum=c.wholeRangeMs;
+        // Admission proved only exact whole objects for this channel. Do not
+        // turn a moving browser playhead into an arbitrary fractional range.
+        // Extend by at most one measured burst, but never past replay edge or
+        // across an already stored interval. Flexible HLS keeps prefix repair.
+        const horizon = Math.min(edge, quantum?Math.max(c.playheadMs+target,start+quantum):c.playheadMs+target);
+        if (horizon - start < (quantum||4000)) continue;
         const gap = c.inventory.firstGap(start, horizon);
         if (!gap) continue;
-        const endMs = Math.min(gap.endMs, gap.startMs + burstMs);
+        if(quantum&&(gap.startMs<c.captureAnchorMs||
+            (gap.startMs-c.captureAnchorMs)%quantum!==0||gap.endMs-gap.startMs<quantum))continue;
+        const endMs = quantum?gap.startMs+quantum:Math.min(gap.endMs, gap.startMs + burstMs);
         // Require enough non-target buffered media to survive the capture and
         // confirmed connection handoff. Below the threshold, stop dual playback.
         const estimatedMs = Math.ceil((endMs-gap.startMs) / capability.rate + capability.switchMs);

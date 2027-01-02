@@ -213,8 +213,12 @@ class BurstSyncAdmission {
             // Fixed HLS target duration comes from actual measured segment
             // boundaries, not a provider flag or user-selected number.
             let targetDurationSeconds=4;
+            const wholeRangeChannels=new Set(pair.channelKeys);
             for(const o of result.evidence.observations){
-                for(const segment of await c.measurement.recordingRange(o.channelKey,o.startMs,o.endMs))
+                const segments=await c.measurement.recordingRange(o.channelKey,o.startMs,o.endMs);
+                if(segments.length!==1||segments[0].endMs-segments[0].startMs!==12000)
+                    wholeRangeChannels.delete(o.channelKey);
+                for(const segment of segments)
                     targetDurationSeconds=Math.max(targetDurationSeconds,Math.ceil((segment.endMs-segment.startMs)/1000));
             }
             await c.measurement.close();c.measurement=null;
@@ -226,6 +230,7 @@ class BurstSyncAdmission {
             c.store=await BurstSyncStore.create(storeConfig);
             c.session=new BurstSyncSession({guard:this.#guard,admissionToken:token,adapter:makeAdapter(c.store),
                 evidence:result.evidence,channelKeys:pair.channelKeys,initialPlayheadMs,now,monotonic:this.#monotonic,
+                wholeRangeChannels:[...wholeRangeChannels],
                 wallClock:this.#clock,renewContract:async request=>{
                     if(!await stillAuthorized(request))return null;
                     const contract=await provider.inspectAccount(request);

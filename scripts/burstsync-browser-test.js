@@ -31,7 +31,8 @@ test('browser player rejects upstream or mixed-session manifests and maps only a
     assert.equal(absoluteObservation(v,f,NOW).positionMs,START+1250);
     v.currentTime=5;assert.equal(absoluteObservation(v,f,NOW),null);
 });
-test('actual Chromium admits two channels, plays owner-local live TS and operates the staged control panel', {timeout:120000},async t=>{
+for(const mode of ['hls','mixed-mp4'])test('actual Chromium '+mode+' admits two channels, plays owner-local live TS and operates the staged control panel', {timeout:120000},async t=>{
+    const mixed=mode==='mixed-mp4';
     const {chromium}=require(process.env.BURSTSYNC_PLAYWRIGHT_MODULE||'playwright');
     const hlsPath=process.env.BURSTSYNC_HLS_JS;
     assert.ok(hlsPath,'BURSTSYNC_HLS_JS must point to pinned HLS.js 1.5.7');
@@ -48,8 +49,12 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
         await fs.rm(root,{recursive:true,force:true});
     });
     for(const [key,color,freq] of [[A,'red',440],[B,'blue',550]]){
-        const file=path.join(root,color+'.ts');
-        await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
+        const direct=mixed&&key===B;
+        const file=path.join(root,color+(direct?'.mp4':'.ts'));
+        if(direct)await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
+            '-t','12','-an','-c:v','libx264','-pix_fmt','yuv420p','-preset','ultrafast','-g','25','-bf','0',
+            '-movflags','+faststart','-f','mp4',file],{timeout:15000});
+        else await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
             '-f','lavfi','-i','sine=frequency='+freq+':sample_rate=48000','-t','4','-c:v','libx264',
             '-pix_fmt','yuv420p','-preset','ultrafast','-g','25','-c:a','aac','-f','mpegts',file],
             {timeout:15000});
@@ -58,6 +63,7 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     const guard=new ConnectionGuard(),secret='s'.repeat(32);
     const source={id:1,type:'xtream',enabled:1,url:'https://fixture.example',username:'fixture',password:'synthetic'};
     let elapsed=0,active=0,peak=0,requests=0;
+    const wholeRequests=[];
     const wallStart=Date.now(),journal=new BurstSyncJournal(root);
     const catalogue=new RecordingCatalogue(path.join(root,'recordings'));
     let reservations=0;
@@ -72,7 +78,16 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
             inspectAccount:()=>({accountKey:pair.accountKey,channelKeys:pair.channelKeys,authorized:true,replayAuthorized:true,
                 globalExclusivityVerified:true,accountLimit:1,externalConnections:0,existingInputClosed:true,
                 timestamped:true,exactRange:true,independentRanges:true,retentionMs:7200000,availableDelayMs:4000,sampleStartMs:START}),
-            resolveReplay:r=>'https://fixture.example/'+r.channelKey+'/'+r.startMs+'/'+r.endMs+'/index.m3u8',
+            resolveReplay:r=>{
+                const base='https://fixture.example/'+r.channelKey+'/'+r.startMs+'/'+r.endMs;
+                if(mixed&&r.channelKey===B){
+                    wholeRequests.push([r.startMs,r.endMs]);
+                    assert.equal(r.endMs-r.startMs,12000);
+                    assert.equal((r.startMs-START)%12000,0);
+                    return {url:base+'/exact.mp4',format:'mp4'};
+                }
+                return base+'/index.m3u8';
+            },
             resolveTarget:url=>({url}),
             requestObject:async({url})=>{
                 active++;peak=Math.max(peak,active);requests++;
@@ -84,7 +99,7 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
                     for(let at=Number(start);at+4000<=Number(end);at+=4000)
                         lines.push('#EXT-X-PROGRAM-DATE-TIME:'+new Date(at).toISOString(),'#EXTINF:4.000,',at+'.ts');
                     lines.push('#EXT-X-ENDLIST','');body=Buffer.from(lines.join('\n'));elapsed+=100;
-                }else{body=fixtures.get(channel);elapsed+=950;}
+                }else{body=fixtures.get(channel);elapsed+=name==='exact.mp4'?2850:950;}
                 active--;return {body,closed:true,error:null};
             },
             verifyProviderRelease:r=>({accountKey:r.accountKey,operationId:r.operationId,objectId:r.objectId,
@@ -180,5 +195,6 @@ test('actual Chromium admits two channels, plays owner-local live TS and operate
     await page.waitForFunction(()=>window.end);
     assert.equal(await page.evaluate(()=>window.end.canResumeSingle),true);
     assert.equal(manager.status().state,'idle');assert.equal(await journal.read(),null);
-    assert.deepEqual(failures,[]);assert.equal(peak,1);assert.ok(requests>=24);
+    assert.deepEqual(failures,[]);assert.equal(peak,1);assert.ok(requests>=(mixed?15:24));
+    if(mixed)assert.ok(wholeRequests.length>=6,'measured whole-range MP4 must continue beyond initial prefill');
 });

@@ -794,3 +794,26 @@ The full Chromium integration test ran with pinned HLS.js on local
 Chromium 158 (the GitHub runner uses Chromium 159); both the prior and
 repaired version passed locally, so the intermittent runner failure is
 not claimed reproduced or resolved on GitHub until the new gate passes.
+
+### Build 300.2 — measured whole-object scheduling
+
+The browser playhead advances in milliseconds. Asking a provider for a
+fractional 4–12 second tail merely to meet a buffer target can be invalid
+when the only verified delivery unit is a complete 12-second object.
+Admission now marks a channel as whole-range only when every measured
+12-second sample was stored as exactly one complete segment. The session
+anchors that channel to the verified initial programme grid and requests
+only whole aligned 12-second intervals. It may buffer one additional
+measured burst above its normal target (at most 48 seconds with the
+default policy); it never crosses the replay edge, overlaps stored media
+or disregards the existing connection and buffer guard. Flexible HLS
+continues to repair exact contiguous prefixes. An incomplete fixed object
+is rejected rather than counted or used as a new boundary.
+
+Regression tests cover arbitrary playhead positions, edge/overlap constraints,
+rejected partial fixed media and a 24-hour virtual mixed-channel schedule.
+The real Chromium control-panel fixture also exercises a mixed HLS and
+finite MP4 channel, with actual SmartRemux, local decoded frames, continued
+capture beyond the initial buffer and owner-scoped recording/control.
+No additional provider adapter is enabled; provider and physical-device
+acceptance remain outstanding.

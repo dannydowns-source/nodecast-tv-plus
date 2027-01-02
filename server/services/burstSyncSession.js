@@ -24,13 +24,15 @@ class BurstSyncSession {
     #cancelled = false;
     #reason = 'prefill';
     #state = 'prefill';
-    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now, monotonic=()=>performance.now(), admissionToken, renewContract=null, wallClock=null }) {
+    constructor({ guard, adapter, evidence, channelKeys, initialPlayheadMs, now, monotonic=()=>performance.now(), admissionToken, renewContract=null, wallClock=null, wholeRangeChannels=[] }) {
         const capability = assessCapability(evidence, now);
         if (!(guard instanceof ConnectionGuard) || !adapter || typeof monotonic!=='function' ||
             ['stillAuthorized','capture','confirmClosed','validateStoredRange'].some(k=>typeof adapter[k] !== 'function') ||
             (renewContract!==null&&typeof renewContract!=='function')||(wallClock!==null&&typeof wallClock!=='function')||
             !capability.supported || !Array.isArray(channelKeys) || channelKeys.length !== 2 ||
             new Set(channelKeys).size !== 2 || channelKeys.some(k=>!capability.channelKeys.includes(k)) ||
+            !Array.isArray(wholeRangeChannels)||new Set(wholeRangeChannels).size!==wholeRangeChannels.length||
+            wholeRangeChannels.some(k=>!channelKeys.includes(k))||
             !Number.isSafeInteger(initialPlayheadMs) || initialPlayheadMs < 0)
             throw new Error('Verified BurstSync account, channels, adapter and initial playhead required.');
         this.#guard=guard;
@@ -41,7 +43,8 @@ class BurstSyncSession {
         this.#captureRate=capability.rate;
         this.#renew=renewContract;this.#wallClock=wallClock;this.#window=new BurstSyncEvidenceWindow(channelKeys);
         this.#channels=channelKeys.map(key=>({key,playheadMs:initialPlayheadMs,
-            inventory:new TimestampInventory(capability.retentionMs)}));
+            inventory:new TimestampInventory(capability.retentionMs),
+            ...(wholeRangeChannels.includes(key)?{wholeRangeMs:12000,captureAnchorMs:initialPlayheadMs}:{})}));
         this.#sessionToken=guard.reserveSession(this.#accountKey,admissionToken);
     }
 
@@ -185,7 +188,8 @@ class BurstSyncSession {
         if (this.#cancelled) return;
         if (!range || range.verified!==true || range.channelKey!==p.channelKey ||
             !Number.isSafeInteger(range.startMs) || !Number.isSafeInteger(range.endMs) ||
-            range.startMs!==p.startMs || range.endMs>p.endMs || range.endMs<=range.startMs)
+            range.startMs!==p.startMs || range.endMs>p.endMs || range.endMs<=range.startMs ||
+            (this.#channels.find(c=>c.key===p.channelKey).wholeRangeMs&&range.endMs!==p.endMs))
             return this.#fallback('media_range_unverified');
         // Runtime throughput includes capture, local validation and confirmed
         // upstream closure. A measured slowdown may reduce the admission rate,

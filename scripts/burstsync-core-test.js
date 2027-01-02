@@ -243,3 +243,55 @@ test('BufferIQ lowers capture capacity using measured closure/validation duratio
     await session.tick({now:NOW+20000});
     assert.equal(captures,2);
 });
+
+test('StreamPilot uses measured whole-object boundaries despite arbitrary browser playhead positions',()=>{
+    const capability=assessCapability(evidence(),NOW),channels=pair(),t=channels[0].playheadMs;
+    Object.assign(channels[0],{wholeRangeMs:12000,captureAnchorMs:t});
+    for(const c of channels){verified(c.inventory,t,t+36000);c.playheadMs=t+4321;}
+    const p=planBurst({capability,channels,now:NOW,playing:true});
+    assert.equal(p.action,'capture');assert.equal(p.channelKey,A);
+    assert.equal(p.startMs,t+36000);assert.equal(p.endMs,t+48000);
+    // Cannot extend past provider replay edge or into already verified media.
+    const edgeLimited=planBurst({capability,channels,now:t+47000+capability.availableDelayMs,playing:true});
+    assert.notEqual(edgeLimited.channelKey,A);
+    verified(channels[0].inventory,t+44000,t+48000);
+    const overlap=planBurst({capability,channels,now:NOW,playing:true});
+    assert.notEqual(overlap.channelKey,A);
+});
+test('24 simulated hours with one fixed whole-object channel and one flexible HLS channel',()=>{
+    let now=NOW,cap=assessCapability(evidence(now),now),playing=false,operations=0;
+    const channels=pair(),anchor=channels[0].playheadMs,end=NOW+86400000;
+    Object.assign(channels[0],{wholeRangeMs:12000,captureAnchorMs:anchor});
+    while(now<end){
+        if(now>=cap.expiresAt-60000)cap=assessCapability(evidence(now),now);
+        const p=planBurst({capability:cap,channels,now,playing});
+        assert.notEqual(p.action,'single',p.reason);
+        if(p.action==='ready'){playing=true;continue;}
+        const elapsed=p.action==='capture'?p.estimatedMs:1000;
+        if(playing)for(const c of channels){
+            assert.ok(c.inventory.contiguousMs(c.playheadMs)>=elapsed);
+            c.playheadMs+=elapsed;
+        }
+        now+=elapsed;
+        if(p.action==='capture'){
+            const c=channels.find(c=>c.key===p.channelKey);
+            if(c===channels[0]){
+                assert.equal(p.endMs-p.startMs,12000);
+                assert.equal((p.startMs-anchor)%12000,0);
+                operations++;
+            }
+            verified(c.inventory,p.startMs,p.endMs);
+            assert.ok(c.inventory.contiguousMs(c.playheadMs)<=48000);
+        }
+    }
+    assert.ok(playing&&operations>1000);
+});
+test('partial replay cannot be credited as a verified whole object',async()=>{
+    const guard=new ConnectionGuard(),session=new BurstSyncSession({guard,evidence:evidence(),channelKeys:[A,B],
+        initialPlayheadMs:NOW-60000,now:NOW,wholeRangeChannels:[A],
+        adapter:fakeAdapter({validateStoredRange:r=>({...r,endMs:r.startMs+4000,verified:true})})});
+    const result=await session.tick({now:NOW});
+    assert.equal(result.reason,'media_range_unverified');
+    assert.equal(result.canResumeSingle,true);
+    assert.ok(result.buffers.every(b=>b.bufferedMs===0));
+});
