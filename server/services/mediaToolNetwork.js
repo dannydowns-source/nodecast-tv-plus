@@ -11,7 +11,7 @@ const http = require('node:http');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { resolveSafeOutboundTarget } = require('./outboundSecurity');
-const { ownUntilClose, ownHttpRequest } = require('./burstSyncOwnership');
+const { createOrdinaryScope, ownUntilClose, ownHttpRequest } = require('./burstSyncOwnership');
 
 const CHECKPOINT_USER = 'nodecast';
 const PROXY_ENVIRONMENT = /^(?:no_proxy|http_proxy|https_proxy|all_proxy|ftp_proxy)$/i;
@@ -22,6 +22,23 @@ const BLOCK_LOG_INTERVAL_MS = 60 * 1000;
 let checkpoint = null;
 let starting = null;
 const recentBlocks = new Map();
+const childScopes = new WeakMap();
+
+// Each spawned tool has an unguessable checkpoint credential of its own.
+// The old checkpoint credential remains unscoped for existing trusted callers;
+// its transports can never be attributed to a DVR handoff.
+function authenticate(req, token, credentials) {
+    const auth=String(req.headers['proxy-authorization'] || '');
+    const scope=credentials.get(auth);
+    if(scope?.isOpen())return {scope};
+    return isAuthorized(req,token)?{scope:undefined}:null;
+}
+
+// Trusted server-side capture introspection; no credentials or browser IDs.
+function mediaToolLeaseTokens(child) {
+    const scope=childScopes.get(child);
+    return scope?scope.tokens():null;
+}
 
 function configuredSourceUrls() {
     return require('./mediaAccess').configuredSourceUrls();
@@ -74,8 +91,9 @@ function blockStatus(error) {
     return error.statusCode === 502 ? 502 : 403;
 }
 
-async function handleRequest(req, res, token) {
-    if (!isAuthorized(req, token)) {
+async function handleRequest(req, res, token, credentials) {
+    const auth=authenticate(req,token,credentials);
+    if (!auth) {
         refuse(res, 407, 'Proxy authentication required', { 'proxy-authenticate': 'Basic realm="NodeCast media tools"' });
         return;
     }
@@ -111,15 +129,16 @@ async function handleRequest(req, res, token) {
         res.writeHead(response.statusCode, response.statusMessage, forwardedHeaders(response.headers));
         response.pipe(res);
         response.on('error', () => res.destroy());
-    }));
+    }),auth.scope);
     upstream.on('error', () => refuse(res, 502, 'Upstream connection failed'));
     res.on('close', () => upstream.destroy());
     req.pipe(upstream);
 }
 
-async function handleConnect(req, socket, head, token) {
+async function handleConnect(req, socket, head, token, credentials) {
     socket.on('error', () => socket.destroy());
-    if (!isAuthorized(req, token)) {
+    const auth=authenticate(req,token,credentials);
+    if (!auth) {
         refuseTunnel(socket, 407, 'Proxy Authentication Required', 'Proxy-Authenticate: Basic realm="NodeCast media tools"\r\n');
         return;
     }
@@ -147,7 +166,7 @@ async function handleConnect(req, socket, head, token) {
         host: target.address,
         family: target.family,
         port: Number(requested.port || 443)
-    }));
+    }),auth.scope);
     let connected = false;
     upstream.once('connect', () => {
         connected = true;
@@ -169,11 +188,12 @@ async function start() {
     starting = new Promise((resolve, reject) => {
         const token = crypto.randomBytes(24).toString('hex');
         const sockets = new Set();
+        const credentials = new Map();
         const server = http.createServer((req, res) => {
-            handleRequest(req, res, token).catch(error => refuse(res, error.statusCode === 503 ? 503 : 500, 'Media tool request failed'));
+            handleRequest(req, res, token, credentials).catch(error => refuse(res, error.statusCode === 503 ? 503 : 500, 'Media tool request failed'));
         });
         server.on('connect', (req, socket, head) => {
-            handleConnect(req, socket, head, token).catch(error => refuseTunnel(socket, error.statusCode === 503 ? 503 : 500, 'Media tool connection unavailable'));
+            handleConnect(req, socket, head, token, credentials).catch(error => refuseTunnel(socket, error.statusCode === 503 ? 503 : 500, 'Media tool connection unavailable'));
         });
         server.on('connection', socket => {
             sockets.add(socket);
@@ -188,6 +208,7 @@ async function start() {
             checkpoint = {
                 server,
                 sockets,
+                credentials,
                 url: `http://${CHECKPOINT_USER}:${token}@127.0.0.1:${port}`
             };
             resolve(checkpoint.url);
@@ -202,6 +223,8 @@ async function stop() {
     const current = checkpoint;
     checkpoint = null;
     if (!current) return;
+    for (const scope of current.credentials.values()) scope.close();
+    current.credentials.clear();
     for (const socket of current.sockets) socket.destroy();
     await new Promise(resolve => current.server.close(() => resolve()));
 }
@@ -217,12 +240,20 @@ function checkpointUrl() {
 
 // Inserts the checkpoint as an input option next to the protocol list, so it
 // applies to the network input and every address that input leads to.
-function withCheckpoint(args) {
-    const index = args.indexOf('-protocol_whitelist');
-    if (index === -1) throw new Error('Media tool arguments must restrict protocols');
+function checkpointIndex(args) {
+    const index=args.indexOf('-protocol_whitelist');
+    if(index===-1)throw new Error('Media tool arguments must restrict protocols');
+    return index;
+}
+function insertCheckpoint(args,url,index) {
     const result = args.slice();
-    result.splice(index + 2, 0, '-http_proxy', checkpointUrl());
+    result.splice(index + 2, 0, '-http_proxy', url);
     return result;
+}
+
+function withCheckpoint(args) {
+    const index=checkpointIndex(args);
+    return insertCheckpoint(args,checkpointUrl(),index);
 }
 
 // FFmpeg honours no_proxy even with an explicit -http_proxy option, which
@@ -236,16 +267,31 @@ function toolEnvironment(environment = process.env) {
 }
 
 function spawnMediaTool(command, args, options = {}) {
-    const checkedArgs = withCheckpoint(args);
-    return ownUntilClose(() => spawn(command, checkedArgs, {
-        ...options,
-        env: toolEnvironment(options.env || process.env)
-    }));
+    const index=checkpointIndex(args);
+    const current=checkpoint;
+    const url=new URL(checkpointUrl());
+    const token=crypto.randomBytes(24).toString('hex');
+    url.password=token;
+    const checkedArgs=insertCheckpoint(args,url.toString().replace(/\/$/,''),index);
+    const scope=createOrdinaryScope();
+    const authorization=expectedAuthorization(token).toString();
+    const revoke=()=>{scope.close();current.credentials.delete(authorization);};
+    current.credentials.set(authorization,scope);
+    let child;
+    try{
+        child=ownUntilClose(()=>spawn(command,checkedArgs,{
+            ...options,env:toolEnvironment(options.env||process.env)
+        }),scope);
+    }catch(error){revoke();throw error;}
+    childScopes.set(child,scope);
+    child.once('close',revoke);
+    return child;
 }
 
 module.exports = {
     checkpointUrl,
     spawnMediaTool,
+    mediaToolLeaseTokens,
     start,
     stop,
     toolEnvironment,

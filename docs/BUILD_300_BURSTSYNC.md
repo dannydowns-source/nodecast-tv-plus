@@ -509,3 +509,28 @@ checkpoint sockets to that capture. No real provider adapter or production
 admission route is enabled, and ordinary DVR behavior is unchanged. A real
 provider's authorized exact-range replay and independent closure evidence
 remain mandatory.
+
+### Managed media-tool ownership scopes
+
+The production FFmpeg/FFprobe network checkpoint now issues a distinct,
+random proxy credential for each spawned tool process. The child process and
+all HTTP requests/CONNECT sockets authenticated with its credential retain
+ordinary leases in an internal ownership scope. Trusted server code can
+snapshot the exact lease tokens for a child, without exposing the credential,
+provider URLs, or ownership information to a client. Other children and
+legacy unscoped checkpoint traffic cannot be mistaken for that capture.
+A child close revokes its credential immediately; already-open transports
+keep their leases until actual socket close. A request delayed by destination
+validation cannot open a new upstream socket after its scope closes.
+
+This changes the real media-tool network path, not merely status reporting.
+Existing outbound destination policy, protocol whitelist, dedicated sockets,
+and the global admission barrier still apply. Tests launch two real child
+processes using local HTTP and CONNECT fixtures, reject handoff with unrelated
+leases, drain the exact remaining ownership scope, and reject a revoked
+credential. Existing real FFmpeg/FFprobe checkpoint regression also applies.
+
+The authenticated DVR viewer and recording-reservation composition must
+still consume these snapshots before the staged handoff can be mounted.
+Local socket attribution is not proof of provider-side release or exclusivity.
+No provider is enabled by this change.

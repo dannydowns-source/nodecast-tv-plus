@@ -252,3 +252,120 @@ test('ordinary URL and URL-bearing catalogue responses are withheld during exclu
     const restored=await dispatch(endpoints[0]);
     assert.equal(restored.statusCode,200);assert.match(restored.body.url,/fixture\/synthetic/);
 });
+
+test('per-tool checkpoint credentials attribute HTTP and CONNECT leases to only that child',async()=>{
+    process.env.ALLOW_LOCAL_MEDIA_URLS='true';
+    const upstream=http.createServer((_req,res)=>{res.writeHead(200);res.write('fixture');});
+    // CONNECT is a raw socket to the same allowed host; keep it open.
+    const peers=new Set();
+    upstream.on('connection',socket=>{peers.add(socket);socket.on('close',()=>peers.delete(socket));});
+    upstream.listen(0,'127.0.0.1');await once(upstream,'listening');
+    const origin='http://127.0.0.1:'+upstream.address().port;
+    const mediaAccessPath=require.resolve('../server/services/mediaAccess');
+    require.cache[mediaAccessPath]={id:mediaAccessPath,filename:mediaAccessPath,loaded:true,exports:{configuredSourceUrls:async()=>[origin]}};
+    const checkpoint=require('../server/services/mediaToolNetwork');
+    await checkpoint.start();
+    const code=`
+        const http=require('node:http');
+        const args=process.argv.slice(1);
+        const proxy=new URL(args[args.indexOf('-http_proxy')+1]);
+        const origin=args.at(-1);
+        const authorization='Basic '+Buffer.from(proxy.username+':'+proxy.password).toString('base64');
+        const options={hostname:proxy.hostname,port:proxy.port,agent:false,headers:{'Proxy-Authorization':authorization}};
+        const request=http.get({...options,path:origin},res=>{
+            res.on('data',()=>process.send({http:res.statusCode}));
+        });
+        request.on('error',()=>{});
+        const tunnel=http.request({...options,method:'CONNECT',path:new URL(origin).host});
+        tunnel.on('connect',(res,socket)=>{socket.on('error',()=>{});process.send({connect:res.statusCode});});
+        tunnel.on('error',()=>{});tunnel.end();
+        setInterval(()=>{},1000);
+    `;
+    const children=[];
+    const launch=async()=>{
+        const child=checkpoint.spawnMediaTool(process.execPath,['-e',code,'--','-protocol_whitelist','http,https,tcp',origin],
+            {stdio:['ignore','ignore','ignore','ipc']});
+        children.push(child);
+        const results={};
+        await new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(Error('checkpoint fixture timed out')),5000);
+            child.on('message',message=>{Object.assign(results,message);if(results.http&&results.connect){clearTimeout(timer);resolve();}});
+            child.once('error',error=>{clearTimeout(timer);reject(error);});
+        });
+        assert.deepEqual(results,{http:200,connect:200});
+        return child;
+    };
+    try{
+        const first=await launch(),second=await launch();
+        const firstTokens=checkpoint.mediaToolLeaseTokens(first),secondTokens=checkpoint.mediaToolLeaseTokens(second);
+        assert.equal(firstTokens.length,3);assert.equal(secondTokens.length,3);
+        assert.equal(new Set([...firstTokens,...secondTokens]).size,6);
+        assert.equal(guard.ordinaryStatus().active,6);
+        assert.throws(()=>guard.beginHandoff(key,firstTokens),busy);
+        const closed=once(second,'close');second.kill();await closed;
+        for(let n=0;n<100&&checkpoint.mediaToolLeaseTokens(second).length;n++)await delay(10);
+        assert.deepEqual(checkpoint.mediaToolLeaseTokens(second),[]);
+        const token=guard.beginHandoff(key,checkpoint.mediaToolLeaseTokens(first));
+        assert.equal(guard.handoffDrained(token),false);
+        assert.throws(()=>checkpoint.spawnMediaTool(process.execPath,['-e','0','--','-protocol_whitelist','http']),busy);
+        const firstClosed=once(first,'close');first.kill();await firstClosed;
+        await idle();
+        assert.ok(guard.handoffDrained(token));assert.ok(guard.endAdmission(token));
+        assert.deepEqual(checkpoint.mediaToolLeaseTokens(first),[]);
+        // A credential issued to the closed process cannot open fresh media.
+        const proxy=new URL(first.spawnargs[first.spawnargs.indexOf('-http_proxy')+1]);
+        const status=await new Promise((resolve,reject)=>{
+            const req=http.get({hostname:proxy.hostname,port:proxy.port,path:origin,agent:false,
+                headers:{'Proxy-Authorization':'Basic '+Buffer.from(proxy.username+':'+proxy.password).toString('base64')}},
+                res=>{res.resume();res.once('end',()=>resolve(res.statusCode));});
+            req.once('error',reject);
+        });
+        assert.equal(status,407);
+        assert.equal(guard.ordinaryStatus().active,0);
+        assert.equal(checkpoint.mediaToolLeaseTokens({}),null);
+    }finally{
+        for(const child of children)if(child.exitCode===null&&child.signalCode===null)child.kill();
+        await checkpoint.stop();
+        for(const socket of peers)socket.destroy();
+        await new Promise(resolve=>upstream.close(resolve));
+        await idle();
+    }
+});
+
+test('a scoped proxy request awaiting destination policy cannot open upstream after its tool closes',async()=>{
+    process.env.ALLOW_LOCAL_MEDIA_URLS='true';
+    let hits=0,releasePolicy,enteredPolicy;
+    const entered=new Promise(resolve=>{enteredPolicy=resolve;});
+    const held=new Promise(resolve=>{releasePolicy=resolve;});
+    const upstream=http.createServer((_req,res)=>{hits++;res.end('fixture');});
+    upstream.listen(0,'127.0.0.1');await once(upstream,'listening');
+    const origin='http://127.0.0.1:'+upstream.address().port;
+    const mediaAccessPath=require.resolve('../server/services/mediaAccess');
+    require.cache[mediaAccessPath]={id:mediaAccessPath,filename:mediaAccessPath,loaded:true,exports:{
+        configuredSourceUrls:async()=>{enteredPolicy();await held;return [origin];}
+    }};
+    const checkpoint=require('../server/services/mediaToolNetwork');
+    await checkpoint.start();
+    let child;
+    try{
+        child=checkpoint.spawnMediaTool(process.execPath,['-e','setInterval(()=>{},1000)','--','-protocol_whitelist','http']);
+        const proxy=new URL(child.spawnargs[child.spawnargs.indexOf('-http_proxy')+1]);
+        const result=new Promise((resolve,reject)=>{
+            const req=http.get({hostname:proxy.hostname,port:proxy.port,path:origin,agent:false,
+                headers:{'Proxy-Authorization':'Basic '+Buffer.from(proxy.username+':'+proxy.password).toString('base64')}},
+                res=>{res.resume();res.once('end',()=>resolve(res.statusCode));});
+            req.once('error',reject);
+        });
+        await entered;
+        const closed=once(child,'close');child.kill();await closed;
+        releasePolicy();
+        assert.equal(await result,503);assert.equal(hits,0);
+        await idle();
+        assert.deepEqual(checkpoint.mediaToolLeaseTokens(child),[]);
+    }finally{
+        releasePolicy();
+        if(child&&child.exitCode===null&&child.signalCode===null)child.kill();
+        await checkpoint.stop();upstream.closeAllConnections();
+        await new Promise(resolve=>upstream.close(resolve));await idle();
+    }
+});
