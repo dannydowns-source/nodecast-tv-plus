@@ -284,3 +284,75 @@ test('in-flight immutable reads pin receipts against eviction and close waits fo
         await closing;assert.equal(closed,true);
     }finally{release();fs.readFile=original;}
 });
+
+test('SmartRemux verified MP4 replay preserves H.264 and HEVC without re-encoding, publishes only probed TS',async t=>{
+    const {createSmartRemux}=require('../server/services/burstSyncSmartRemux');
+    const {createReplayAdapter}=require('../server/services/burstSyncReplay');
+    const ffmpeg=process.env.BURSTSYNC_FFMPEG||'/usr/bin/ffmpeg';
+    const ffprobe=process.env.BURSTSYNC_FFPROBE||'/usr/bin/ffprobe';
+    const {root,store}=await useStore(t,{probe:createTsProbe(ffprobe)});
+    const remux=createSmartRemux({root,ffmpeg,ffprobe});
+    for(const [i,codec] of ['libx264','libx265'].entries()){
+        const file=path.join(root,codec+'.mp4');
+        await exec(ffmpeg,['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=25',
+            '-t','4','-an','-c:v',codec,'-g','25','-preset','ultrafast','-bf','0',
+            ...(codec==='libx265'?['-x265-params','pools=1:frame-threads=1:log-level=error']:[]),
+            '-movflags','+faststart',file],{timeout:15000});
+        const bytes=await fs.readFile(file),channelKey=i===0?A:B;
+        const request={accountKey:'fixture',channelKey,operationId:'op'+i,startMs:NOW,endMs:NOW+4000};
+        const replay=createReplayAdapter({store,remux,resolveReplay:()=>({url:'https://fixture.invalid/replay',format:'mp4'}),
+            stillAuthorized:()=>true,resolveTarget:url=>({url}),requestObject:()=>({body:bytes,closed:true,error:null}),
+            verifyProviderRelease:r=>({...r,released:true,activeConnections:0,checkedAtMs:Date.now()}),
+            verifyAbsoluteTime:({request:r,segment,objectId,sha256})=>({verified:true,independent:true,channelKey:r.channelKey,
+                operationId:r.operationId,objectId,sha256,startMs:segment.startMs,endMs:segment.endMs})});
+        const [receipt]=await replay.capture(request);
+        assert.equal(await replay.confirmClosed(request),true);
+        const playable=await store.readSegment(channelKey,receipt.id);
+        assert.notDeepEqual(playable,bytes);
+        const output=path.join(root,codec+'.ts');await fs.writeFile(output,playable);
+        const {stdout}=await exec(ffprobe,['-v','error','-select_streams','v:0','-show_entries','stream=codec_name','-of','json',output]);
+        assert.equal(JSON.parse(stdout).streams[0].codec_name,i===0?'h264':'hevc');
+        await assert.rejects(remux(bytes,8000),{code:'remux_media_unverified'});
+    }
+    await assert.rejects(remux(Buffer.from('invalid'),4000),{code:'remux_failed'});
+    assert.ok(!(await fs.readdir(root)).some(name=>name.startsWith('remux-')));
+});
+
+test('SmartRemux packet inventory detects lost packets, shifted audio and changed frame timing',()=>{
+    const {packetInventory,equivalent}=require('../server/services/burstSyncSmartRemux');
+    const fixture={format:{format_name:'mov',duration:'4'},streams:[
+        {index:0,codec_type:'video',codec_name:'h264'},{index:1,codec_type:'audio',codec_name:'aac'}],
+        packets:[
+            {stream_index:0,pts_time:'0',dts_time:'0',duration_time:'2',flags:'K'},
+            {stream_index:0,pts_time:'2',dts_time:'2',duration_time:'2',flags:'_'},
+            {stream_index:1,pts_time:'0',dts_time:'0',duration_time:'4',flags:'K'}
+        ]};
+    const a=packetInventory(fixture,'mov',4000);
+    const shifted=structuredClone(fixture);shifted.packets[2].pts_time='0.25';
+    assert.equal(equivalent(a,packetInventory(shifted,'mov',4000)),false);
+    const dropped=structuredClone(fixture);dropped.packets.splice(1,1);
+    assert.throws(()=>packetInventory(dropped,'mov',4000),{code:'remux_packet_gap'});
+    const duration=structuredClone(fixture);duration.packets[1].duration_time='1.9';
+    assert.throws(()=>packetInventory(duration,'mov',4000),{code:'remux_packet_gap'});
+});
+
+test('SmartRemux preserves aligned AAC with H.264 and refuses container edit/padding changes',async t=>{
+    const {createSmartRemux}=require('../server/services/burstSyncSmartRemux');
+    const ffmpeg=process.env.BURSTSYNC_FFMPEG||'/usr/bin/ffmpeg';
+    const ffprobe=process.env.BURSTSYNC_FFPROBE||'/usr/bin/ffprobe';
+    const {root}=await useStore(t);
+    const remux=createSmartRemux({root,ffmpeg,ffprobe});
+    const aligned=path.join(root,'aligned.mp4'),edited=path.join(root,'edited.mp4');
+    const video=['-f','lavfi','-i','testsrc2=size=160x90:rate=25'];
+    const audio=['-f','lavfi','-i','sine=frequency=400:sample_rate=48000'];
+    const codecs=['-c:v','libx264','-preset','ultrafast','-g','25','-c:a','aac','-movflags','+faststart'];
+    // 120 video frames and 225 complete AAC packets including encoder delay.
+    await exec(ffmpeg,['-v','error',...video,'-itsoffset','0.021333',...audio,'-af','atrim=end_sample=229376',
+        '-t','4.8',...codecs,'-use_editlist','0',aligned],{timeout:15000});
+    const out=await remux(await fs.readFile(aligned),4800);
+    const file=path.join(root,'aligned.ts');await fs.writeFile(file,out);
+    const {stdout}=await exec(ffprobe,['-v','error','-show_entries','stream=codec_name,codec_type','-of','json',file]);
+    assert.deepEqual(JSON.parse(stdout).streams.map(s=>s.codec_name),['h264','aac']);
+    await exec(ffmpeg,['-v','error',...video,...audio,'-t','4',...codecs,'-use_editlist','0',edited],{timeout:15000});
+    await assert.rejects(remux(await fs.readFile(edited),4000),{code:/^remux_(timeline_changed|packet_gap)$/});
+});

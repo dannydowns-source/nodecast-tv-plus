@@ -177,3 +177,10 @@ test('signed direct replay format is explicit, origin-scoped and rejects unknown
         await assert.rejects(g.adapter.resolveReplay(g.request));
     }
 });
+
+test('signed MP4 locator is explicit and same-origin',async()=>{
+    const f=fixture({format:'mp4',locator:'https://provider.example/replay/exact'});
+    assert.deepEqual(await f.adapter.resolveReplay(f.request),{url:'https://provider.example/replay/exact',format:'mp4'});
+    const g=fixture({format:'mp4',locator:'https://foreign.example/replay/exact'});
+    await assert.rejects(g.adapter.resolveReplay(g.request));
+});

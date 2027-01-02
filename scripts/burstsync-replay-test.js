@@ -176,3 +176,14 @@ test('direct TS never commits on missing closure or incomplete independent proof
         assert.equal(events.includes('store'),false);
     }
 });
+
+test('MP4 replay fails before any fetch without local remux and never remuxes unverified media',async()=>{
+    const request={...range,accountKey:'account',channelKey:'channel',operationId:'mp4'};
+    const locator=()=>({url:BASE,format:'mp4'});
+    const a=sampleAdapter({resolveReplay:locator,requestObject:()=>assert.fail('No remux, no media request')});
+    await assert.rejects(a.adapter.capture(request),{code:'remux_unavailable'});
+    assert.equal(await a.adapter.confirmClosed(request),true);
+    const b=sampleAdapter({resolveReplay:locator,remux:()=>assert.fail('No proof, no remux'),verifyAbsoluteTime:()=>false});
+    await assert.rejects(b.adapter.capture(request),{code:'absolute_time_unconfirmed'});
+    assert.equal(await b.adapter.confirmClosed(request),true);
+});

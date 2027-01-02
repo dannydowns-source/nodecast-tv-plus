@@ -12,13 +12,15 @@ const {BurstSyncAdmission,createViewerPrincipal}=require('../server/services/bur
 const {BurstSyncJournal}=require('../server/services/burstSyncJournal');
 const {createTsProbe}=require('../server/services/burstSyncStore');
 const {ConnectionGuard}=require('../server/services/burstSyncCore');
+const {RecordingCatalogue}=require('../server/services/recordingCatalogue');
 const A='a'.repeat(64),B='b'.repeat(64),secret='s'.repeat(32);
 const ffmpeg=process.env.BURSTSYNC_FFMPEG||'/usr/bin/ffmpeg',ffprobe=process.env.BURSTSYNC_FFPROBE||'/usr/bin/ffprobe';
 const fixtureRoot=process.env.NODECAST_HTTPS_FIXTURE_ROOT;
-const mixed=process.env.NODECAST_HTTPS_FIXTURE_FORMAT==='mixed';
+const mp4=process.env.NODECAST_HTTPS_FIXTURE_FORMAT==='mp4';
+const mixed=mp4||process.env.NODECAST_HTTPS_FIXTURE_FORMAT==='mixed';
 
 if(!fixtureRoot){
-    for(const mode of ['hls','mixed'])test('isolated TLS runner verifies '+mode+' replay with real sockets and FFprobe',{timeout:120000},async t=>{
+    for(const mode of ['hls','mixed','mp4'])test('isolated TLS runner verifies '+mode+' replay with real sockets and FFprobe',{timeout:120000},async t=>{
         const root=await fs.mkdtemp(path.join(os.tmpdir(),'nc-https-fixture-'));
         t.after(()=>fs.rm(root,{recursive:true,force:true}));
         await exec('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1',
@@ -32,9 +34,11 @@ if(!fixtureRoot){
     test('real HTTPS signed admission and DVR return',{timeout:100000},async t=>{
         const root=fixtureRoot,fixtures=new Map();
         for(const [channel,color] of [[A,'red'],[B,'blue']]){
-            const filename=path.join(root,color+'.ts');
+            const directMp4=mp4&&channel===B;
+            const filename=path.join(root,color+(directMp4?'.mp4':'.ts'));
             await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
-                '-t',mixed&&channel===B?'12':'4','-an','-c:v','mpeg2video','-g','25','-f','mpegts',filename],{timeout:15000});
+                '-t',mixed&&channel===B?'12':'4','-an','-c:v',directMp4?'libx264':'mpeg2video','-g','25',
+                ...(directMp4?['-preset','ultrafast','-bf','0','-movflags','+faststart']:[]),'-f',directMp4?'mp4':'mpegts',filename],{timeout:15000});
             fixtures.set(channel,await fs.readFile(filename));
         }
         const guard=new ConnectionGuard(),journal=new BurstSyncJournal(root);
@@ -58,7 +62,7 @@ if(!fixtureRoot){
                 served.has(objectId)||!guard.blocksOrdinaryMedia()){
                 res.writeHead(400,{Connection:'close'});res.end();return;
             }
-            const direct=mixed&&channel===B&&name==='exact.ts';
+            const direct=mixed&&channel===B&&name===(mp4?'exact.mp4':'exact.ts');
             const manifest=name==='index.m3u8';
             const duration=direct?12000:4000;
             const at=manifest?null:direct?Number(start):Number(name?.slice(0,-3));
@@ -87,6 +91,8 @@ if(!fixtureRoot){
         const origin='https://127.0.0.1:'+server.address().port;
         const source={id:1,type:'xtream',enabled:1,url:origin,username:'fixture',password:'fixture'};
         manager=new BurstSyncAdmission({root,secret,guard,probe:createTsProbe(ffprobe),
+            ...(mp4?{recording:{catalogue:new RecordingCatalogue(path.join(root,'recordings')),ffmpeg,ffprobe,
+                withReservation:work=>work()}}:{}),
             resolveChannel:async(id,itemId)=>({sourceId:id,source,key:itemId==='1'?A:B,channel:{item_id:itemId}}),
             authorizePair:()=>true,isViewerCurrent:()=>true,
             prepareHandoff:()=>({ordinaryTokens:[ordinary],release:async()=>{
@@ -102,7 +108,7 @@ if(!fixtureRoot){
                         else if(kind==='account-contract')answer=[1,sockets.size,true,true,true,true,true,true,true,7200000,4000,sampleStart];
                         else if(kind==='replay-locator'){
                             const base=origin+'/'+fields[1]+'/'+fields[3]+'/'+fields[4];
-                            answer=mixed&&fields[1]===B?[base+'/exact.ts','mpegts']:[base+'/index.m3u8'];
+                            answer=mixed&&fields[1]===B?[base+(mp4?'/exact.mp4':'/exact.ts'),mp4?'mp4':'mpegts']:[base+'/index.m3u8'];
                         }
                         else if(kind==='object-released'){
                             // Real server-side socket close notification, not
@@ -152,7 +158,12 @@ if(!fixtureRoot){
             const manifest=manager.media.manifest(principal,result.sessionId,tile);
             assert.match(manifest,/#EXT-X-PROGRAM-DATE-TIME:/);
             const name=manifest.match(/[a-f0-9-]{36}\.ts/)[0];
-            assert.deepEqual(await manager.media.segment(principal,result.sessionId,tile,name),fixtures.get(channel));
+            const playable=await manager.media.segment(principal,result.sessionId,tile,name);
+            if(mp4&&channel===B){
+                assert.notDeepEqual(playable,fixtures.get(channel));
+                const file=path.join(root,'published.ts');await fs.writeFile(file,playable);
+                assert.equal(await createTsProbe(ffprobe)(file,12000),true);
+            }else assert.deepEqual(playable,fixtures.get(channel));
         }
         assert.equal((await manager.media.start(principal,result.sessionId,['0','1'])).state,'playing');
         assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});

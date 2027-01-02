@@ -93,7 +93,7 @@ function createVerifiedProvider({pair,providerKey,timeKey,exchange,exchangeTime,
                 !isTime(r.endMs)||r.endMs<=r.startMs||r.endMs-r.startMs>30000||typeof r.operationId!=='string')
                 throw new Error('Invalid replay range');
             const a=await receipt('replay-locator',[accountKey,r.channelKey,r.operationId,r.startMs,r.endMs]);
-            if(!a||!(a.length===1||a.length===2&&a[1]==='mpegts')||
+            if(!a||!(a.length===1||a.length===2&&['mpegts','mp4'].includes(a[1]))||
                 typeof a[0]!=='string'||a[0].length>4096)throw new Error('Replay locator unverified');
             const url=new URL(a[0]);
             if(url.origin!==origins.get(r.channelKey)||url.protocol!=='https:'||url.username||url.password||url.hash)

@@ -9,6 +9,7 @@ const {identifyResolvedPair}=require('./burstSyncAccountIdentity');
 const {BurstSyncJournal}=require('./burstSyncJournal');
 const {BurstSyncStore}=require('./burstSyncStore');
 const {createReplayAdapter}=require('./burstSyncReplay');
+const {createSmartRemux}=require('./burstSyncSmartRemux');
 const {CapabilityCollector}=require('./burstSyncCapability');
 const {BurstSyncSession}=require('./burstSyncSession');
 const {BurstSyncPlayback}=require('./burstSyncPlayback');
@@ -37,7 +38,7 @@ function createViewerPrincipal(secret,owner,sessionId,authEpoch=0){
  */
 class BurstSyncAdmission {
     #guard;#journal;#media;#root;#secret;#resolve;#authorize;#viewerCurrent;#providerFor;#probe;#prepareHandoff;
-    #presets;#recording;#clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
+    #presets;#recording;#remux;#clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
     #current=null;#crash=null;#pending=null;#blocked=false;#recovering=false;
     #currentRecovery=null;#nextRecoveryAt=0;#releaseReceipts=new Map();
     constructor({root,secret,resolveChannel,authorizePair,isViewerCurrent,providerFor=()=>null,probe,
@@ -56,6 +57,7 @@ class BurstSyncAdmission {
             !path.isAbsolute(recording.ffmpeg||'')||!path.isAbsolute(recording.ffprobe||'')||
             typeof recording.withReservation!=='function'))throw new Error('Trusted shared recording reservation required');
         this.#recording=recording;
+        this.#remux=recording?createSmartRemux({root,ffmpeg:recording.ffmpeg,ffprobe:recording.ffprobe}):null;
         this.#media=new BurstSyncLocalMedia({clock});
     }
     get media(){return this.#media;}
@@ -191,7 +193,7 @@ class BurstSyncAdmission {
                 dvrReleased=await handoff.release(token)===true;
                 if(!dvrReleased||!await c.verifyHandoff())return after('provider_recovery_required');
             }
-            const makeAdapter=store=>createReplayAdapter({store,stillAuthorized,
+            const makeAdapter=store=>createReplayAdapter({store,stillAuthorized,remux:this.#remux,
                 resolveReplay:req=>provider.resolveReplay(req),
                 verifyProviderRelease:req=>provider.verifyProviderRelease(req),
                 verifyAbsoluteTime:req=>provider.verifyAbsoluteTime(req),

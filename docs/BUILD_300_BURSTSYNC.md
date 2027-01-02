@@ -740,3 +740,32 @@ closed. Format selection is never inferred from a file extension, MIME,
 Xtream metadata or browser input. No unverified provider entry is added.
 SmartRemux, physical playback and actual provider acceptance are not
 claimed by this initial direct-TS integration.
+
+### Build 300.2 — SmartRemux local finite MP4 conversion
+
+A reviewed signed replay locator may explicitly return `[url,"mp4"]`.
+The adapter denies this format before fetching media unless the trusted
+runtime has the existing managed FFmpeg/FFprobe pair. After positive local
+socket and provider account release and independent digest-bound programme
+time proof of the original object, SmartRemux stream-copies finite MP4
+to local MPEG-TS (one H.264 or HEVC video stream, optional aligned AAC).
+No transcoding, resolution downgrade, new upstream request or user-supplied
+format/URL is used. HLS and direct TS paths remain unchanged.
+
+Private staging is bounded to 32 MiB per input/output object, 30 seconds
+of media and timed local processes; input demuxing disables external data
+references. The input and result are inspected for codec/profile/raster,
+packet count, per-stream relative PTS/DTS, packet durations, keyframe
+flags, contiguous presentation coverage and preserved A/V timing. Exact
+bitstream packet bytes are not compared because framing changes when
+remuxing. Media with unsupported streams, timing changes, discard packets,
+gaps or edit/padding changes is rejected; the original media is never
+silently replaced with a lower-resolution transcode. The standard TS
+store independently probes the resulting segment again, and its normal
+integrity digest protects the published bytes. Temporary files are removed.
+
+Controlled local fixtures cover H.264, HEVC, aligned AAC, rejected edits,
+and replay authorization/closure. The HTTPS fixture now also exercises
+an explicit signed MP4 channel alongside HLS, with real socket closure,
+local remux, FFprobe, dual local manifests and automatic DVR lease release.
+These are not physical-device playback or actual IPTV provider acceptance.

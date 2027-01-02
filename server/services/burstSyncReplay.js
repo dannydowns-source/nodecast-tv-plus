@@ -155,7 +155,7 @@ function requestClosedObject(target,{maxBytes=MAX_SEGMENT_BYTES,timeoutMs=15000,
 module.exports={parseReplayManifest,requestClosedObject,MAX_MANIFEST_BYTES,MAX_SEGMENT_BYTES};
 
 /**
- * Internal adapter for verified timestamped HLS or exact finite MPEG-TS replay.
+ * Internal adapter for verified timestamped HLS or exact finite MPEG-TS/MP4 replay.
  *
  * resolveReplay: authorized existing source/channel resolution, no media open.
  * stillAuthorized: server-side authorization & account exclusivity.
@@ -165,9 +165,10 @@ module.exports={parseReplayManifest,requestClosedObject,MAX_MANIFEST_BYTES,MAX_S
  * The default resolver applies current media authorization and outbound security.
  */
 function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProviderRelease,
-    verifyAbsoluteTime,resolveTarget,requestObject=(target,{maxBytes})=>requestClosedObject(target,{maxBytes})}={}){
+    verifyAbsoluteTime,resolveTarget,remux=null,requestObject=(target,{maxBytes})=>requestClosedObject(target,{maxBytes})}={}){
     if(!store||typeof store.commitSegment!=='function'||typeof store.validateStoredRange!=='function'||
-        [resolveReplay,stillAuthorized,verifyProviderRelease,verifyAbsoluteTime,requestObject].some(f=>typeof f!=='function'))
+        [resolveReplay,stillAuthorized,verifyProviderRelease,verifyAbsoluteTime,requestObject].some(f=>typeof f!=='function')||
+        (remux!==null&&typeof remux!=='function'))
         throw failure('replay_adapter_unverified');
     const pin=resolveTarget|| (async url=>{
         const {authorizeMediaUrl,configuredSourceUrls}=require('./mediaAccess');
@@ -212,13 +213,14 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
         if(await stillAuthorized({accountKey:request.accountKey,channelKeys:[request.channelKey]})!==true)
             throw failure('authorization_changed');
         const locator=await resolveReplay(request);
-        // Legacy reviewed HLS locators are strings. Direct transport-stream
+        // Legacy reviewed HLS locators are strings. Direct finite-object
         // delivery must be explicitly authorized by the trusted resolver.
         // Never infer it from file extensions, MIME, catalogue or client input.
-        const direct=locator?.format==='mpegts'&&typeof locator.url==='string';
+        const direct=['mpegts','mp4'].includes(locator?.format)&&typeof locator.url==='string';
+        if(direct&&locator.format==='mp4'&&!remux)throw failure('remux_unavailable');
         if(!direct&&typeof locator!=='string')throw failure('replay_format_unverified');
         const url=direct?locator.url:locator;
-        const commitVerified=async(segment,media)=>{
+        const commitVerified=async(segment,media,format)=>{
             const sha256=createHash('sha256').update(media).digest('hex');
             const proof=await verifyAbsoluteTime({request,segment,media,objectId:state.object.objectId,sha256});
             if(proof?.verified!==true||proof.independent!==true||proof.sha256!==sha256||
@@ -226,8 +228,11 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
                 proof.objectId!==state.object.objectId||proof.startMs!==segment.startMs||proof.endMs!==segment.endMs||
                 createHash('sha256').update(media).digest('hex')!==sha256)
                 throw failure('absolute_time_unconfirmed');
+            // A transformed object is never accepted until the original
+            // byte-bound proof and provider release have been established.
+            const playable=format==='mp4'?await remux(media,segment.endMs-segment.startMs):media;
             return store.commitSegment({channelKey:request.channelKey,
-                startMs:segment.startMs,endMs:segment.endMs,absoluteTimeVerified:true,media});
+                startMs:segment.startMs,endMs:segment.endMs,absoluteTimeVerified:true,media:playable});
         };
         if(direct){
             // One bounded object for the exact requested interval. The same
@@ -235,7 +240,7 @@ function createReplayAdapter({store,resolveReplay,stillAuthorized,verifyProvider
             // probe are mandatory. No slicing or inferred timestamps.
             const segment={url,startMs:request.startMs,endMs:request.endMs};
             const media=await fetchObject(state,url,MAX_SEGMENT_BYTES,'segment');
-            return [await commitVerified(segment,media)];
+            return [await commitVerified(segment,media,locator.format)];
         }
         const bytes=await fetchObject(state,url,MAX_MANIFEST_BYTES,'manifest');
         const segments=parseReplayManifest(bytes.toString('utf8'),url,request);
