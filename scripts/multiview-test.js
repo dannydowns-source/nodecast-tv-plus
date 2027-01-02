@@ -140,7 +140,8 @@ async function run() {
     const live = channel(1, 1);
     const source = { id: 1, name: 'Test source', enabled: true, type: 'xtream' };
     const dvr = {};
-    let accountChecks = 0, resolutions = 0, created = 0;
+    let accountChecks = 0, resolutions = 0, created = 0, preflights = 0;
+    let preflight = async pair => { preflights++; assert.deepEqual(pair, [{sourceId:1,itemId:'1'},{sourceId:1,itemId:'2'}]); return {supported:false,reason:'provider_verification_required'}; };
     picker.app = {
         currentPage: 'live',
         player: { currentChannel: live, timeshiftControls: { client: dvr } },
@@ -162,7 +163,7 @@ async function run() {
         proxy: { catalogue: { liveChannels: async (_source, { cursor }) => cursor
             ? { items: [channel(1, 3)] }
             : { items: [live, channel(1, 2)], hasMore: true, nextCursor: 'next' } } },
-        burstSync: { status: async () => ({ supported: false }) }
+        burstSync: { preflight: pair => preflight(pair) }
     };
     let searchPending;
     picker.search = (...args) => searchPending = Multiview.prototype.search.call(picker, ...args);
@@ -182,18 +183,32 @@ async function run() {
     assert.equal(resolutions, 0);
     assert.equal(created, 0);
     assert.equal(picker.primary(), null);
+    assert.equal(preflights, 1);
     picker.app.player.timeshiftControls.client = null;
     assert.equal(picker.primary(), live);
     await secondButton.onclick();
     assert.equal(accountChecks, 1);
     assert.equal(resolutions, 0, 'One authorized connection still denies an ordinary secondary.');
+    assert.equal(preflights, 2);
+    assert.match(picker.pickerStatus.textContent, /Single connection limit reached/);
     assert.equal(created, 0);
     // DVR may become active after the picker loaded; admission still fails.
     picker.app.player.timeshiftControls.client = dvr;
     await secondButton.onclick();
     assert.equal(accountChecks, 1);
     assert.equal(resolutions, 0);
-    picker.dialog.close();
+    assert.equal(preflights, 3);
+    // Even an erroneous positive preflight must not stop DVR or resolve media.
+    preflight = async () => ({supported:true,sessionId:'untrusted'});
+    await secondButton.onclick();
+    assert.equal(resolutions,0);
+    assert.equal(picker.app.player.timeshiftControls.client,dvr);
+    // Ignore a result if the dialog was closed during the request.
+    const latePreflight=deferred();preflight=()=>latePreflight.promise;
+    const click=secondButton.onclick();picker.dialog.close();
+    picker.pickerStatus.textContent='Closed';
+    latePreflight.resolve({supported:false,reason:'channel_pair_unavailable'});await click;
+    assert.equal(picker.pickerStatus.textContent,'Closed');
     picker.app.player.archiveClient = {};
     picker.openPicker();
     assert.equal(picker.dialog.open, false, 'Archive playback is not live.');
@@ -268,7 +283,7 @@ async function run() {
     for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
         assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
     }
-    assert.match(html, /Multiview\.js\?v=2/, 'Updated player code is cache-busted.');
+    assert.match(html, /Multiview\.js\?v=3/, 'Updated player code is cache-busted.');
     assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
     console.log('Multiview DVR picker, dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
 }

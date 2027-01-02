@@ -226,6 +226,34 @@
             return !!main && key(channel) !== key(main) && !this.session.tiles.has(key(channel));
         }
 
+        async checkBurstSyncPair(channel, button) {
+            const main = this.activePrimary();
+            const generation = this.searchGeneration;
+            const request = this.preflightRequest = (this.preflightRequest || 0) + 1;
+            const current = () => this.dialog.open && button.isConnected &&
+                this.activePrimary() === main && this.searchGeneration === generation &&
+                this.preflightRequest === request;
+            if (!main || !current()) return;
+            const prefix = this.primary() ? 'Single connection limit reached. ' : 'Live DVR is active. ';
+            const generic = prefix + 'BurstSync playback is not yet available; main playback is unchanged.';
+            this.pickerStatus.textContent = 'Checking channel pair without interrupting live playback…';
+            try {
+                if (typeof API.burstSync?.preflight !== 'function') throw new Error('No preflight');
+                const pair = [main, channel].map(c => ({
+                    sourceId: Number(c.sourceId), itemId: String(c.streamId ?? c.id)
+                }));
+                const result = await API.burstSync.preflight(pair);
+                if (!current()) return;
+                // No preflight result can authorize a new upstream connection
+                // or release DVR. A future trusted admission flow is separate.
+                this.pickerStatus.textContent = result?.reason === 'channel_pair_unavailable'
+                    ? prefix + 'This pair cannot be verified for BurstSync; main playback is unchanged.'
+                    : generic;
+            } catch {
+                if (current()) this.pickerStatus.textContent = generic;
+            }
+        }
+
         openPicker() {
             this.status.textContent = '';
             const main = this.activePrimary();
@@ -273,7 +301,9 @@
                         // main stream. Merely selecting a result cannot stop DVR
                         // or request a second upstream connection.
                         if (!this.primary()) {
-                            this.pickerStatus.textContent = this.pickerInstruction();
+                            button.disabled = true;
+                            try { await this.checkBurstSyncPair(channel, button); }
+                            finally { if (button.isConnected) button.disabled = !this.canSelect(channel); }
                             return;
                         }
                         this.pickerStatus.textContent = 'Checking provider capacity…';
@@ -282,17 +312,10 @@
                             const tile = await this.session.add(channel, Number(this.limit.value));
                             if (tile && this.dialog.open) this.dialog.close();
                         } catch (error) {
+                            if (!this.dialog.open || !button.isConnected || !this.canSelect(channel)) return;
                             this.pickerStatus.textContent = error.message || 'Unable to open channel.';
-                            if (error.code==='single_connection_limit' && this.dialog.open &&
-                                typeof API.burstSync?.status==='function') {
-                                // A read-only status check cannot open a stream or
-                                // change the existing player's connection.
-                                try {
-                                    const availability=await API.burstSync.status();
-                                    if (generation===this.searchGeneration && this.dialog.open && !this.session.pending &&
-                                        availability?.supported===false)
-                                        this.pickerStatus.textContent='Single connection limit reached. BurstSync is not yet verified for this provider; main playback is unchanged.';
-                                } catch { /* retain the original provider-limit message */ }
+                            if (error.code==='single_connection_limit' && this.dialog.open) {
+                                await this.checkBurstSyncPair(channel, button);
                             }
                         } finally { if (button.isConnected) button.disabled = !this.canSelect(channel); }
                     };

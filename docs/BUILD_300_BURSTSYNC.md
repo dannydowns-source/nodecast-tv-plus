@@ -466,3 +466,20 @@ previously delivered URLs, credentials already known to external clients,
 other direct media paths, and provider-side release still require positive
 verification. No real provider is enabled and no production admission route
 is mounted by this change.
+
+### Production channel-pair preflight (DVR remains active)
+
+The authenticated, same-origin `POST /api/burstsync/preflight` accepts only two
+catalogue selections. It uses existing database/session bindings to resolve
+visible current live channels and confirm conservative same-account identity,
+without contacting the provider, allocating a session, or reserving a media
+slot. The returned result contains only a generic reason; it does not expose
+credentials, account keys, or resolved URLs. All results remain
+`supported:false` until an independently verified production provider
+adapter and exclusive handoff are implemented.
+
+The ordinary Multiview picker requests this check when DVR owns live playback
+or an ordinary secondary is refused by the single-connection limit. Stale
+results are ignored; even an unexpected positive result cannot stop DVR,
+start a second stream, or invoke admission. This is a production diagnostic
+and safe integration prerequisite, not functional dual-provider playback.

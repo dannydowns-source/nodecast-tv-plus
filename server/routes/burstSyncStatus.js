@@ -2,6 +2,7 @@
 const express=require('express');
 const auth=require('../auth');
 const {rateLimit}=require('express-rate-limit');
+const {createBurstSyncApplicationBindings}=require('../services/burstSyncApplicationBindings');
 
 // Production discovery is deliberately read-only. No provider-specific adapter
 // has yet proved global exclusivity, exact replay and release. Never use env
@@ -13,4 +14,18 @@ const limit=rateLimit({windowMs:60000,limit:60,keyGenerator:req=>String(req.user
 router.get('/status',limit,(_req,res)=>res.set('Cache-Control','no-store').json({
     supported:false,mode:'single',state:'unavailable',reason:'provider_verification_required'
 }));
+// Read-only local-pair preflight: never open a provider connection, reserve
+// admission, or release the player's DVR. Existing same-origin auth applies.
+router.post('/preflight',limit,async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    try{
+        const bindings=createBurstSyncApplicationBindings({
+            database:require('../db'),getContentDb:require('../db/sqlite').getDb,
+            secret:require('../config/security').jwtSecret
+        });
+        const result=await bindings.preflight({owner:req.user.id,sessionId:req.authSession?.sid,
+            authEpoch:req.authSession?.authEpoch,channels:req.body?.channels});
+        return res.json(result);
+    }catch{return res.status(503).json({supported:false,mode:'single',state:'unavailable',reason:'preflight_unavailable'});}
+});
 module.exports=router;

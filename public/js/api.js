@@ -50,7 +50,10 @@ const API = {
     },
 
     // Read-only availability; not an admission or connection request.
-    burstSync: { status: () => API.request('GET', '/burstsync/status', null, { redirectOnUnauthorized: false }) },
+    burstSync: {
+        status: () => API.request('GET', '/burstsync/status', null, { redirectOnUnauthorized: false }),
+        preflight: channels => API.request('POST', '/burstsync/preflight', { channels }, { redirectOnUnauthorized: false })
+    },
 
     // Sources
     sources: {

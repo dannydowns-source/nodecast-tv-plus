@@ -1,5 +1,6 @@
 'use strict';
 const {createHmac}=require('node:crypto');
+const {identifyResolvedPair}=require('./burstSyncAccountIdentity');
 
 // Adapter to the existing NodeCast database/auth interfaces. No network I/O,
 // no provider registration and no application route mounting in this module.
@@ -13,7 +14,7 @@ function createBurstSyncApplicationBindings({database,getContentDb,secret}={}){
             source.contentVisibility?.live!==false&&
             source.catalogueBaseline?.connectionRevision===database.sourceConnectionRevision(source);
     }
-    return {
+    const bindings={
         async isViewerCurrent({owner,sessionId,authEpoch}){
             const user=await database.users.getById(owner);
             return !!user&&String(user.id)===String(owner)&&database.userSecurity.isSessionCurrent(user,{sid:sessionId,authEpoch})===true;
@@ -44,7 +45,29 @@ function createBurstSyncApplicationBindings({database,getContentDb,secret}={}){
             const user=await database.users.getById(owner);
             return !!user&&String(user.id)===String(owner)&&Array.isArray(resolved)&&resolved.length===2&&
                 resolved.every(r=>r&&validSource(r.source));
+        },
+        // Local catalogue preflight only. Not a capability measurement or
+        // reservation; do not stop DVR on the basis of this result.
+        async preflight({owner,sessionId,authEpoch,channels}={}){
+            const denied=reason=>({supported:false,mode:'single',state:'unavailable',reason});
+            try{
+                if(typeof sessionId!=='string'||!sessionId||!Number.isSafeInteger(authEpoch)||authEpoch<0||
+                    !await bindings.isViewerCurrent({owner,sessionId,authEpoch}))
+                    return denied('viewer_identity_unconfirmed');
+                if(!Array.isArray(channels)||channels.length!==2||channels.some(c=>
+                    !Number.isSafeInteger(c?.sourceId)||c.sourceId<1||typeof c.itemId!=='string'||!/^\d{1,128}$/.test(c.itemId)))
+                    return denied('channel_pair_unavailable');
+                const resolved=await Promise.all(channels.map(c=>bindings.resolveChannel(c.sourceId,c.itemId)));
+                if(!await bindings.authorizePair({owner,resolved})||!identifyResolvedPair(resolved,secret).supported)
+                    return denied('channel_pair_unavailable');
+                if(!await bindings.isViewerCurrent({owner,sessionId,authEpoch}))
+                    return denied('viewer_identity_unconfirmed');
+                // A locally valid same-account pair does not establish exact
+                // replay, account exclusivity, or confirmed provider release.
+                return denied('provider_verification_required');
+            }catch{return denied('preflight_unavailable');}
         }
     };
+    return bindings;
 }
 module.exports={createBurstSyncApplicationBindings};
