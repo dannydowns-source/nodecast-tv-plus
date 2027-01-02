@@ -15,16 +15,17 @@ const {ConnectionGuard}=require('../server/services/burstSyncCore');
 const A='a'.repeat(64),B='b'.repeat(64),secret='s'.repeat(32);
 const ffmpeg=process.env.BURSTSYNC_FFMPEG||'/usr/bin/ffmpeg',ffprobe=process.env.BURSTSYNC_FFPROBE||'/usr/bin/ffprobe';
 const fixtureRoot=process.env.NODECAST_HTTPS_FIXTURE_ROOT;
+const mixed=process.env.NODECAST_HTTPS_FIXTURE_FORMAT==='mixed';
 
 if(!fixtureRoot){
-    test('isolated TLS runner verifies approved-protocol media transport with real sockets and FFprobe',{timeout:120000},async t=>{
+    for(const mode of ['hls','mixed'])test('isolated TLS runner verifies '+mode+' replay with real sockets and FFprobe',{timeout:120000},async t=>{
         const root=await fs.mkdtemp(path.join(os.tmpdir(),'nc-https-fixture-'));
         t.after(()=>fs.rm(root,{recursive:true,force:true}));
         await exec('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1',
             '-addext','subjectAltName=IP:127.0.0.1','-keyout',path.join(root,'key.pem'),'-out',path.join(root,'cert.pem')],{timeout:15000});
         const env={...process.env};delete env.NODE_TEST_CONTEXT;
         const child=await exec(process.execPath,['--test',__filename],{timeout:105000,maxBuffer:1024*1024,
-            env:{...env,NODECAST_HTTPS_FIXTURE_ROOT:root,NODE_EXTRA_CA_CERTS:path.join(root,'cert.pem'),NODE_TLS_REJECT_UNAUTHORIZED:'1'}});
+            env:{...env,NODECAST_HTTPS_FIXTURE_ROOT:root,NODECAST_HTTPS_FIXTURE_FORMAT:mode,NODE_EXTRA_CA_CERTS:path.join(root,'cert.pem'),NODE_TLS_REJECT_UNAUTHORIZED:'1'}});
         assert.match(child.stdout,/real HTTPS signed admission and DVR return/);
     });
 }else{
@@ -33,7 +34,7 @@ if(!fixtureRoot){
         for(const [channel,color] of [[A,'red'],[B,'blue']]){
             const filename=path.join(root,color+'.ts');
             await exec(ffmpeg,['-v','error','-f','lavfi','-i','color=c='+color+':size=160x90:rate=25',
-                '-t','4','-an','-c:v','mpeg2video','-g','25','-f','mpegts',filename],{timeout:15000});
+                '-t',mixed&&channel===B?'12':'4','-an','-c:v','mpeg2video','-g','25','-f','mpegts',filename],{timeout:15000});
             fixtures.set(channel,await fs.readFile(filename));
         }
         const guard=new ConnectionGuard(),journal=new BurstSyncJournal(root);
@@ -57,9 +58,12 @@ if(!fixtureRoot){
                 served.has(objectId)||!guard.blocksOrdinaryMedia()){
                 res.writeHead(400,{Connection:'close'});res.end();return;
             }
+            const direct=mixed&&channel===B&&name==='exact.ts';
             const manifest=name==='index.m3u8';
-            const at=manifest?null:Number(name?.slice(0,-3));
-            if(!manifest&&(!Number.isSafeInteger(at)||at<Number(start)||at+4000>Number(end))){
+            const duration=direct?12000:4000;
+            const at=manifest?null:direct?Number(start):Number(name?.slice(0,-3));
+            if((mixed&&channel===B&&!direct)||(!manifest&&(!Number.isSafeInteger(at)||at<Number(start)||
+                at+duration>Number(end)||direct&&at+duration!==Number(end)))){
                 res.writeHead(400,{Connection:'close'});res.end();return;
             }
             let body;
@@ -71,7 +75,7 @@ if(!fixtureRoot){
             }else body=fixtures.get(channel);
             requests++;
             served.set(objectId,{channel,operationId,kind:manifest?'manifest':'segment',
-                start:at,end:at===null?null:at+4000,hash:createHash('sha256').update(body).digest('hex')});
+                start:at,end:at===null?null:at+duration,hash:createHash('sha256').update(body).digest('hex')});
             req.socket.once('close',()=>closed.add(objectId));
             res.writeHead(200,{'Content-Length':body.length,Connection:'close'});res.end(body);
         });
@@ -96,7 +100,10 @@ if(!fixtureRoot){
                         else if(kind==='authorized')answer=[true];
                         else if(kind==='handoff-released')answer=[stops===1,true,true,sockets.size];
                         else if(kind==='account-contract')answer=[1,sockets.size,true,true,true,true,true,true,true,7200000,4000,sampleStart];
-                        else if(kind==='replay-locator')answer=[origin+'/'+fields[1]+'/'+fields[3]+'/'+fields[4]+'/index.m3u8'];
+                        else if(kind==='replay-locator'){
+                            const base=origin+'/'+fields[1]+'/'+fields[3]+'/'+fields[4];
+                            answer=mixed&&fields[1]===B?[base+'/exact.ts','mpegts']:[base+'/index.m3u8'];
+                        }
                         else if(kind==='object-released'){
                             // Real server-side socket close notification, not
                             // inferred from the client's response EOF.
@@ -127,7 +134,7 @@ if(!fixtureRoot){
         assert.equal((await manager.preflight(req)).canAttempt,true);assert.equal(requests,0);
         const result=await manager.admit({...req,requireDvrHandoff:true});
         assert.equal(result.supported,true,JSON.stringify(result));
-        assert.equal(result.dvrState,'released');assert.equal(stops,1);assert.ok(requests>=24);assert.equal(peak,1);
+        assert.equal(result.dvrState,'released');assert.equal(stops,1);assert.ok(requests>=(mixed?15:24));assert.equal(peak,1);
         const principal=createViewerPrincipal(secret,req.owner,req.sessionId);
         assert.equal(manager.media.status(principal,result.sessionId).tiles.length,2);
         // The real runner must produce both local manifests from the real

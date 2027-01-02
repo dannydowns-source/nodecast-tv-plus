@@ -20,7 +20,7 @@ function fixture(options={}){
             case 'authorized':answer=[true];break;
             case 'account-contract': answer=[1,0,true,true,true,true,true,true,true,7200000,4000,NOW-60000];break;
             case 'handoff-released':answer=[true,true,true,0];break;
-            case 'replay-locator':answer=[options.locator||'https://provider.example/replay/index.m3u8'];break;
+            case 'replay-locator':answer=[options.locator||'https://provider.example/replay/index.m3u8',...(options.format?[options.format]:[])];break;
             case 'object-released':answer=[closed.get(fields[3])===fields[4],0];break;
             default:throw Error(kind);
         }
@@ -167,4 +167,13 @@ test('signed provider fixture admits managed DVR into dual playback and returns 
     assert.equal(manager.media.status(principal,result.sessionId).tiles.length,2);
     assert.equal((await manager.media.stop(principal,result.sessionId)).canResumeSingle,true);
     assert.equal(await journal.read(),null);assert.ok(guard.beginOrdinary());
+});
+
+test('signed direct replay format is explicit, origin-scoped and rejects unknown formats',async()=>{
+    const f=fixture({format:'mpegts',locator:'https://provider.example/replay/exact'});
+    assert.deepEqual(await f.adapter.resolveReplay(f.request),{url:'https://provider.example/replay/exact',format:'mpegts'});
+    for(const options of [{format:'auto'},{format:'mpegts',locator:'https://foreign.example/exact'}]){
+        const g=fixture(options);
+        await assert.rejects(g.adapter.resolveReplay(g.request));
+    }
 });

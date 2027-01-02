@@ -704,3 +704,39 @@ manual Retry release control to resume the original DVR only after a
 positive stopped receipt. An absent/lost identifier, unconfirmed DVR stop,
 unknown provider or uncertain crash marker remains fail-closed. No provider
 compatibility or new capture authorization is inferred from this recovery.
+
+## Engineering checkpoint and next approved milestone
+
+Build 300 is staged for testing, not released or accepted on a real
+provider. The last fully verified Windows artifact at this checkpoint is
+commit `1436cc5158fb2f15199b4581f5b3dbe9bd1301e2`, workflow
+`53291493098` (8 successful jobs, artifact `18462354896`). Pre-session
+DVR recovery commit `bdc44e86f4830f967f991d64f4a1ad3d0a4cbd9b`
+passed 119 local regressions; its Windows packaging workflow
+`53293607521` remains a separate acceptance checkpoint until verified.
+
+The maintainer's latest instruction is to finish Build 300 and move to
+the next build; independently unverified physical acceptance and the
+public release gate remain open, not waived. Build 304 is requirements
+and UI-feedback review. Its additional video/SRT review is explicitly
+deferred until supplied; previously approved UI work (issue #4) and all
+other approved requirements remain in scope. The engineering sequence
+continues into the urgent Build 300.2 playback repair on staging while
+these outstanding acceptance items remain tracked:
+
+304 → 300.2 → 302 → 303 → 305 → 305.1 → 306 → 300.1 → 307 → 301 → 308 → 309.
+
+### Build 300.2 — explicit direct transport-stream replay
+
+FormatIQ now accepts an explicitly reviewed and signed finite MPEG-TS
+replay locator in addition to the existing finite HLS locator. The
+protocol uses a signed `[url,"mpegts"]` locator response for an exact
+requested range; the old one-element signed HLS locator is unchanged.
+One bounded object is captured as one local TS segment, with the same
+non-pooled transport, exact object closure proof, independent digest/time
+witness and managed FFprobe duration/keyframe validation. Unknown formats,
+missing or stale proof, wrong origins and incomplete ranges still fail
+closed. Format selection is never inferred from a file extension, MIME,
+Xtream metadata or browser input. No unverified provider entry is added.
+SmartRemux, physical playback and actual provider acceptance are not
+claimed by this initial direct-TS integration.

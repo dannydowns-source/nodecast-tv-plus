@@ -149,3 +149,30 @@ test('reviewed transport sends the exact correlation IDs and rejects malformed I
     const result=await requestClosedObject(target,{correlation:{operationId,objectId},maxBytes:32,timeoutMs:2000});
     assert.equal(result.closed,true);assert.equal(result.body.toString(),'fixture');assert.equal(requests,1);
 });
+
+test('explicit direct TS locator performs one exact bounded capture with independent proof and confirmed closure',async()=>{
+    const direct='https://provider.example/replay/exact';
+    const {adapter,events}=sampleAdapter({resolveReplay:()=>({url:direct,format:'mpegts'}),
+        requestObject:async(target,{correlation,maxBytes})=>{
+            assert.equal(target.url,direct);assert.equal(correlation.objectKind,'segment');
+            assert.equal(maxBytes,32*1024*1024);
+            return {closed:true,body:Buffer.from('fixture'),error:null};
+        }});
+    const request={...range,accountKey:'account',channelKey:'channel',operationId:'direct'};
+    assert.equal((await adapter.capture(request)).length,1);
+    assert.deepEqual(events,['provider-closed','store']);
+    assert.equal(await adapter.confirmClosed(request),true);
+});
+test('direct TS never commits on missing closure or incomplete independent proof; no implicit format fallback',async()=>{
+    const request={...range,accountKey:'account',channelKey:'channel',operationId:'direct'};
+    for(const overrides of [
+        {verifyProviderRelease:()=>false},
+        {verifyAbsoluteTime:args=>({...timeProof(args),endMs:args.segment.endMs-1})},
+        {resolveReplay:()=>({url:BASE,format:'unknown'})},
+        {requestObject:()=>({closed:false,body:null,error:'socket_release_unconfirmed'})}
+    ]){
+        const {adapter,events}=sampleAdapter({resolveReplay:()=>({url:BASE,format:'mpegts'}),...overrides});
+        await assert.rejects(adapter.capture(request));
+        assert.equal(events.includes('store'),false);
+    }
+});
