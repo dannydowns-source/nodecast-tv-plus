@@ -16,7 +16,7 @@ class BurstSyncClient {
         this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;this.onAdmission=onAdmission;this.dvrState=null;
         this.player=new Browser({videos,Hls,origin,onFailure:reason=>{void this.stop(reason);}});
         this.id=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
-        this.stopPromise=null;this.admissionRequest=null;this.lastGood=0;this.used=false;
+        this.stopPromise=null;this.releasePromise=null;this.releaseTimer=null;this.releaseAttempts=0;this.endResult=null;this.admissionRequest=null;this.lastGood=0;this.used=false;
     }
     async request(suffix,body){
         const response=await this.fetcher(this.base+suffix,{method:body===undefined?'GET':'POST',
@@ -163,17 +163,51 @@ class BurstSyncClient {
                 if(admitted?.supported===false&&dvrState==='released'&&admitted.canResumeSingle===true)
                     result={state:'stopped',canResumeSingle:true,reason};
             }catch{}
-            if(id)try{
-                const stopped=await this.request('/'+id+'/stop',{});
-                result={state:stopped.state,canResumeSingle:stopped.canResumeSingle===true,reason};
-            }catch{}
+            if(id){
+                this.id=id;this.dvrState=dvrState;
+                try{
+                    const stopped=await this.request('/'+id+'/stop',{});
+                    result={state:stopped.state,canResumeSingle:stopped.state==='stopped'&&stopped.canResumeSingle===true,reason};
+                }catch{}
+            }
             if(dvrState)result.dvrState=dvrState;
+            result.canRetryRelease=!!id&&dvrState==='released'&&!result.canResumeSingle;
+            this.endResult=result;
             // No automatic normal-live fallback, even on a failed HTTP request.
             // The caller may resume only on explicit positive release receipt.
             try{this.onEnd(result);}catch{}
+            this.#scheduleReleaseRetry();
             return result;
         });
         return this.stopPromise;
+    }
+    #scheduleReleaseRetry(){
+        if(!this.endResult?.canRetryRelease||this.releaseTimer||this.releaseAttempts>=5)return;
+        this.releaseTimer=setTimeout(()=>{
+            this.releaseTimer=null;
+            void this.retryRelease().catch(()=>{});
+        },5000);
+        this.releaseTimer.unref?.(); // Node regression fixtures only
+    }
+    retryRelease(){
+        if(this.releasePromise)return this.releasePromise;
+        if(!this.stopping||!this.endResult?.canRetryRelease||!uuid(this.id)||this.dvrState!=='released')
+            return Promise.resolve(this.endResult);
+        clearTimeout(this.releaseTimer);this.releaseTimer=null;this.releaseAttempts++;
+        const pending=(async()=>{
+            let result={...this.endResult,state:'closing'};
+            try{
+                const stopped=await this.request('/'+this.id+'/stop',{});
+                if(stopped?.state==='stopped'&&stopped.canResumeSingle===true)
+                    result={...result,state:'stopped',canResumeSingle:true,canRetryRelease:false};
+            }catch{}
+            this.endResult=result;
+            try{this.onEnd(result);}catch{}
+            return result;
+        })();
+        this.releasePromise=pending;
+        pending.finally(()=>{if(this.releasePromise===pending)this.releasePromise=null;this.#scheduleReleaseRetry();}).catch(()=>{});
+        return pending;
     }
 }
 return {BurstSyncClient};

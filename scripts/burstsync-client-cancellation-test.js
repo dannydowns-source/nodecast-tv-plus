@@ -123,3 +123,30 @@ test('timeshift client forgets an explicitly released capture without sending an
     assert.equal(c.forgetReleasedCapture(),true);assert.equal(c.capture,null);
     assert.equal(c.closed,true);assert.equal(c.forgetReleasedCapture(),false);
 });
+
+test('managed DVR recovery retries only its exact stopped session and requires positive release',async()=>{
+    const calls=[];let attempts=0;
+    const {client,ends}=fixture(async url=>{
+        calls.push(url);
+        if(url.endsWith('/admit'))return response({supported:true,sessionId,dvrState:'released'});
+        if(url.endsWith('/stop')){
+            attempts++;
+            if(attempts===1)return response({state:'closing',canResumeSingle:false});
+            if(attempts===2)return response({state:'closing',canResumeSingle:true});
+            return response({state:'stopped',canResumeSingle:true});
+        }
+        throw Error('Unexpected route');
+    });
+    const opening=client.admit(channels,{requireDvrHandoff:true});
+    const rejected=assert.rejects(opening,/stopped/);
+    const stop=client.stop();
+    await rejected;
+    assert.equal((await stop).canRetryRelease,true);
+    assert.equal(ends.at(-1).canResumeSingle,false);
+    assert.equal((await client.retryRelease()).canResumeSingle,false);
+    assert.equal((await client.retryRelease()).canResumeSingle,true);
+    assert.equal(ends.at(-1).dvrState,'released');
+    assert.equal(ends.at(-1).canRetryRelease,false);
+    assert.ok(calls.slice(1).every(url=>url.endsWith('/'+sessionId+'/stop')));
+    assert.equal(attempts,3);
+});

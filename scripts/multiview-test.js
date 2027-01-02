@@ -212,7 +212,7 @@ async function run() {
     picker.app.player.beginBurstSyncTransition=()=>transition;
     picker.app.player.acceptBurstSyncHandoff=value=>{assert.equal(value,transition);accepted++;return true;};
     picker.app.player.finishBurstSyncTransition=async(value,result,options)=>{
-        assert.equal(value,transition);assert.equal(result.canResumeSingle,true);assert.equal(options.resume,true);finished++;return true;
+        assert.equal(value,transition);assert.equal(options.resume,true);finished++;return result.canResumeSingle===true;
     };
     global.NodeCastUrl={resolve:url=>url};
     global.window={Hls:global.Hls,BurstSyncPanel:class{
@@ -228,9 +228,12 @@ async function run() {
     preflight=async()=>({supported:false,canAttempt:true});
     await secondButton.onclick();
     assert.equal(attempted,1);assert.equal(accepted,1);assert.equal(picker.primaryContainer.style.display,'none');
+    callbacks.onEnd({dvrState:'released',canResumeSingle:false,canRetryRelease:true});
+    await Promise.resolve();await Promise.resolve();
+    assert.equal(finished,1);assert.ok(picker.burstSyncOperation);assert.equal(picker.primaryContainer.style.display,'none');
     callbacks.onEnd({dvrState:'released',canResumeSingle:true});
     await Promise.resolve();await Promise.resolve();
-    assert.equal(finished,1);assert.equal(picker.primaryContainer.style.display,'');
+    assert.equal(finished,2);assert.equal(picker.primaryContainer.style.display,'');
     assert.equal(picker.burstSyncOperation,null);
     delete global.window;delete global.NodeCastUrl;
     picker.openPicker();await searchPending;
@@ -315,7 +318,7 @@ async function run() {
     for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
         assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
     }
-    assert.match(html, /Multiview\.js\?v=4/, 'Updated player code is cache-busted.');
+    assert.match(html, /Multiview\.js\?v=5/, 'Updated player code is cache-busted.');
     assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
     console.log('Multiview DVR picker, dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
 }

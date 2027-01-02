@@ -268,14 +268,16 @@
             const operation={root,transition,panel:null,resume:true,ended:false,previousDisplay:this.primaryContainer.style.display};
             this.burstSyncOperation=operation;
             const finish=async result=>{
-                if(this.burstSyncOperation!==operation||operation.ended)return;
-                operation.ended=true;
+                if(this.burstSyncOperation!==operation||operation.ended||operation.finishing)return;
+                operation.finishing=true;
                 let released=false;
                 if(result?.dvrState==='released'&&result.canResumeSingle===true)
                     this.primaryContainer.style.display=operation.previousDisplay;
                 try{released=await player.finishBurstSyncTransition(transition,result,{resume:operation.resume});}
                 catch{}
+                operation.finishing=false;
                 if(released){
+                    operation.ended=true;
                     this.primaryContainer.style.display=operation.previousDisplay;
                     root.remove();this.burstSyncOperation=null;
                     this.status.textContent=result.dvrState==='unchanged'?'BurstSync unavailable; live DVR is unchanged.':'';

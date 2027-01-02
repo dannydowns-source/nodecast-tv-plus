@@ -247,3 +247,28 @@ test('a changed provider contract at renewal stops without continuing on stale e
     assert.equal(renewals,1);assert.equal(r.state,'stopped');assert.equal(r.reason,'capability_changed');
     assert.equal(r.canResumeSingle,true);assert.equal(peak(),1);
 });
+
+test('owner stop and expiry sweep safely retry the original quarantined operation',async t=>{
+    const {BurstSyncLocalMedia}=require('../server/services/burstSyncLocalMedia');
+    let release=false,original,checks=0,now=NOW,cleaned=0;
+    const {playback:p,guard}=await fixture(t,{confirmClosed:({operationId})=>{
+        original??=operationId;assert.equal(operationId,original);checks++;return release;
+    }});
+    const media=new BurstSyncLocalMedia({clock:()=>now});
+    const id=media.register(7,p,{onTerminal:async()=>{cleaned++;}});
+    await p.tick(NOW);
+    assert.equal(guard.status(ACCOUNT).state,'quarantined');
+    assert.equal((await media.stop(7,id)).canResumeSingle,false);
+    assert.throws(()=>media.stop(8,id),{statusCode:404});
+    assert.equal((await media.stop(7,id)).canResumeSingle,false);
+    const count=checks;
+    assert.equal((await media.stop(7,id)).canResumeSingle,false);
+    assert.equal(checks,count,'retry throttled');
+    assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
+    now+=5000;release=true;
+    await media.sweepExpired();
+    assert.equal(cleaned,1);
+    assert.equal((await media.stop(7,id)).canResumeSingle,true);
+    assert.throws(()=>media.stop(8,id),{statusCode:404});
+    assert.equal(guard.status(ACCOUNT).state,'idle');
+});

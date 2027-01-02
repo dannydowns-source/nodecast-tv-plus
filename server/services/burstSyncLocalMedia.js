@@ -39,7 +39,7 @@ class BurstSyncLocalMedia {
         if(!Number.isSafeInteger(now)||now<0)throw new Error('Invalid viewer lease clock');
         this.#entries.set(id,{owner:key,playback,runner,channels:status.tiles.map(t=>t.channelKey),
             leaseMs,expiresAt:leaseMs===null?null:now+leaseMs,onTerminal,stopping:false,stopPromise:null,
-            record,recordPending:null,presentation:new BurstSyncPresentation(),lastFeedback:null,feedbackPending:false});
+            record,recordPending:null,recoveryPromise:null,nextRecoveryAt:0,presentation:new BurstSyncPresentation(),lastFeedback:null,feedbackPending:false});
         try{runner?.start();}catch(error){this.#entries.delete(id);throw error;}
         return id;
     }
@@ -176,30 +176,44 @@ class BurstSyncLocalMedia {
         if(ended&&ended.owner===identity(owner)&&this.#clock()<ended.until)
             return Promise.resolve({canResumeSingle:true,state:'stopped'});
         const e=this.#entry(owner,id,{allowClosing:true});
-        return this.#stopEntry(id,e);
+        return e.stopping?this.recover(owner,id):this.#stopEntry(id,e);
     }
     async recover(owner,id){
         const e=this.#entry(owner,id,{allowClosing:true});
-        if(e.stopPromise)await e.stopPromise;
-        if(!this.#entries.has(id))return {canResumeSingle:true,state:'stopped'};
         if(!e.stopping)throw failure();
-        const status=await e.playback.recoverClosure();
-        return this.#finalize(id,e,status);
+        if(e.recoveryPromise)return e.recoveryPromise;
+        const pending=(async()=>{
+            if(e.stopPromise)await e.stopPromise.catch(()=>{});
+            if(!this.#entries.has(id))return {canResumeSingle:true,state:'stopped'};
+            // Retry only the already-stopped session's original provider proof.
+            // Never start capture, accept client evidence, or retry faster than 5s.
+            const now=this.#clock();
+            if(now<e.nextRecoveryAt)return {canResumeSingle:false,state:'closing'};
+            e.nextRecoveryAt=now+5000;
+            const status=await e.playback.recoverClosure();
+            return this.#finalize(id,e,status);
+        })();
+        e.recoveryPromise=pending;
+        pending.finally(()=>{if(e.recoveryPromise===pending)e.recoveryPromise=null;}).catch(()=>{});
+        return pending;
     }
     async sweepExpired(){
         const now=this.#clock();
         for(const [id,ended] of this.#ended)if(now>=ended.until)this.#ended.delete(id);
         for(const [id,e] of [...this.#entries]){
             const status=e.playback.report();
-            if(e.stopping&&!status.canResumeSingle)continue;
-            if(e.stopping||['stopped','closing'].includes(status.state)||
+            if(e.stopping){
+                if(!e.stopPromise&&now>=e.nextRecoveryAt)await this.recover(e.owner,id).catch(()=>{});
+                continue;
+            }
+            if(['stopped','closing'].includes(status.state)||
                 (e.expiresAt!==null&&now>=e.expiresAt)){
                 await this.#stopEntry(id,e).catch(()=>{});
             }
         }
     }
     async shutdown(){
-        await Promise.allSettled([...this.#entries].map(([id,e])=>this.#stopEntry(id,e)));
+        await Promise.allSettled([...this.#entries].map(([id,e])=>e.recoveryPromise||this.#stopEntry(id,e)));
         return this.#entries.size===0;
     }
     // Future authenticated route adapter. Caller resolves path parameters, and

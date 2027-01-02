@@ -637,3 +637,18 @@ independent timestamp proof interfaces; pin their reviewed keys and implement
 the actual control-plane exchanges. Standard Xtream active-connection
 metadata and archive flags are not substitutes. The runtime remains disabled
 for unknown providers, retaining ordinary DVR.
+
+### Automatic release recovery after an admitted session stops
+
+If the first stop cannot prove release, the server keeps the closing entry,
+journal and ordinary-media barrier. The authenticated owner's repeated stop
+request or the server's lease sweep may retry the original trusted closure
+proof. Recovery is serialized and throttled to five seconds per session;
+no request starts a new provider capture. A finalized session retains its
+existing owner-scoped stop receipt. The browser retries a known released-DVR
+session up to five times and exposes a manual Retry release action afterward.
+It unlocks ordinary playback only for a positive stopped receipt; a lost
+admission response without a known session identifier remains fail-closed.
+The browser restores the original channel only when still in the same live
+view. These paths do not clear an uncertain crash marker or make an unknown
+provider eligible.

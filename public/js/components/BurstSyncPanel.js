@@ -38,7 +38,7 @@ class BurstSyncPanel{
         });
         const toolbar=element('div','burstsync-toolbar');
         this.layout=this.#button('Side by side',()=>this.client.control({action:'layout',layout:this.latest?.layout==='pip'?'side-by-side':'pip'}));
-        this.stop=this.#button('Stop',()=>this.client.stop('requested'));
+        this.stop=this.#button('Stop',()=>this.latest?.canRetryRelease?this.client.retryRelease():this.client.stop('requested'));
         this.notice=element('div','burstsync-notice');this.notice.setAttribute('role','status');
         this.savePreset=this.#button('Save layout',async()=>{
             try{await this.client.savePreset();this.notice.textContent='Layout saved';}
@@ -74,7 +74,7 @@ class BurstSyncPanel{
         this.grid.dataset.layout=s.layout==='side-by-side'?'side-by-side':'pip';
         this.grid.dataset.main=s.mainTile==='1'?'1':'0';
         this.layout.textContent=s.layout==='side-by-side'?'Picture in picture':'Side by side';
-        this.layout.disabled=this.savePreset.disabled=this.applyPreset.disabled=!playing;this.stop.disabled=['idle','stopped','unavailable','closing'].includes(state);
+        this.layout.disabled=this.savePreset.disabled=this.applyPreset.disabled=!playing;this.stop.textContent=s.canRetryRelease?'Retry release':'Stop';this.stop.disabled=!s.canRetryRelease&&['idle','stopped','unavailable','closing'].includes(state);
         for(let i=0;i<2;i++){
             const t=this.tiles[i],info=s.tiles?.[i];
             t.pause.disabled=t.audio.disabled=t.main.disabled=!playing;
