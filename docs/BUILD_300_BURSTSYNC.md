@@ -688,3 +688,19 @@ socket concurrency of one. Only the network destination pin and synthetic
 provider/time-authority control plane are fixture-specific. This is a
 controlled transport, media and scheduler integration test, not evidence
 that any subscribed IPTV service supports the signed protocol.
+
+### Automatic pre-session DVR recovery
+
+A denied admission after confirmed DVR stop can now return an opaque
+recovery identifier even when no playback session was registered. The
+server sweep serializes retries of the original trusted closure operation
+at five-second intervals; it never starts capture or stops a live BurstSync
+session. The same authenticated viewer, login and auth epoch can read
+the corresponding receipt, which reports closing until both local and
+provider closure have been proved, the journal cleared and the admission
+barrier ended. Completed receipts expire after 15 minutes and at most 64
+are retained. The browser uses the existing bounded automatic retry and
+manual Retry release control to resume the original DVR only after a
+positive stopped receipt. An absent/lost identifier, unconfirmed DVR stop,
+unknown provider or uncertain crash marker remains fail-closed. No provider
+compatibility or new capture authorization is inferred from this recovery.

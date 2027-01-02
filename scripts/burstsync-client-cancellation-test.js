@@ -150,3 +150,23 @@ test('managed DVR recovery retries only its exact stopped session and requires p
     assert.ok(calls.slice(1).every(url=>url.endsWith('/'+sessionId+'/stop')));
     assert.equal(attempts,3);
 });
+
+test('denied pre-session DVR handoff polls only its own recovery receipt, requiring explicit stopped state',async()=>{
+    const calls=[];let attempts=0;
+    const {client,ends}=fixture(async(url,opts)=>{
+        calls.push([url,opts.method]);
+        if(url.endsWith('/admit'))return response({supported:false,dvrState:'released',canResumeSingle:false,recoveryId:sessionId});
+        if(url.endsWith('/'+sessionId+'/admission-release')){
+            attempts++;
+            return response(attempts===1?{state:'closing',canResumeSingle:true}:{state:'stopped',canResumeSingle:true});
+        }
+        throw Error('Unexpected route');
+    });
+    await client.admit(channels,{requireDvrHandoff:true});
+    assert.equal((await client.stop()).canRetryRelease,true);
+    assert.equal((await client.retryRelease()).canResumeSingle,false);
+    assert.equal((await client.retryRelease()).canResumeSingle,true);
+    assert.equal(ends.at(-1).dvrState,'released');
+    assert.equal(ends.at(-1).canRetryRelease,false);
+    assert.ok(calls.slice(1).every(([url,method])=>url.endsWith('/'+sessionId+'/admission-release')&&method==='GET'));
+});

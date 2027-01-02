@@ -15,7 +15,7 @@ class BurstSyncClient {
             typeof fetcher!=='function'||typeof Browser!=='function')throw new Error('Invalid local BurstSync interface');
         this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;this.onAdmission=onAdmission;this.dvrState=null;
         this.player=new Browser({videos,Hls,origin,onFailure:reason=>{void this.stop(reason);}});
-        this.id=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
+        this.id=null;this.recoveryId=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
         this.stopPromise=null;this.releasePromise=null;this.releaseTimer=null;this.releaseAttempts=0;this.endResult=null;this.admissionRequest=null;this.lastGood=0;this.used=false;
     }
     async request(suffix,body){
@@ -160,6 +160,8 @@ class BurstSyncClient {
                 const admitted=await pendingAdmission;
                 if(admitted?.dvrState==='released'||admitted?.dvrState==='unchanged')dvrState=admitted.dvrState;
                 if(!id&&admitted?.supported===true&&uuid(admitted.sessionId))id=admitted.sessionId;
+                if(admitted?.supported===false&&dvrState==='released'&&uuid(admitted.recoveryId))
+                    this.recoveryId=admitted.recoveryId;
                 if(admitted?.supported===false&&dvrState==='released'&&admitted.canResumeSingle===true)
                     result={state:'stopped',canResumeSingle:true,reason};
             }catch{}
@@ -171,7 +173,8 @@ class BurstSyncClient {
                 }catch{}
             }
             if(dvrState)result.dvrState=dvrState;
-            result.canRetryRelease=!!id&&dvrState==='released'&&!result.canResumeSingle;
+            this.dvrState=dvrState;
+            result.canRetryRelease=!!(id||this.recoveryId)&&dvrState==='released'&&!result.canResumeSingle;
             this.endResult=result;
             // No automatic normal-live fallback, even on a failed HTTP request.
             // The caller may resume only on explicit positive release receipt.
@@ -191,13 +194,14 @@ class BurstSyncClient {
     }
     retryRelease(){
         if(this.releasePromise)return this.releasePromise;
-        if(!this.stopping||!this.endResult?.canRetryRelease||!uuid(this.id)||this.dvrState!=='released')
+        if(!this.stopping||!this.endResult?.canRetryRelease||!(uuid(this.id)||uuid(this.recoveryId))||this.dvrState!=='released')
             return Promise.resolve(this.endResult);
         clearTimeout(this.releaseTimer);this.releaseTimer=null;this.releaseAttempts++;
         const pending=(async()=>{
             let result={...this.endResult,state:'closing'};
             try{
-                const stopped=await this.request('/'+this.id+'/stop',{});
+                const stopped=uuid(this.id)?await this.request('/'+this.id+'/stop',{}):
+                    await this.request('/'+this.recoveryId+'/admission-release');
                 if(stopped?.state==='stopped'&&stopped.canResumeSingle===true)
                     result={...result,state:'stopped',canResumeSingle:true,canRetryRelease:false};
             }catch{}

@@ -1,7 +1,7 @@
 'use strict';
 
 const path=require('node:path');
-const {createHmac}=require('node:crypto');
+const {createHmac,randomUUID}=require('node:crypto');
 const {performance}=require('node:perf_hooks');
 const {ConnectionGuard}=require('./burstSyncCore');
 const {guard:sharedGuard}=require('./burstSyncOwnership');
@@ -39,6 +39,7 @@ class BurstSyncAdmission {
     #guard;#journal;#media;#root;#secret;#resolve;#authorize;#viewerCurrent;#providerFor;#probe;#prepareHandoff;
     #presets;#recording;#clock;#monotonic;#leaseMs;#timer=null;#initialized=false;#closing=false;
     #current=null;#crash=null;#pending=null;#blocked=false;#recovering=false;
+    #currentRecovery=null;#nextRecoveryAt=0;#releaseReceipts=new Map();
     constructor({root,secret,resolveChannel,authorizePair,isViewerCurrent,providerFor=()=>null,probe,
         recording=null,prepareHandoff=null,guard=sharedGuard,clock=Date.now,monotonic=()=>performance.now(),leaseMs=60000}={}){
         if(!path.isAbsolute(root||'')||!secretOk(secret)||!(guard instanceof ConnectionGuard)||
@@ -133,8 +134,15 @@ class BurstSyncAdmission {
     async #admit({owner,sessionId,authEpoch,principal,channels,requireDvrHandoff}){
         let c,handoff=null,dvrReleased=false;
         const before=reason=>({...denied(reason),...(requireDvrHandoff?{dvrState:'unchanged'}:{})});
-        const after=(reason,canResumeSingle=false)=>({...denied(reason),
-            ...(dvrReleased?{dvrState:'released',canResumeSingle}: {})});
+        const after=(reason,canResumeSingle=false)=>{
+            // A denied pre-session handoff has no playback ID. Issue a separate,
+            // server-owned receipt only when the original DVR stop was confirmed.
+            // This is not provider proof and cannot release any connection.
+            if(dvrReleased&&!canResumeSingle&&c&&!c.id&&this.#current===c)
+                c.recoveryId??=randomUUID();
+            return {...denied(reason),...(dvrReleased?{dvrState:'released',canResumeSingle}:{}),
+                ...(c?.recoveryId?{recoveryId:c.recoveryId}:{})};
+        };
         try{
             if(await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return before('viewer_identity_unconfirmed');
             const pair=await this.#resolvePair(owner,channels);
@@ -284,14 +292,27 @@ class BurstSyncAdmission {
             await c.store?.close();c.store=null;
             await this.#journal.clear(c.record);
             if(!this.#guard.endAdmission(c.token))throw new Error('Admission release rejected');
-            if(this.#current===c)this.#current=null;
+            if(this.#current===c){
+                if(c.recoveryId){
+                    this.#releaseReceipts.set(c.recoveryId,{principal:c.principal,expiresAt:this.#clock()+900000});
+                    while(this.#releaseReceipts.size>64)this.#releaseReceipts.delete(this.#releaseReceipts.keys().next().value);
+                }
+                this.#current=null;
+            }
         })();
         c.cleanup=pending;
         pending.catch(()=>{if(c.cleanup===pending)c.cleanup=null;});
         return pending;
     }
     // Trusted recovery only; never expose as a provider-proof client endpoint.
-    async recoverCurrent(){
+    recoverCurrent(){
+        if(this.#currentRecovery)return this.#currentRecovery;
+        const work=this.#recoverCurrent();
+        this.#currentRecovery=work;
+        work.finally(()=>{if(this.#currentRecovery===work)this.#currentRecovery=null;}).catch(()=>{});
+        return work;
+    }
+    async #recoverCurrent(){
         const c=this.#current;
         if(!c||this.#pending||this.#blocked)return false;
         if(c.id){
@@ -325,10 +346,35 @@ class BurstSyncAdmission {
         this.#crash=null;return true;
         }finally{this.#recovering=false;}
     }
-    sweep(){return this.#media.sweepExpired();}
+    // Read-only receipt lookup; no client-supplied proof, identity or provider
+    // action. Only the exact authenticated principal can see its own result.
+    admissionRelease(principal,id){
+        const c=this.#current;
+        if(c?.recoveryId&&c.recoveryId===id&&c.principal===principal)
+            return {state:'closing',canResumeSingle:false};
+        const receipt=this.#releaseReceipts.get(id);
+        if(receipt?.principal===principal&&receipt.expiresAt>this.#clock())
+            return {state:'stopped',canResumeSingle:true};
+        throw Object.assign(new Error('Unknown admission recovery'),{statusCode:404});
+    }
+    async sweep(){
+        const now=this.#clock();
+        for(const [id,receipt] of this.#releaseReceipts)
+            if(receipt.expiresAt<=now)this.#releaseReceipts.delete(id);
+        // An admission can fail after DVR is stopped but before session
+        // registration. Retry only the already-held operation. Never stop
+        // an active playback session, reopen media or infer provider closure.
+        if(!this.#closing&&!this.#blocked&&!this.#pending&&this.#current&&!this.#current.id&&
+            this.#current.record&&!this.#currentRecovery&&this.#monotonic()>=this.#nextRecoveryAt){
+            this.#nextRecoveryAt=this.#monotonic()+5000;
+            void this.recoverCurrent().catch(()=>{});
+        }
+        return this.#media.sweepExpired();
+    }
     async shutdown(){
         this.#closing=true;clearInterval(this.#timer);this.#timer=null;
         if(this.#pending)await this.#pending;
+        if(this.#currentRecovery)await this.#currentRecovery.catch(()=>{});
         await this.#media.shutdown();
         // If closure is unconfirmed, the journal stays on disk across restart.
         return !this.#current&&!this.#crash&&!this.#blocked;

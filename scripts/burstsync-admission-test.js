@@ -340,3 +340,40 @@ test('denied after safe DVR release allows single resume; uncertain closure does
     assert.equal(uncertain.canResumeSingle,false);
     assert.throws(()=>g.guard.beginOrdinary(),{code:'connection_busy'});
 });
+
+test('pre-session handoff release receipt is isolated and automatic sweep recovers only after exact closure',async t=>{
+    const f=await fixture(t,{handoff:true,drain:false,handoffProof:false});
+    const result=await f.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(result.supported,false);assert.equal(result.dvrState,'released');
+    assert.equal(result.canResumeSingle,false);assert.match(result.recoveryId,/^[a-f0-9-]{36}$/);
+    assert.deepEqual(f.manager.admissionRelease(principal,result.recoveryId),{state:'closing',canResumeSingle:false});
+    for(const viewer of [createViewerPrincipal(SECRET,7,'other-login'),createViewerPrincipal(SECRET,7,request.sessionId,1),createViewerPrincipal(SECRET,8,request.sessionId)])
+        assert.throws(()=>f.manager.admissionRelease(viewer,result.recoveryId),{statusCode:404});
+    assert.throws(()=>f.manager.admissionRelease(principal,'foreign-id'),{statusCode:404});
+    await f.manager.sweep();
+    assert.equal(await f.manager.recoverCurrent(),false);
+    f.allowHandoffProof();f.advance(5000);
+    await f.manager.sweep();
+    assert.equal(await f.manager.recoverCurrent(),false,'still-held ordinary lease prevents recovery');
+    assert.ok(await f.journal.read());assert.equal(f.requests(),0);
+    await f.finishDvr();f.advance(5000);
+    await f.manager.sweep();
+    // Sweep starts the actual serialized recovery, not a new media admission.
+    await new Promise(resolve=>setImmediate(resolve));
+    for(let i=0;i<100&&f.manager.status().state!=='idle';i++)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(f.manager.status().state,'idle');
+    assert.deepEqual(f.manager.admissionRelease(principal,result.recoveryId),{state:'stopped',canResumeSingle:true});
+    assert.equal(await f.journal.read(),null);assert.equal(f.requests(),0);assert.ok(f.guard.beginOrdinary());
+    f.advance(900000);
+    assert.throws(()=>f.manager.admissionRelease(principal,result.recoveryId),{statusCode:404});
+});
+test('automatic admission sweep never stops a successful session',async t=>{
+    const f=await fixture(t,{handoff:true});
+    const result=await f.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(result.supported,true);
+    assert.equal(result.recoveryId,undefined);
+    await f.manager.sweep();
+    assert.equal(f.manager.status().state,'active');
+    assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
+    assert.equal((await f.manager.media.stop(principal,result.sessionId)).canResumeSingle,true);
+});
