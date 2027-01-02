@@ -18,13 +18,13 @@ async function fixture(t,{unsupported=false,release=true,handoff=false,handoffAp
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-admission-'));
     const guard=new ConnectionGuard();
     const journal=new BurstSyncJournal(root);
-    let elapsed=0,active=0,peak=0,requests=0,releaseAllowed=release,allowed=true,ordinary=null,stops=0,handoffAllowed=handoffProof;
+    let elapsed=0,active=0,peak=0,requests=0,releaseAllowed=release,allowed=true,ordinary=null,stops=0,disposals=0,handoffAllowed=handoffProof;
     const manager=new BurstSyncAdmission({root,secret:SECRET,guard,clock:()=>START+elapsed,monotonic:()=>elapsed,
         resolveChannel:async(id,itemId)=>({sourceId:id,source:{...source},key:itemId==='1'?A:B,channel:{item_id:itemId}}),
         authorizePair:()=>allowed,isViewerCurrent:()=>allowed,probe:()=>true,
         ...(handoff?{prepareHandoff:({owner,sessionId,principal:viewer})=>{
             if(owner!==request.owner||sessionId!==request.sessionId||viewer!==principal)return null;
-            return {ordinaryTokens:[ordinary],release:async()=>{
+            return {ordinaryTokens:[ordinary],dispose:()=>{disposals++;},release:async()=>{
                 stops++;
                 assert.ok(await journal.read(),'journal must precede DVR stop');
                 assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
@@ -67,7 +67,7 @@ async function fixture(t,{unsupported=false,release=true,handoff=false,handoffAp
     if(handoff){ordinary=guard.beginOrdinary();}
     t.after(async()=>{await manager.shutdown();await fs.rm(root,{recursive:true,force:true});});
     return {root,manager,guard,journal,requests:()=>requests,peak:()=>peak,release:()=>{releaseAllowed=true;},
-        advance:ms=>{elapsed+=ms;},revoke:()=>{allowed=false;},stops:()=>stops,
+        advance:ms=>{elapsed+=ms;},revoke:()=>{allowed=false;},stops:()=>stops,disposals:()=>disposals,
         allowHandoffProof:()=>{handoffAllowed=true;},finishDvr:()=>guard.finishOrdinary(ordinary,()=>true)};
 }
 test('admission denies unknown provider and active ordinary media without opening provider objects',async t=>{
@@ -170,7 +170,7 @@ test('exclusive DVR handoff drains the existing input under journal, then admits
     await f.guard.finishOrdinary(second,()=>true);
     const admitted=await f.manager.admit(request);
     assert.equal(admitted.supported,true,JSON.stringify(admitted));
-    assert.equal(f.stops(),1);assert.equal(f.peak(),1);
+    assert.equal(f.stops(),1);assert.equal(f.disposals(),1);assert.equal(f.peak(),1);
     assert.ok(f.requests()>=24);
     assert.deepEqual(f.guard.ordinaryStatus(),{active:0,closing:0,quarantined:0});
     assert.equal(f.manager.media.status(principal,admitted.sessionId).tiles.length,2);
@@ -190,7 +190,7 @@ test('unapproved provider or foreign viewer cannot interrupt ordinary DVR',async
 test('handoff does not open replay before all local leases drain AND exact provider release is proven',async t=>{
     const f=await fixture(t,{handoff:true,drain:false,handoffProof:false});
     assert.equal((await f.manager.admit(request)).reason,'provider_recovery_required');
-    assert.equal(f.stops(),1);assert.equal(f.requests(),0);assert.ok(await f.journal.read());
+    assert.equal(f.stops(),1);assert.equal(f.disposals(),1);assert.equal(f.requests(),0);assert.ok(await f.journal.read());
     assert.equal(f.manager.status().state,'recovery_required');
     assert.throws(()=>f.guard.beginOrdinary(),{code:'connection_busy'});
     assert.equal(await f.manager.recoverCurrent(),false);
@@ -229,7 +229,7 @@ test('unrelated ordinary lease prevents starting the handoff or interrupting DVR
     const f=await fixture(t,{handoff:true});
     const other=f.guard.beginOrdinary();
     assert.equal((await f.manager.admit(request)).reason,'connection_busy');
-    assert.equal(f.stops(),0);assert.equal(f.requests(),0);
+    assert.equal(f.stops(),0);assert.equal(f.disposals(),1);assert.equal(f.requests(),0);
     assert.equal(await f.journal.read(),null);
     assert.deepEqual(f.guard.ordinaryStatus(),{active:2,closing:0,quarantined:0});
     await f.guard.finishOrdinary(other,()=>true);
@@ -245,4 +245,66 @@ test('handoff rejects stale and mismatched provider receipts even with drained l
         assert.equal(await f.manager.recoverCurrent(),false);
         assert.ok(await f.journal.read());
     }
+});
+
+const {dvrViewerBinding,prepareDvrHandoff}=require('../server/services/burstSyncDvrHandoff');
+function dvrFixture(){
+    const guard=new ConnectionGuard(),ordinary=guard.beginOrdinary(),child={};
+    const lease={viewerId:'7',sessionBinding:dvrViewerBinding(request.sessionId,0),lastSeenAt:START};
+    const capture={key:'capture',sourceId:1,sourceType:'xtream',itemId:'1',connectionRevision:2,
+        state:'live',viewers:new Map([['lease',lease]]),child};
+    const captures=new Map([[capture.key,capture]]),pending=new Map();
+    let held=false,stops=0,tokens=[ordinary],writerBusy=false,closing=false;
+    const args={owner:7,sessionId:request.sessionId,authEpoch:0,
+        pair:{accountKey:A,resolved:[{sourceId:1,source:{type:'xtream',revision:2},channel:{item_id:'1'}}]},
+        captures,pending,getTokens:c=>c===child?tokens:null,sourceRevision:s=>s.revision,
+        acquireWriter:()=>{if(held||writerBusy)throw Error('writer busy');held=true;return ()=>{held=false;};},
+        stopCapture:async(c,reason)=>{assert.equal(c,capture);assert.equal(reason,'handoff');assert.ok(held);
+            stops++;capture.stopping=true;await guard.finishOrdinary(ordinary,()=>true);captures.delete(capture.key);tokens=[];},
+        guard,now:()=>START,viewerLeaseMs:180000,isClosing:()=>closing};
+    return {args,guard,capture,lease,captures,pending,held:()=>held,stops:()=>stops,
+        changeTokens:()=>{tokens=[ordinary,guard.beginOrdinary()];},busy:()=>{writerBusy=true;},close:()=>{closing=true;}};
+}
+test('managed DVR plan binds the exact authenticated session and reserves writer before handoff',async()=>{
+    const f=dvrFixture();
+    assert.equal(prepareDvrHandoff({...f.args,sessionId:'other-login'}),null);
+    assert.equal(prepareDvrHandoff({...f.args,authEpoch:1}),null);
+    assert.equal(prepareDvrHandoff({...f.args,owner:8}),null);
+    assert.equal(prepareDvrHandoff({...f.args,pair:{accountKey:A,resolved:[{sourceId:1,source:{type:'xtream',revision:3},channel:{item_id:'1'}}]}}),null);
+    assert.equal(f.held(),false);
+    const plan=prepareDvrHandoff(f.args);
+    assert.ok(plan);assert.equal(f.held(),true);assert.equal(plan.validate(),true);
+    assert.equal(await plan.release('forged'),false);assert.equal(f.stops(),0);
+    assert.equal(prepareDvrHandoff(f.args),null,'other recording writer cannot reserve');
+    const barrier=f.guard.beginHandoff(A,plan.ordinaryTokens);
+    assert.equal(await plan.release(barrier),true);
+    assert.equal(f.stops(),1);assert.equal(f.guard.handoffDrained(barrier),true);
+    assert.equal(await plan.release(barrier),false);
+    plan.dispose();plan.dispose();assert.equal(f.held(),false);
+    assert.ok(f.guard.endAdmission(barrier));
+});
+test('managed DVR plan refuses shared viewers, active writer, pending capture, stale and legacy leases',()=>{
+    for(const mutate of [
+        f=>f.capture.viewers.set('second',{...f.lease}),
+        f=>f.pending.set('pending',{}),
+        f=>f.busy(),
+        f=>{f.lease.lastSeenAt=START-180000;},
+        f=>{f.lease.sessionBinding=null;},
+        f=>f.close(),
+        f=>{f.capture.state='reconnecting';}
+    ]){
+        const f=dvrFixture();mutate(f);
+        assert.equal(prepareDvrHandoff(f.args),null);
+        assert.equal(f.held(),false);assert.equal(f.stops(),0);
+        assert.ok(f.guard.beginOrdinary(),'denied plan cannot block ordinary media');
+    }
+});
+test('managed DVR plan detects ownership changes and releases writer without interrupting playback',async()=>{
+    const f=dvrFixture(),plan=prepareDvrHandoff(f.args);
+    assert.ok(plan);
+    f.changeTokens();
+    assert.equal(plan.validate(),false);
+    assert.throws(()=>f.guard.beginHandoff(A,plan.ordinaryTokens),{code:'connection_busy'});
+    plan.dispose();assert.equal(f.held(),false);assert.equal(f.stops(),0);
+    assert.ok(f.guard.beginOrdinary());
 });

@@ -162,6 +162,15 @@ router.startScheduler = () => { void player().initialize().catch(()=>{}); schedu
 // Internal composition seam only. Production BurstSync admission remains
 // fail-closed until trusted provider ownership and replay are established.
 // No HTTP endpoint exposes this service or binary configuration.
+// Trusted admission composition: reserve the same writer gate used by all
+// permanent/shared recorders before allowing the DVR handoff barrier.
+router.prepareBurstSyncHandoff = request => {
+    if(closing)return null;
+    return timeshift.prepareBurstSyncHandoff({...request,acquireWriter:()=>{
+        if(closing)throw new Error('Server stopping');
+        return service().acquireWriterReservation();
+    }});
+};
 router.burstSyncRecordingDependencies = () => {
     if(closing)return null;
     const ffmpeg=resolveFFmpegPath(),ffprobe=resolveFFprobePath();

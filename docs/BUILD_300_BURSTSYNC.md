@@ -534,3 +534,30 @@ The authenticated DVR viewer and recording-reservation composition must
 still consume these snapshots before the staged handoff can be mounted.
 Local socket attribution is not proof of provider-side release or exclusivity.
 No provider is enabled by this change.
+
+### Authenticated managed DVR stop plan and recording protection
+
+The ordinary authenticated timeshift attachment now retains a non-secret
+binding to the verified JWT session ID and security epoch. The internal DVR
+handoff composition selects only the primary channel's current source revision,
+one live capture, and its sole unexpired viewer from that exact login. A
+legacy or foreign viewer, shared capture, pending attachment, changed source,
+reconnecting capture, or unknown child ownership cannot offer a stop plan.
+
+The recording router supplies the same synchronous writer reservation used by
+all permanent, shared-DVR and local-clip recording operations. A busy writer
+denies handoff before the exclusive barrier is acquired. The plan revalidates
+its exact media-tool lease set before acquiring the barrier, and normal DVR
+attachment refuses to add a viewer once the barrier exists. The plan will
+stop the capture only after the admission coordinator supplies the matching
+account-bound handoff token. It waits boundedly for actual child and socket
+closure; the timeout cannot establish closure. Existing temporary-buffer
+handoff cleanup applies; permanent recordings are not removed. The recording
+reservation is released on success, denial or error.
+
+The normal DVR route and the actual timeshift and recording service composition
+are exercised with authenticated synthetic fixtures. This is the production
+application stop-plan wiring, but the local BurstSync HTTP admission route is
+still not mounted: a trusted provider adapter, global provider exclusivity,
+exact timestamped replay evidence and production browser lifecycle binding
+remain necessary. Provider compatibility is not asserted by these local tests.

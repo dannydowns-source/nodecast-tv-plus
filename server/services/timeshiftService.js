@@ -6,7 +6,9 @@ const crypto = require('node:crypto');
 const { sources, sourceConnectionRevision, dataDir } = require('../db');
 const { getDb } = require('../db/sqlite');
 const { authorizeMediaUrl } = require('./mediaAccess');
-const { spawnMediaTool } = require('./mediaToolNetwork');
+const { spawnMediaTool, mediaToolLeaseTokens } = require('./mediaToolNetwork');
+const { guard:mediaGuard }=require('./burstSyncOwnership');
+const {dvrViewerBinding,prepareDvrHandoff}=require('./burstSyncDvrHandoff');
 const { resolveFFmpegPath } = require('./ffmpegBinary');
 const { FFMPEG_PROTOCOL_WHITELIST } = require('./urlSecurity');
 const { createCaptureKey } = require('./timeshiftIdentity');
@@ -784,7 +786,7 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
-    async function attachChannel({ sourceId, itemId, viewerId, profile = "compatible" } = {}) {
+    async function attachChannel({ sourceId, itemId, viewerId, sessionId, authEpoch, profile = "compatible" } = {}) {
         if (!["compatible", NATIVE_PROFILE].includes(profile)) {
             const error = new Error('Invalid timeshift capture profile');
             error.statusCode = 400;
@@ -801,6 +803,7 @@ function createTimeshiftService(dependencies = {}) {
             throw error;
         }
         const resolved = await resolveChannel(sourceId, itemId);
+        if(mediaGuard.blocksOrdinaryMedia())throw Object.assign(new Error('Exclusive playback owns the provider connection'),{statusCode:503});
         resolved.profile = profile;
         const viewerKey = String(viewerId);
         const viewerLeaseId = crypto.randomUUID();
@@ -853,7 +856,9 @@ function createTimeshiftService(dependencies = {}) {
             error.statusCode = 409;
             throw error;
         }
-        capture.viewers.set(viewerLeaseId, { viewerId: viewerKey, lastSeenAt: now() });
+        if(mediaGuard.blocksOrdinaryMedia())throw Object.assign(new Error('Exclusive playback owns the provider connection'),{statusCode:503});
+        capture.viewers.set(viewerLeaseId, { viewerId: viewerKey, lastSeenAt: now(),
+            sessionBinding:dvrViewerBinding(sessionId,authEpoch) });
         expireViewers(capture);
         if (!capture.viewerTimer) {
             capture.viewerTimer = scheduleInterval(() => expireViewers(capture), VIEWER_SWEEP_INTERVAL_MS);
@@ -995,6 +1000,15 @@ function createTimeshiftService(dependencies = {}) {
         }
     }
 
+    // Only the authenticated admission coordinator may request this plan.
+    // The route supplies the verified session identity on normal attachment.
+    function prepareBurstSyncHandoff({owner,sessionId,authEpoch,pair,acquireWriter}={}){
+        return prepareDvrHandoff({owner,sessionId,authEpoch,pair,captures,pending,
+            getTokens:mediaToolLeaseTokens,sourceRevision:sourceConnectionRevision,
+            acquireWriter,stopCapture,guard:mediaGuard,now,
+            viewerLeaseMs:config.viewerLeaseMs,isClosing:()=>shuttingDown});
+    }
+
     // Internal recording scheduler lookup only. Never attach or allocate a
     // capture here: an absent or foreign viewer must not open another input.
     async function getExistingRecordingLease({sourceId,itemId,viewerId} = {}) {
@@ -1075,7 +1089,7 @@ function createTimeshiftService(dependencies = {}) {
         await Promise.all(Array.from(captures.values()).map(capture => stopCapture(capture, 'shutdown')));
     }
 
-    return { resolveChannel, attachChannel, detachViewer, getExistingRecordingLease, getStatus, getStorageStatus, checkTemporaryStorage, startStorageMaintenance, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
+    return { resolveChannel, attachChannel, detachViewer, prepareBurstSyncHandoff, getExistingRecordingLease, getStatus, getStorageStatus, checkTemporaryStorage, startStorageMaintenance, getPlaylist, getSegmentPath, stopSource, shutdown, _captures: captures };
 }
 
 const instance = createTimeshiftService();

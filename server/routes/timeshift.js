@@ -23,7 +23,8 @@ router.post('/sources/:sourceId/attach', async (req, res) => {
             sourceId: req.params.sourceId,
             itemId: req.body?.itemId,
             profile: req.body?.profile,
-            viewerId: req.user.id
+            viewerId: req.user.id,
+            sessionId:req.authSession?.sid,authEpoch:req.authSession?.authEpoch
         });
         const base = '/api/timeshift/' + encodeURIComponent(status.captureId);
         const leaseQuery = '?leaseId=' + encodeURIComponent(status.viewerLeaseId);

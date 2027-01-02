@@ -114,7 +114,7 @@ class BurstSyncAdmission {
         return pending;
     }
     async #admit({owner,sessionId,authEpoch,principal,channels}){
-        let c;
+        let c,handoff=null;
         try{
             if(await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return denied('viewer_identity_unconfirmed');
             const pair=await this.#resolvePair(owner,channels);
@@ -124,7 +124,7 @@ class BurstSyncAdmission {
             if(!provider||['inspectAccount','stillAuthorized','resolveReplay','verifyProviderRelease','verifyAbsoluteTime']
                 .some(k=>typeof provider[k]!=='function'))return denied('provider_replay_unverified');
             if(this.#closing)return denied('admission_unavailable');
-            let token,handoff=null;
+            let token;
             try{token=this.#guard.beginAdmission(pair.accountKey);}
             catch{
                 // Only an explicitly trusted application DVR owner can offer
@@ -132,10 +132,12 @@ class BurstSyncAdmission {
                 // replay and exclusivity before interrupting ordinary viewing.
                 if(!this.#prepareHandoff||typeof provider.authorizeHandoff!=='function'||
                     typeof provider.verifyHandoffRelease!=='function')return denied('connection_busy');
+                if(await provider.authorizeHandoff({accountKey:pair.accountKey,channelKeys:pair.channelKeys})!==true||
+                    this.#closing||await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)
+                    return denied('connection_busy');
                 handoff=await this.#prepareHandoff({owner,sessionId,authEpoch,principal,pair});
                 if(!handoff||typeof handoff.release!=='function'||!Array.isArray(handoff.ordinaryTokens)||
-                    await provider.authorizeHandoff({accountKey:pair.accountKey,channelKeys:pair.channelKeys})!==true||
-                    this.#closing||await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)
+                    this.#closing||(handoff.validate&&handoff.validate()!==true))
                     return denied('connection_busy');
                 try{token=this.#guard.beginHandoff(pair.accountKey,handoff.ordinaryTokens);}
                 catch{return denied('connection_busy');}
@@ -157,7 +159,7 @@ class BurstSyncAdmission {
                 c.handoffPending=true;
                 c.verifyHandoff=()=>this.#verifyHandoff(c,provider);
                 if(!await stillAuthorized({accountKey:pair.accountKey,channelKeys:pair.channelKeys})||
-                    await handoff.release()!==true||!await c.verifyHandoff())
+                    await handoff.release(token)!==true||!await c.verifyHandoff())
                     return denied('provider_recovery_required');
             }
             const makeAdapter=store=>createReplayAdapter({store,stillAuthorized,
@@ -235,6 +237,10 @@ class BurstSyncAdmission {
                 }
             }
             return denied(this.#blocked||c&&this.#current?'provider_recovery_required':'admission_failed');
+        }finally{
+            // Release the recording reservation on success, denial, or error.
+            // No writer can join between scope validation and child closure.
+            handoff?.dispose?.();
         }
     }
     async #verifyHandoff(c,provider){

@@ -148,6 +148,10 @@ class ConnectionGuard {
         return token;
     }
 
+    ownsHandoff(accountKey,token) {
+        return this.#admission?.handoff===true&&this.#admission.accountKey===accountKey&&this.#admission.token===token;
+    }
+
     handoffDrained(token) {
         return this.#admission?.token===token&&this.#admission.handoff===true&&
             this.#ordinary.size===0&&!this.#slots.size&&!this.#reservations.size;
