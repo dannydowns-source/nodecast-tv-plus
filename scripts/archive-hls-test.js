@@ -74,7 +74,8 @@ async function main() {
     const limited = createArchiveHls({ ...options, config: { ...options.config, maxBytes: 1 } });
     try {
         const url = await assertSafeOutboundUrl(origin + '/stream', policy);
-        const session = service.start({ owner: 'alice', url, durationSeconds: 9, skipSeconds: 0.5 });
+        const observations=[];
+        const session = service.start({ owner: 'alice', url, durationSeconds: 9, skipSeconds: 0.5, onObservation:s=>observations.push(s) });
         assert.throws(() => service.status(session.id, 'bob'), { statusCode: 404 });
         assert.throws(() => service.playlist(session.id, 'bob'), { statusCode: 404 });
         assert.throws(() => service.segment(session.id, 'alice', '../fixture.ts'), { statusCode: 404 });
@@ -85,6 +86,7 @@ async function main() {
         await service.stop(other.id, 'bob');
         const state = await waitFor(service, session.id, 'complete');
         assert.ok(state.segmentCount >= 2);
+        assert.equal(observations.length,1);assert.ok(observations[0].mediaMs>=8800);assert.ok(observations[0].elapsedMs>0);
         const manifest = service.playlist(session.id, 'alice');
         assert.match(manifest, /#EXT-X-START:TIME-OFFSET=0/);
         assert.match(manifest, /#EXT-X-PLAYLIST-TYPE:EVENT/);
@@ -104,12 +106,14 @@ async function main() {
         assert.equal(fs.existsSync(segment), false);
         assert.throws(() => service.status(session.id, 'alice'), { statusCode: 404 });
 
+        let failedObservations=0;
         for (const endpoint of ['/html', '/redirect']) {
-            const rejected = service.start({ owner: 'alice', url: origin + endpoint, durationSeconds: 9 });
+            const rejected = service.start({ owner: 'alice', url: origin + endpoint, durationSeconds: 9, onObservation:()=>{failedObservations++;} });
             await waitFor(service, rejected.id, 'failed');
             assert.throws(() => service.playlist(rejected.id, 'alice'), { statusCode: 502 });
             await service.stop(rejected.id, 'alice');
         }
+        assert.equal(failedObservations,0);
         const stalled = service.start({ owner: 'alice', url: origin + '/hang', durationSeconds: 9 });
         await delay(100);
         clock += 11000;

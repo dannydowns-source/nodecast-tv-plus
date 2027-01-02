@@ -198,6 +198,12 @@ async function run() {
     assert.equal(accountChecks, 1);
     assert.equal(resolutions, 0);
     assert.equal(preflights, 3);
+    preflight=async()=>({supported:false,discovery:{mode:'passive',channels:[
+        {archive:'advertised',localReplay:{state:'observed'}},{archive:'unknown',localReplay:{state:'not_observed'}}
+    ]}});
+    await secondButton.onclick();
+    assert.match(picker.pickerStatus.textContent,/1\/2 channels advertise catch-up; 1\/2 have completed local replay/);
+    assert.equal(picker.app.player.timeshiftControls.client,dvr);assert.equal(resolutions,0);
     // Even an erroneous positive preflight must not stop DVR or resolve media.
     preflight = async () => ({supported:true,sessionId:'untrusted'});
     await secondButton.onclick();
@@ -318,7 +324,7 @@ async function run() {
     for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
         assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
     }
-    assert.match(html, /Multiview\.js\?v=5/, 'Updated player code is cache-busted.');
+    assert.match(html, /Multiview\.js\?v=6/, 'Updated player code is cache-busted.');
     assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
     console.log('Multiview DVR picker, dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
 }

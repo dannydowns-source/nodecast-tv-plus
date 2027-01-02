@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { resolveFFmpegPath } = require('./ffmpegBinary');
@@ -43,6 +44,7 @@ function buildArchiveArgs({ durationSeconds, skipSeconds = 0 }) {
 function createArchiveHls(dependencies = {}) {
     const config = { ...DEFAULTS, ...dependencies.config };
     const now = dependencies.now || Date.now;
+    const monotonic = dependencies.monotonic || (()=>performance.now());
     const fetchArchive = dependencies.fetchArchive || (async (url, signal) => {
         const { fetchWithPolicy } = require('./outboundSecurity');
         const { configuredSourceUrls } = require('./mediaAccess');
@@ -125,6 +127,7 @@ function createArchiveHls(dependencies = {}) {
 
     async function run(job, url, durationSeconds, skipSeconds, executable) {
         let upstream;
+        const started=monotonic();
         try {
             upstream = await fetchArchive(url, job.controller.signal);
             const contentType = upstream.headers?.get('content-type') || '';
@@ -162,6 +165,20 @@ function createArchiveHls(dependencies = {}) {
                 const { bytes, free } = diskUsage(job);
                 job.state = code === 0 && !inputLimitExceeded && bytes <= config.maxBytes && free >= config.minFreeBytes
                     && playlist?.contents.includes('#EXT-X-ENDLIST') ? 'complete' : 'failed';
+                if(job.state==='complete'&&job.onObservation){
+                    // Measure only completed local conversion. Never derive
+                    // programme timestamps or upstream release from this output.
+                    try{
+                        const durations=playlist.contents.split(/\r?\n/).filter(line=>line.startsWith('#EXTINF:'))
+                            .map(line=>Number(/^#EXTINF:(\d+(?:\.\d+)?),/.exec(line)?.[1]));
+                        if(durations.length===playlist.names.length&&durations.every(d=>Number.isFinite(d)&&d>0&&d<=60)&&
+                            new Set(playlist.names).size===playlist.names.length&&playlist.names.every(name=>!!safeFile(job,name))){
+                            const mediaMs=durations.reduce((a,b)=>a+b,0)*1000;
+                            if(mediaMs<=durationSeconds*1000+4000)
+                                job.onObservation({mediaMs,elapsedMs:monotonic()-started});
+                        }
+                    }catch{/* Passive discovery never affects ordinary playback. */}
+                }
             }
         } catch {
             if (!job.closing) fail(job);
@@ -208,7 +225,7 @@ function createArchiveHls(dependencies = {}) {
         }
     }
 
-    function start({ owner, url, durationSeconds, skipSeconds = 0 }) {
+    function start({ owner, url, durationSeconds, skipSeconds = 0, onObservation = null }) {
         if (closing) throw failure(503, 'Replay is shutting down');
         if (owner == null || !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 86400 ||
             !Number.isFinite(skipSeconds) || skipSeconds < 0 || skipSeconds >= 60) {
@@ -224,6 +241,7 @@ function createArchiveHls(dependencies = {}) {
             id: crypto.randomUUID(), owner: String(owner),
             dir: fs.mkdtempSync(path.join(root, 'nodecast-archive-')),
             controller: new AbortController(), state: 'running',
+            onObservation: typeof onObservation==='function'?onObservation:null,
             created: now(), lastAccess: now(), lastProgress: now(), segments: 0
         };
         jobs.set(job.id, job);

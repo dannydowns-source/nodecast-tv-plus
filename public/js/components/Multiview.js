@@ -251,9 +251,16 @@
                     await this.startBurstSync(main,channel);
                     return;
                 }
-                this.pickerStatus.textContent = result?.reason === 'channel_pair_unavailable'
-                    ? prefix + 'This pair cannot be verified for BurstSync; main playback is unchanged.'
-                    : generic;
+                const found=result?.discovery;
+                const tiles=found?.mode==='passive'&&Array.isArray(found.channels)&&found.channels.length===2?found.channels:null;
+                if(result?.reason==='channel_pair_unavailable')
+                    this.pickerStatus.textContent=prefix+'This pair cannot be verified for BurstSync; main playback is unchanged.';
+                else if(tiles){
+                    const advertised=tiles.filter(t=>t.archive==='advertised').length;
+                    const observed=tiles.filter(t=>t.localReplay?.state==='observed').length;
+                    this.pickerStatus.textContent=prefix+'CapabilityIQ: '+advertised+'/2 channels advertise catch-up; '+
+                        observed+'/2 have completed local replay observations. Provider release and exact timestamps are unverified; main playback is unchanged.';
+                }else this.pickerStatus.textContent=generic;
             } catch {
                 if (current()) this.pickerStatus.textContent = generic;
             }

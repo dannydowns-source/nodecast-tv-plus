@@ -22,6 +22,7 @@ async function main() {
         stop: async (id, owner) => { assert.equal(id, 'opaque-id'); assert.equal(owner, 7); }
     };
     const source = { sourceId: 3, source: {}, channel: {} };
+    const observe=()=>{};const observationRequests=[];
     const deps = {
         express: { Router: () => router },
         'express-rate-limit': { rateLimit: () => () => {} },
@@ -30,7 +31,13 @@ async function main() {
         '../services/timeshiftService': { resolveChannel: async (id, itemId) => { assert.equal(id, '3'); assert.equal(itemId, '9'); return source; } },
         '../services/catalogueService': { getLiveChannel: () => visible },
         '../services/xtreamCatchup': { resolveXtreamArchive: async (resolved, input) => { assert.equal(resolved, source); assert.equal(input.format, 'ts'); return 'https://provider.example/secret'; } },
-        '../services/archiveHls': { archiveHls }
+        '../services/archiveHls': { archiveHls },
+        '../db': { sourceConnectionRevision:()=>4 },
+        '../db/sqlite': { getDb:()=>{} },
+        '../config/security': { jwtSecret:'s'.repeat(32) },
+        '../services/burstSyncApplicationBindings': {createBurstSyncApplicationBindings:()=>({
+            archiveObservation:async request=>{observationRequests.push(request);return observe;}
+        })}
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('../server/routes/archive.js'), 'utf8'), {
         require: name => { assert.ok(deps[name], name); return deps[name]; }, module: { exports: {} }
@@ -44,7 +51,7 @@ async function main() {
     async function invoke(method, route, params, body) {
         const fn = registered.find(entry => entry[0] === method && entry[1] === route)[2];
         const res = result();
-        await fn({ params, body, user: { id: 7 } }, res);
+        await fn({ params, body, user: { id: 7 }, authSession:{sid:'viewer-login',authEpoch:3} }, res);
         return res;
     }
     const input = { itemId: '9', startAt: 60500, endAt: 70500, url: 'http://169.254.169.254/' };
@@ -53,6 +60,12 @@ async function main() {
     assert.equal(calls[0].url, 'https://provider.example/secret', 'Never use a client-provided URL');
     assert.equal(calls[0].durationSeconds, 10);
     assert.equal(calls[0].skipSeconds, 0.5);
+    assert.equal(calls[0].onObservation,observe);
+    assert.equal(observationRequests.length,1);
+    assert.equal(observationRequests[0].owner,7);
+    assert.equal(observationRequests[0].sessionId,'viewer-login');
+    assert.equal(observationRequests[0].expectedRevision,4);
+    assert.equal(observationRequests[0].itemId,'9');
     assert.equal(start.body.playlistUrl, '/tv/api/archive/opaque-id/index.m3u8');
     assert.ok(!JSON.stringify(start.body).includes('secret'));
     const params = { id: 'opaque-id' };

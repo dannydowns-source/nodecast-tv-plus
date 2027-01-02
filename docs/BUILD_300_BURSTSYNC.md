@@ -652,3 +652,22 @@ admission response without a known session identifier remains fail-closed.
 The browser restores the original channel only when still in the same live
 view. These paths do not clear an uncertain crash marker or make an unknown
 provider eligible.
+
+### CapabilityIQ automatic passive discovery
+
+The authenticated pair preflight now reads archive flags and retention hints
+from the existing visible, current-revision Xtream catalogue. It reports
+advertised, inferred, disabled or unknown archive support without treating
+any flag or channel suffix as entitlement or replay proof. Ordinary user-
+initiated catch-up conversion can now contribute a measured local replay
+observation: successfully published, complete local segment duration divided
+by elapsed time. Samples are scoped using opaque viewer/session and channel
+revision keys, kept in bounded memory for 15 minutes, and never contain provider
+credentials or URLs. The observation path accepts nothing from browser input,
+does not start new provider requests, and cannot interrupt DVR or enable
+admission. Reported minimum conversion rate is not upstream download throughput
+or an independent wall-clock timestamp. Sequential active capability tests
+remain gated on a reviewed adapter, exact replay/time evidence and positive
+provider closure; unknown providers stay in ordinary single-channel playback.
+The Multiview picker automatically reports archive hints and locally observed
+replay counts without starting another connection.

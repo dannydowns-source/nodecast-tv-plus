@@ -36,10 +36,22 @@ router.post('/sources/:sourceId/start', limitStarts, async (req, res) => {
         try {
             url = await resolveXtreamArchive(resolved, { startAt, endAt, offsetMinutes, days, manualDays, format: 'ts' });
         } catch { return res.status(400).json({ error: 'Programme archive is unavailable or expired' }); }
+        let onObservation=null;
+        // Use existing authenticated catalogue/connection revision, never a
+        // provider URL or measurement supplied by the browser.
+        try{
+            const database=require('../db');
+            const {createBurstSyncApplicationBindings}=require('../services/burstSyncApplicationBindings');
+            const bindings=createBurstSyncApplicationBindings({database,getContentDb:require('../db/sqlite').getDb,
+                secret:require('../config/security').jwtSecret});
+            onObservation=await bindings.archiveObservation({owner:req.user.id,sessionId:req.authSession?.sid,
+                authEpoch:req.authSession?.authEpoch,sourceId:resolved.sourceId,itemId,
+                expectedRevision:database.sourceConnectionRevision(resolved.source)});
+        }catch{/* Discovery is optional and must not interrupt ordinary archive playback. */}
         if (res.destroyed) return;
         const session = archiveHls.start({
             owner: req.user.id, url, durationSeconds: (endAt - startAt) / 1000,
-            skipSeconds: resolved.source.type === 'm3u' ? 0 : (startAt % 60000) / 1000
+            skipSeconds: resolved.source.type === 'm3u' ? 0 : (startAt % 60000) / 1000, onObservation
         });
         const base = withBasePath('/api/archive/' + session.id, requestBasePath(req));
         res.status(201).json({ ...session, playlistUrl: base + '/index.m3u8', statusUrl: base + '/status', stopUrl: base + '/stop' });
