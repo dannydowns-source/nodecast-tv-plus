@@ -11,9 +11,14 @@ const router=express.Router();
 router.use(auth.requireAuth);
 const limit=rateLimit({windowMs:60000,limit:60,keyGenerator:req=>String(req.user.id),
     standardHeaders:'draft-7',legacyHeaders:false});
-router.get('/status',limit,(_req,res)=>res.set('Cache-Control','no-store').json({
-    supported:false,mode:'single',state:'unavailable',reason:'provider_verification_required'
-}));
+router.get('/status',limit,(req,res)=>{
+    const state=req.app?.locals?.burstSyncStatus?.().state;
+    const recovery=state==='recovery_required';
+    return res.set('Cache-Control','no-store').json({
+        supported:false,mode:'single',state:recovery?'recovery_required':'unavailable',
+        reason:recovery?'provider_recovery_required':'provider_verification_required'
+    });
+});
 // Read-only local-pair preflight: never open a provider connection, reserve
 // admission, or release the player's DVR. Existing same-origin auth applies.
 router.post('/preflight',limit,async(req,res)=>{

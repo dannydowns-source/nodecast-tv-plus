@@ -55,5 +55,79 @@ test('production discovery and local pair preflight are authenticated and never 
     revoked=true;assert.equal(await check({channels}),'viewer_identity_unconfirmed');
     const index=fs.readFileSync(path.join(root,'server/index.js'),'utf8');
     assert.ok(index.indexOf("app.use('/api', auth.requireSameOrigin)")<index.indexOf("app.use('/api/burstsync', require('./routes/burstSyncStatus'))"));
-    assert.doesNotMatch(index,/burstSyncLocal|BurstSyncAdmission/);
+    assert.ok(index.indexOf("app.use('/api', auth.requireSameOrigin)")<index.indexOf("app.use('/api/burstsync/local', burstSyncRuntime.router)"));
+    assert.ok(index.indexOf('await burstSyncRuntime.initialize()')<index.indexOf('await loadPlugins()'));
+    assert.ok(index.indexOf('await burstSyncRuntime.shutdown()')<index.indexOf("await require('./routes/recordings').shutdown()"));
+    assert.equal((await invoke(routes[0],{app:{locals:{burstSyncStatus:()=>({state:'recovery_required',sessionId:'never expose'})}}})).reason,'provider_recovery_required');
+});
+
+const {BurstSyncAdmission}=require('../server/services/burstSyncAdmission');
+const {ConnectionGuard}=require('../server/services/burstSyncCore');
+const {BurstSyncJournal}=require('../server/services/burstSyncJournal');
+const {RecordingCatalogue}=require('../server/services/recordingCatalogue');
+const fsp=require('node:fs/promises'),os=require('node:os');
+function runtimeFactory(){
+    const module={exports:{}};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../server/services/burstSyncRuntime.js'),'utf8'),{
+        module,require:name=>{
+            if(name==='node:path')return path;
+            if(name==='./burstSyncAdmission')return {BurstSyncAdmission};
+            if(name==='./burstSyncApplicationBindings')return {createBurstSyncApplicationBindings};
+            if(name==='./burstSyncStore')return {createTsProbe:()=>()=>assert.fail('unsupported provider must not probe')};
+            if(name==='../routes/burstSyncLocal')return {createBurstSyncLocalRouter:input=>input};
+            assert.fail('Unexpected runtime dependency '+name);
+        }
+    });
+    return module.exports.createBurstSyncRuntime;
+}
+function runtimeDeps(root,guard,{recording=null,providerFor}={}){
+    const source={id:1,type:'xtream',enabled:true,url:'https://fixture.invalid',username:'fixture',password:'synthetic',
+        catalogueBaseline:{connectionRevision:1}};
+    const database={dataDir:root,sources:{getById:async()=>source},users:{getById:async id=>({id})},
+        userSecurity:{isSessionCurrent:(_user,s)=>s.sid==='login'&&s.authEpoch===0},sourceConnectionRevision:()=>1};
+    return {database,getContentDb:()=>({prepare:()=>({all:(id,item)=>[{id:id+':'+item,item_id:item}]})}),
+        secret:'s'.repeat(32),guard,requireAuth:()=>{},recordings:{
+            burstSyncRecordingDependencies:()=>recording,
+            prepareBurstSyncHandoff:()=>assert.fail('unsupported provider must not interrupt DVR')
+        },...(providerFor?{trustedProviderFor:providerFor}:{})};
+}
+const request={owner:7,sessionId:'login',authEpoch:0,channels:[{sourceId:1,itemId:'1'},{sourceId:1,itemId:'2'}]};
+test('mounted runtime denies ordinary user claims before initialization and with no trusted adapter',async t=>{
+    const root=await fsp.mkdtemp(path.join(os.tmpdir(),'burstsync-runtime-'));
+    const guard=new ConnectionGuard(),factory=runtimeFactory();
+    const recording={catalogue:new RecordingCatalogue(path.join(root,'recordings')),ffmpeg:path.join(root,'ffmpeg'),ffprobe:path.join(root,'ffprobe'),withReservation:()=>assert.fail('unexpected recording')};
+    const deps=runtimeDeps(root,guard,{recording});
+    const runtime=factory(deps);
+    t.after(async()=>{await runtime.shutdown();await fsp.rm(root,{recursive:true,force:true});});
+    assert.equal(runtime.router.requireAuth,deps.requireAuth);
+    assert.equal(runtime.router.admission.media,runtime.router.media);
+    assert.equal((await runtime.router.admission.admit(request)).reason,'admission_unavailable');
+    await runtime.initialize();
+    const ordinary=guard.beginOrdinary();
+    const result=await runtime.router.admission.admit({...request,supported:true,globalExclusivityVerified:true});
+    assert.equal(result.reason,'provider_replay_unverified');
+    assert.equal(guard.ordinaryStatus().active,1);
+    assert.equal(await new BurstSyncJournal(path.join(root,'burstsync')).read(),null);
+    assert.equal(runtime.status().state,'unavailable');
+    await guard.finishOrdinary(ordinary,()=>true);
+});
+test('unmanaged binaries deny trusted provider hook and production startup retains crash recovery barrier',async t=>{
+    const root=await fsp.mkdtemp(path.join(os.tmpdir(),'burstsync-runtime-crash-'));
+    const guard=new ConnectionGuard(),factory=runtimeFactory();
+    const journal=new BurstSyncJournal(path.join(root,'burstsync'));
+    const runtime=factory(runtimeDeps(root,guard,{providerFor:()=>assert.fail('unmanaged binary provider hook cannot run')}));
+    t.after(async()=>{await runtime.shutdown();await fsp.rm(root,{recursive:true,force:true});});
+    await journal.create('a'.repeat(64));
+    const status=await runtime.initialize();
+    assert.equal(status.state,'recovery_required');
+    assert.equal(runtime.status().reason,'provider_recovery_required');
+    assert.throws(()=>guard.beginOrdinary(),{code:'connection_busy'});
+    assert.equal((await runtime.router.admission.admit(request)).reason,'provider_recovery_required');
+    assert.equal(await runtime.shutdown(),false);
+    assert.ok(await journal.read());
+    // A clean unmanaged instance has no capability hook either.
+    const clean=await fsp.mkdtemp(path.join(os.tmpdir(),'burstsync-runtime-clean-'));
+    const next=factory(runtimeDeps(clean,new ConnectionGuard(),{providerFor:()=>assert.fail('unmanaged hook called')}));
+    try{await next.initialize();assert.equal((await next.router.admission.admit(request)).reason,'provider_replay_unverified');}
+    finally{await next.shutdown();await fsp.rm(clean,{recursive:true,force:true});}
 });

@@ -561,3 +561,29 @@ application stop-plan wiring, but the local BurstSync HTTP admission route is
 still not mounted: a trusted provider adapter, global provider exclusivity,
 exact timestamped replay evidence and production browser lifecycle binding
 remain necessary. Provider compatibility is not asserted by these local tests.
+
+### Production server admission lifecycle
+
+The actual server now composes one application-owned admission manager from
+the existing database and verified JWT bindings, the managed media-binary
+gate, the shared recording reservation, and the authenticated DVR handoff.
+Its local playback router is mounted behind the application's startup,
+same-origin and authentication checks. Local manifests and segments are
+excluded from HTTP compression just like other playback paths.
+
+The manager initializes its durable marker before plugins, the network
+checkpoint and background synchronization. A prior or corrupt marker
+retains the exclusive media barrier and is reported as recovery required;
+initialization failure prevents startup rather than silently bypassing
+ownership. Shutdown closes admission before recording and timeshift teardown.
+The data root is the existing application-owned data directory, under
+`burstsync`; no existing settings or recordings are migrated.
+
+The production adapter registry remains intentionally empty. Client metadata,
+configuration flags and unmanaged media binaries cannot enable admission.
+The mounted `/api/burstsync/local/admit` endpoint therefore denies real
+provider requests without contacting the provider or interrupting ordinary
+DVR, including when the client claims support. The existing read-only
+preflight remains non-authorizing. Actual positive production enablement
+still requires a reviewed provider adapter, independently measured replay
+and closure evidence, and the browser handoff/return lifecycle.

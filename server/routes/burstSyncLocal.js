@@ -6,8 +6,8 @@ const {BurstSyncLocalMedia}=require('../services/burstSyncLocalMedia');
 const {BurstSyncAdmission}=require('../services/burstSyncAdmission');
 
 /**
- * Staged route factory, NOT mounted by server/index.js. The future application
- * must supply its existing requireAuth and global same-origin middleware,
+ * Authenticated route factory. The application supplies its existing
+ * requireAuth and global same-origin middleware,
  * trusted provider admission and a server-side capture runner. No client can
  * register a session, submit provider URLs, evidence, account IDs or recover
  * an unconfirmed upstream connection.

@@ -23,6 +23,7 @@ const packageVersion = require('../package.json').version;
 let applicationReady = false;
 let shuttingDown = false;
 let server;
+let burstSyncRuntime;
 
 // Trust proxy headers (X-Forwarded-Proto, X-Forwarded-For, etc.)
 // Required for correct protocol detection behind reverse proxies (nginx, Caddy, etc.)
@@ -40,7 +41,8 @@ const uncompressedMediaPaths = [
     '/api/transcode',
     '/api/recordings',
     '/api/timeshift',
-    '/api/archive'
+    '/api/archive',
+    '/api/burstsync/local'
 ];
 app.use(compression({
     threshold: 1024,
@@ -180,6 +182,11 @@ async function shutdown(signal) {
     startupReadiness.stop();
     releaseUpdateService.stop();
     syncService.stopSyncTimer();
+    // Stop exclusive playback before the shared recording and DVR services.
+    if(burstSyncRuntime){
+        const released=await burstSyncRuntime.shutdown().catch(()=>false);
+        if(!released)console.error('[BurstSync] Shutdown did not confirm provider release.');
+    }
     await require('./routes/recordings').shutdown().catch(error => {
         console.error('[Recordings] Shutdown failed:', error.message);
     });
@@ -263,9 +270,16 @@ app.use('/api/favorites', require('./routes/favorites'));
 app.use('/api/transcode', require('./routes/transcode'));
 app.use('/api/timeshift', require('./routes/timeshift'));
 app.use('/api/archive', require('./routes/archive'));
-// Read-only BurstSync discovery. Admission remains unmounted until release gates pass.
+// Authenticated local admission uses the same production recording/DVR
+// services, and is fail-closed with an empty trusted provider registry.
+const recordingRoutes=require('./routes/recordings');
+burstSyncRuntime=require('./services/burstSyncRuntime').createBurstSyncRuntime({
+    database,getContentDb,secret:securityConfig.jwtSecret,recordings:recordingRoutes,requireAuth:auth.requireAuth
+});
+app.locals.burstSyncStatus=()=>burstSyncRuntime.status();
+app.use('/api/burstsync/local', burstSyncRuntime.router);
 app.use('/api/burstsync', require('./routes/burstSyncStatus'));
-app.use('/api/recordings', require('./routes/recordings'));
+app.use('/api/recordings', recordingRoutes);
 app.use('/api/diagnostics', require('./routes/diagnostics'));
 app.use('/api/remux', require('./routes/remux'));
 app.use('/api/probe', require('./routes/probe'));
@@ -302,6 +316,14 @@ const listener = tlsCert
 server = listener.listen(PORT, process.env.NODECAST_BIND_HOST || undefined, async () => {
     console.log(`NodeCast TV Plus server running on  ${tlsCert ? 'https' : 'http'}://localhost:${PORT}`);
 
+    // Recover the durable admission marker before plugins, media tools,
+    // synchronization or authenticated application requests can open media.
+    try{await burstSyncRuntime.initialize();}
+    catch{
+        console.error('[BurstSync] Could not initialize exclusive provider ownership.');
+        process.exit(1);
+    }
+    if(shuttingDown)return;
     // Load plugins
     await loadPlugins().catch(err => {
         console.error('Plugin initialization failed:', err);
