@@ -671,3 +671,20 @@ remain gated on a reviewed adapter, exact replay/time evidence and positive
 provider closure; unknown providers stay in ordinary single-channel playback.
 The Multiview picker automatically reports archive hints and locally observed
 replay counts without starting another connection.
+
+### Real transport acceptance fixture
+
+The CI core gate now includes `scripts/burstsync-https-provider-test.js`.
+An isolated child trusts only an ephemeral test certificate in addition to
+its normal CA store, never disables TLS validation, and uses the production
+signed adapter and non-pooled replay transport. A loopback HTTPS server
+serves generated MPEG-TS from two channels, records the real socket close
+events, and signs fixture control-plane receipts. FFprobe validates actual
+local TS bytes. The admission manager measures both channels, performs the
+managed DVR lease handoff, fills both local playback buffers, serves local
+manifests and segments, starts dual playback, and releases the reservation
+before an ordinary lease can return. The fixture verifies peak upstream
+socket concurrency of one. Only the network destination pin and synthetic
+provider/time-authority control plane are fixture-specific. This is a
+controlled transport, media and scheduler integration test, not evidence
+that any subscribed IPTV service supports the signed protocol.
