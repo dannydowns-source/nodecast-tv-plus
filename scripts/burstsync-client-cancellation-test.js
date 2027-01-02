@@ -67,3 +67,59 @@ test('stop during start request never starts disposed local media',async()=>{
     start.resolve(response({state:'playing'}));await rejected;
     assert.equal(plays,0);assert.equal(client.started,false);assert.equal(ends.length,1);
 });
+
+test('managed DVR admission requires a release receipt and refuses a malformed positive',async()=>{
+    const calls=[];
+    const {client,ends}=fixture(async(url,opts)=>{
+        calls.push([url,JSON.parse(opts.body)]);
+        return response(url.endsWith('/admit')?{supported:true,sessionId}:{state:'stopped',canResumeSingle:true});
+    });
+    await assert.rejects(client.admit(channels,{requireDvrHandoff:true}),/receipt missing/);
+    assert.equal(calls[0][1].requireDvrHandoff,true);
+    assert.equal(calls.length,2);assert.ok(calls[1][0].endsWith('/stop'));
+    assert.equal(ends[0].dvrState,undefined);
+});
+test('denied handoff communicates unchanged DVR or verified return, but never infers release',async()=>{
+    for(const body of [
+        {supported:false,dvrState:'unchanged'},
+        {supported:false,dvrState:'released',canResumeSingle:true},
+        {supported:false,dvrState:'released',canResumeSingle:false}
+    ]){
+        const {client,ends}=fixture(async()=>response(body));
+        await client.admit(channels,{requireDvrHandoff:true});
+        const end=await client.stop();
+        assert.equal(end.dvrState,body.dvrState);
+        assert.equal(end.canResumeSingle,body.canResumeSingle===true);
+        assert.equal(ends.length,1);
+    }
+});
+test('actual player transition blocks ordinary play until unchanged or exact release receipt',async()=>{
+    const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+    const context={window:{},console};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/js/components/VideoPlayer.js'),'utf8'),context);
+    const Player=context.window.VideoPlayer;
+    const p=Object.create(Player.prototype),client={};
+    p.app={currentPage:'live'};p.currentChannel={id:1};p.sourceUrl='https://fixture.invalid/live';
+    let adopts=0,stops=0,plays=0;
+    p.timeshiftControls={client,ready:true,render(){},acceptServerRelease(c){assert.equal(c,client);adopts++;return true;}};
+    p.updateTranscodeStatus=()=>{};
+    p.stop=()=>{stops++;};
+    const first=p.beginBurstSyncTransition();assert.ok(first);
+    await assert.rejects(Player.prototype.play.call(p,p.currentChannel,p.sourceUrl,{throwOnError:true}),/unconfirmed/);
+    assert.equal(await p.finishBurstSyncTransition(first,{dvrState:'unchanged',canResumeSingle:false}),true);
+    assert.equal(adopts,0);assert.equal(stops,0);
+    const second=p.beginBurstSyncTransition();p.play=async()=>{plays++;};
+    assert.equal(await p.finishBurstSyncTransition(second,{dvrState:'released',canResumeSingle:false},{resume:true}),false);
+    assert.equal(p.burstSyncTransition,second);assert.equal(plays,0);assert.equal(adopts,1);assert.equal(stops,1);
+    assert.equal(await p.finishBurstSyncTransition(second,{dvrState:'released',canResumeSingle:true},{resume:true}),true);
+    assert.equal(p.burstSyncTransition,null);assert.equal(plays,1);assert.equal(adopts,1);
+});
+test('timeshift client forgets an explicitly released capture without sending another detach',()=>{
+    const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+    const context={window:{},clearInterval};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/js/components/TimeshiftClient.js'),'utf8'),context);
+    const c=new context.window.TimeshiftClient({fetch:()=>assert.fail('no second detach'),resolveUrl:u=>u});
+    c.capture={captureId:'capture'};
+    assert.equal(c.forgetReleasedCapture(),true);assert.equal(c.capture,null);
+    assert.equal(c.closed,true);assert.equal(c.forgetReleasedCapture(),false);
+});

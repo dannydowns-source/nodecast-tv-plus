@@ -9,7 +9,7 @@ function element(tag,className,text){
     if(text!==undefined)node.textContent=text;return node;
 }
 class BurstSyncPanel{
-    constructor({root,Hls,basePath,onEnd=()=>{}}){
+    constructor({root,Hls,basePath,onEnd=()=>{},onAdmission=()=>{}}){
         if(!root||typeof Client!=='function')throw new Error('Local control centre is unavailable');
         this.root=root;root.classList.add('burstsync-panel');
         this.status=element('div','burstsync-status','Select two channels');
@@ -51,18 +51,18 @@ class BurstSyncPanel{
         toolbar.append(this.layout,this.savePreset,this.applyPreset,this.stop);
         root.replaceChildren(this.status,this.metrics,this.grid,toolbar,this.notice);
         this.client=new Client({videos:this.tiles.map(t=>t.video),Hls,basePath,
-            onStatus:s=>this.render(s),onEnd:s=>{this.render(s);try{onEnd(s);}catch{}}});
+            onStatus:s=>this.render(s),onAdmission,onEnd:s=>{this.render(s);try{onEnd(s);}catch{}}});
         this.render({state:'idle',layout:'pip'});
     }
     #button(label,action){
         const button=element('button','',label);button.type='button';
         button.addEventListener('click',()=>Promise.resolve().then(action).catch(()=>{}));return button;
     }
-    open(channels){
+    open(channels,options){
         if(!Array.isArray(channels)||channels.length!==2)throw new Error('Select two channels');
         channels.forEach((c,i)=>{this.tiles[i].title.textContent=String(c.name||'Channel '+(i+1));});
         this.render({state:'prefill',layout:'pip'});
-        return this.client.admit(channels);
+        return this.client.admit(channels,options);
     }
     render(s){
         this.latest=s;

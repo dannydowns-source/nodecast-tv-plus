@@ -101,46 +101,66 @@ class BurstSyncAdmission {
         const pair=identifyResolvedPair(resolved,this.#secret);
         return pair.supported?{resolved,...pair}:null;
     }
-    admit({owner,sessionId,authEpoch=0,channels}={}){
+    async preflight({owner,sessionId,authEpoch=0,channels}={}){
+        const unavailable={...denied('provider_verification_required'),state:'unavailable'};
+        if(!this.#initialized||this.#closing||this.#blocked||this.#crash||this.#current||this.#pending)return unavailable;
+        try{
+            if(!createViewerPrincipal(this.#secret,owner,sessionId,authEpoch)||
+                await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return unavailable;
+            const pair=await this.#resolvePair(owner,channels);
+            if(!pair)return unavailable;
+            const provider=await this.#providerFor(pair);
+            if(!provider||['inspectAccount','stillAuthorized','resolveReplay','verifyProviderRelease',
+                'verifyAbsoluteTime','authorizeHandoff','verifyHandoffRelease'].some(k=>typeof provider[k]!=='function')||
+                !this.#prepareHandoff||this.#closing||this.#current||this.#pending)return unavailable;
+            // Merely identifies an available reviewed adapter. No provider
+            // media, capability proof, or DVR release is authorized here.
+            return {...unavailable,canAttempt:true};
+        }catch{return unavailable;}
+    }
+    admit({owner,sessionId,authEpoch=0,channels,requireDvrHandoff=false}={}){
         if(!this.#initialized||this.#closing)return Promise.resolve(denied('admission_unavailable'));
         if(this.#blocked||this.#crash)return Promise.resolve(denied('provider_recovery_required'));
         if(this.#pending||this.#current)return Promise.resolve(denied('connection_busy'));
         const principal=createViewerPrincipal(this.#secret,owner,sessionId,authEpoch);
         if(!principal)return Promise.resolve(denied('viewer_identity_unconfirmed'));
         const selected=Array.isArray(channels)?channels.map(c=>({sourceId:c?.sourceId,itemId:c?.itemId})):null;
-        const pending=this.#admit({owner,sessionId,authEpoch,principal,channels:selected});
+        const pending=this.#admit({owner,sessionId,authEpoch,principal,channels:selected,requireDvrHandoff:requireDvrHandoff===true});
         this.#pending=pending;
         pending.finally(()=>{if(this.#pending===pending)this.#pending=null;}).catch(()=>{});
         return pending;
     }
-    async #admit({owner,sessionId,authEpoch,principal,channels}){
-        let c,handoff=null;
+    async #admit({owner,sessionId,authEpoch,principal,channels,requireDvrHandoff}){
+        let c,handoff=null,dvrReleased=false;
+        const before=reason=>({...denied(reason),...(requireDvrHandoff?{dvrState:'unchanged'}:{})});
+        const after=(reason,canResumeSingle=false)=>({...denied(reason),
+            ...(dvrReleased?{dvrState:'released',canResumeSingle}: {})});
         try{
-            if(await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return denied('viewer_identity_unconfirmed');
+            if(await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)return before('viewer_identity_unconfirmed');
             const pair=await this.#resolvePair(owner,channels);
-            if(!pair||this.#closing)return denied('account_identity_unconfirmed');
+            if(!pair||this.#closing)return before('account_identity_unconfirmed');
             // Trusted server registry only; returning null makes no provider request.
             const provider=await this.#providerFor(pair);
             if(!provider||['inspectAccount','stillAuthorized','resolveReplay','verifyProviderRelease','verifyAbsoluteTime']
-                .some(k=>typeof provider[k]!=='function'))return denied('provider_replay_unverified');
-            if(this.#closing)return denied('admission_unavailable');
+                .some(k=>typeof provider[k]!=='function'))return before('provider_replay_unverified');
+            if(this.#closing)return before('admission_unavailable');
             let token;
-            try{token=this.#guard.beginAdmission(pair.accountKey);}
-            catch{
+            if(!requireDvrHandoff)try{token=this.#guard.beginAdmission(pair.accountKey);}catch{}
+            if(!token){
                 // Only an explicitly trusted application DVR owner can offer
                 // a stop plan. The provider must separately approve exact
                 // replay and exclusivity before interrupting ordinary viewing.
                 if(!this.#prepareHandoff||typeof provider.authorizeHandoff!=='function'||
-                    typeof provider.verifyHandoffRelease!=='function')return denied('connection_busy');
+                    typeof provider.verifyHandoffRelease!=='function')return before('connection_busy');
                 if(await provider.authorizeHandoff({accountKey:pair.accountKey,channelKeys:pair.channelKeys})!==true||
                     this.#closing||await this.#viewerCurrent({owner,sessionId,authEpoch})!==true)
-                    return denied('connection_busy');
+                    return before('connection_busy');
                 handoff=await this.#prepareHandoff({owner,sessionId,authEpoch,principal,pair});
                 if(!handoff||typeof handoff.release!=='function'||!Array.isArray(handoff.ordinaryTokens)||
                     this.#closing||(handoff.validate&&handoff.validate()!==true))
-                    return denied('connection_busy');
+                    return before('connection_busy');
                 try{token=this.#guard.beginHandoff(pair.accountKey,handoff.ordinaryTokens);}
-                catch{return denied('connection_busy');}
+                catch{return before('connection_busy');}
             }
             c={accountKey:pair.accountKey,token,principal,record:null,measurement:null,store:null,
                 collector:null,session:null,playback:null,id:null,cleanup:null,handoffPending:false,verifyHandoff:null};
@@ -158,9 +178,10 @@ class BurstSyncAdmission {
                 // if the local process disappears or the viewer disconnects.
                 c.handoffPending=true;
                 c.verifyHandoff=()=>this.#verifyHandoff(c,provider);
-                if(!await stillAuthorized({accountKey:pair.accountKey,channelKeys:pair.channelKeys})||
-                    await handoff.release(token)!==true||!await c.verifyHandoff())
+                if(!await stillAuthorized({accountKey:pair.accountKey,channelKeys:pair.channelKeys}))
                     return denied('provider_recovery_required');
+                dvrReleased=await handoff.release(token)===true;
+                if(!dvrReleased||!await c.verifyHandoff())return after('provider_recovery_required');
             }
             const makeAdapter=store=>createReplayAdapter({store,stillAuthorized,
                 resolveReplay:req=>provider.resolveReplay(req),
@@ -176,8 +197,8 @@ class BurstSyncAdmission {
                 inspectAccount:async request=>await stillAuthorized(request)?provider.inspectAccount(request):null});
             const result=await c.collector.collect({accountKey:pair.accountKey,channelKeys:pair.channelKeys});
             if(!result.supported){
-                if(this.#guard.status(pair.accountKey).reserved)return denied('provider_recovery_required');
-                await this.#cleanup(c);return denied(result.reason);
+                if(this.#guard.status(pair.accountKey).reserved)return after('provider_recovery_required');
+                await this.#cleanup(c);return after(result.reason,true);
             }
             // Fixed HLS target duration comes from actual measured segment
             // boundaries, not a provider flag or user-selected number.
@@ -187,10 +208,10 @@ class BurstSyncAdmission {
                     targetDurationSeconds=Math.max(targetDurationSeconds,Math.ceil((segment.endMs-segment.startMs)/1000));
             }
             await c.measurement.close();c.measurement=null;
-            if(this.#closing){await this.#cleanup(c);return denied('admission_unavailable');}
+            if(this.#closing){await this.#cleanup(c);return after('admission_unavailable',true);}
             const now=this.#clock(),initialPlayheadMs=Math.min(...result.evidence.observations.map(o=>o.startMs));
             if(!validTime(now)||initialPlayheadMs<now-result.retentionMs){
-                await this.#cleanup(c);return denied('measurement_expired');
+                await this.#cleanup(c);return after('measurement_expired',true);
             }
             c.store=await BurstSyncStore.create(storeConfig);
             c.session=new BurstSyncSession({guard:this.#guard,admissionToken:token,adapter:makeAdapter(c.store),
@@ -219,7 +240,7 @@ class BurstSyncAdmission {
                 });
             }:null;
             c.id=this.#media.register(principal,c.playback,{runner,leaseMs:this.#leaseMs,record,onTerminal:()=>this.#cleanup(c)});
-            return {supported:true,mode:'delayed-dual',sessionId:c.id};
+            return {supported:true,mode:'delayed-dual',sessionId:c.id,...(dvrReleased?{dvrState:'released'}:{})};
         }catch{
             if(c){
                 if(c.playback)await c.playback.stop().catch(()=>{});
@@ -236,7 +257,7 @@ class BurstSyncAdmission {
                     await this.#cleanup(c).catch(()=>{});
                 }
             }
-            return denied(this.#blocked||c&&this.#current?'provider_recovery_required':'admission_failed');
+            return after(this.#blocked||c&&this.#current?'provider_recovery_required':'admission_failed',!!c&&!this.#current&&!this.#blocked);
         }finally{
             // Release the recording reservation on success, denial, or error.
             // No writer can join between scope validation and child closure.

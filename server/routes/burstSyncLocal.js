@@ -42,7 +42,7 @@ function createBurstSyncLocalRouter({media,requireAuth,principal=req=>req.user?.
     };
     if(admission){
         const admissionLimit=rateLimit({windowMs:60000,limit:4,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-7',legacyHeaders:false});
-        router.post('/admit',admissionLimit,controls(req=>admission.admit({owner:req.user.id,sessionId:req.authSession.sid,authEpoch:req.authSession.authEpoch,channels:req.body?.channels})));
+        router.post('/admit',admissionLimit,controls(req=>admission.admit({owner:req.user.id,sessionId:req.authSession.sid,authEpoch:req.authSession.authEpoch,channels:req.body?.channels,requireDvrHandoff:req.body?.requireDvrHandoff===true})));
         router.post('/:id/save-preset',limit,controls(req=>admission.savePreset(req.user.id,req.burstSyncPrincipal,req.params.id)));
         router.post('/:id/apply-preset',limit,controls(req=>admission.applyPreset(req.user.id,req.burstSyncPrincipal,req.params.id)));
         router.post('/:id/record-clip',admissionLimit,controls(req=>media.record(req.burstSyncPrincipal,req.params.id,req.body?.tile,req.body?.durationMs)));

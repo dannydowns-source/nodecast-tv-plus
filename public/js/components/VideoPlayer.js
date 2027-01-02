@@ -53,7 +53,7 @@ class VideoPlayer {
             this.finishBrowserPlayback('page_closed');
             this.releasePlaybackLease();
             void this.stopArchiveSession();
-            this.timeshiftControls?.stop();
+            if(!this.burstSyncTransition)this.timeshiftControls?.stop();
         });
 
         // Settings - start with defaults, load from server async
@@ -309,7 +309,7 @@ class VideoPlayer {
     async startAutomaticDvr(channel, streamUrl, info, profile, playId, playbackOptions) {
         let retrying = false;
         const onFailure = () => {
-            if (retrying || this._playId !== playId || !this.timeshiftControls?.client) return;
+            if (retrying || this.burstSyncTransition || this._playId !== playId || !this.timeshiftControls?.client) return;
             retrying = true;
             // The next play waits for a confirmed release; never re-enter DVR
             // automatically on this fallback or probe the same source again.
@@ -1316,6 +1316,39 @@ class VideoPlayer {
         }
     }
 
+    beginBurstSyncTransition() {
+        const client=this.timeshiftControls?.client;
+        if(this.burstSyncTransition||!client||!this.timeshiftControls.ready||
+            !this.currentChannel||!this.sourceUrl)return null;
+        const transition={client,channel:this.currentChannel,streamUrl:this.sourceUrl,released:false};
+        this.burstSyncTransition=transition;this.timeshiftControls.render();
+        return transition;
+    }
+
+    acceptBurstSyncHandoff(transition) {
+        if(this.burstSyncTransition!==transition)return false;
+        if(transition.released)return true;
+        if(!this.timeshiftControls.acceptServerRelease(transition.client))return false;
+        transition.released=true;
+        // No second provider detach, and no automatic fallback while the
+        // server holds exclusive BurstSync ownership.
+        this.stop({burstSyncInternal:true});
+        return true;
+    }
+
+    async finishBurstSyncTransition(transition,result,{resume=false}={}) {
+        if(this.burstSyncTransition!==transition)return false;
+        if(result?.dvrState==='unchanged'&&!transition.released){
+            this.burstSyncTransition=null;this.timeshiftControls.render();return true;
+        }
+        if(result?.dvrState!=='released'||!this.acceptBurstSyncHandoff(transition)||
+            result.canResumeSingle!==true)return false;
+        this.burstSyncTransition=null;this.timeshiftControls.render();
+        if(resume&&this.app.currentPage==='live'&&this.currentChannel===transition.channel)
+            await this.play(transition.channel,transition.streamUrl,{timeshift:true}).catch(()=>{});
+        return true;
+    }
+
     async play(channel, streamUrl, {
         preserveQuality = false,
         skipProbe = false,
@@ -1329,6 +1362,11 @@ class VideoPlayer {
         variantFallback = false,
         hevcDirectAttempted = false
     } = {}) {
+        if(this.burstSyncTransition){
+            this.updateTranscodeStatus('error','Waiting for confirmed BurstSync connection release');
+            if(throwOnError)throw new Error('BurstSync connection release is unconfirmed');
+            return;
+        }
         if (!variantFallback) {
             this.variantFallbackKey = null;
             this.variantAttempted = new Set();
@@ -2317,7 +2355,8 @@ class VideoPlayer {
         }
     }
 
-    stop({ keepPlaybackRequest = false, skipSessionCleanup = false } = {}) {
+    stop({ keepPlaybackRequest = false, skipSessionCleanup = false, burstSyncInternal=false } = {}) {
+        if(this.burstSyncTransition&&!burstSyncInternal){this.app?.multiview?.close();return;}
         this.timeshiftControls?.stop();
         this.audioRecovery?.dispose();
         this.audioRecovery = null;

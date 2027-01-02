@@ -14,7 +14,7 @@ const request={owner:7,sessionId:'authorized-viewer-session',channels};
 const principal=createViewerPrincipal(SECRET,request.owner,request.sessionId);
 const proof=(r,active)=>({accountKey:r.accountKey,operationId:r.operationId,objectId:r.objectId,
     released:active===0,activeConnections:active,checkedAtMs:Date.now()});
-async function fixture(t,{unsupported=false,release=true,handoff=false,handoffApproved=true,handoffProof=true,drain=true,proofOverride={}}={}){
+async function fixture(t,{unsupported=false,release=true,handoff=false,handoffApproved=true,handoffProof=true,drain=true,timestamped=true,proofOverride={}}={}){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'burstsync-admission-'));
     const guard=new ConnectionGuard();
     const journal=new BurstSyncJournal(root);
@@ -40,7 +40,7 @@ async function fixture(t,{unsupported=false,release=true,handoff=false,handoffAp
                     activeConnections:handoffAllowed?0:1,checkedAtMs:START+elapsed,...proofOverride})}:{}),
             inspectAccount:()=>({accountKey:pair.accountKey,channelKeys:pair.channelKeys,authorized:true,
                 replayAuthorized:true,globalExclusivityVerified:true,accountLimit:1,externalConnections:0,
-                existingInputClosed:true,timestamped:true,exactRange:true,independentRanges:true,
+                existingInputClosed:true,timestamped,exactRange:true,independentRanges:true,
                 retentionMs:7200000,availableDelayMs:4000,sampleStartMs:START-60000}),
             resolveReplay:r=>'https://fixture.example/'+r.channelKey+'/'+r.startMs+'/'+r.endMs+'/index.m3u8',
             resolveTarget:url=>({url}),
@@ -307,4 +307,36 @@ test('managed DVR plan detects ownership changes and releases writer without int
     assert.throws(()=>f.guard.beginHandoff(A,plan.ordinaryTokens),{code:'connection_busy'});
     plan.dispose();assert.equal(f.held(),false);assert.equal(f.stops(),0);
     assert.ok(f.guard.beginOrdinary());
+});
+
+test('browser handoff preflight offers an attempt without provider requests or DVR interruption',async t=>{
+    const f=await fixture(t,{handoff:true});
+    assert.equal((await f.manager.preflight(request)).canAttempt,true);
+    assert.equal((await f.manager.preflight(request)).supported,false);
+    assert.equal(f.stops(),0);assert.equal(f.requests(),0);assert.equal(await f.journal.read(),null);
+    assert.equal((await f.manager.preflight({...request,sessionId:''})).canAttempt,undefined);
+    const unavailable=await fixture(t,{unsupported:true});
+    assert.equal((await unavailable.manager.preflight(request)).canAttempt,undefined);
+});
+test('explicit browser handoff never silently starts without an ordinary DVR lease',async t=>{
+    const f=await fixture(t);
+    const denied=await f.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(denied.supported,false);assert.equal(denied.dvrState,'unchanged');
+    assert.equal(f.requests(),0);assert.equal(await f.journal.read(),null);
+});
+test('explicit DVR handoff returns release receipt only after verified transfer',async t=>{
+    const f=await fixture(t,{handoff:true});
+    const result=await f.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(result.supported,true);assert.equal(result.dvrState,'released');assert.equal(f.peak(),1);
+    assert.equal((await f.manager.media.stop(principal,result.sessionId)).canResumeSingle,true);
+});
+test('denied after safe DVR release allows single resume; uncertain closure does not',async t=>{
+    const f=await fixture(t,{handoff:true,timestamped:false});
+    const denied=await f.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(denied.supported,false);assert.equal(denied.dvrState,'released');
+    assert.equal(denied.canResumeSingle,true);assert.equal(await f.journal.read(),null);
+    const g=await fixture(t,{handoff:true,handoffProof:false});
+    const uncertain=await g.manager.admit({...request,requireDvrHandoff:true});
+    assert.equal(uncertain.canResumeSingle,false);
+    assert.throws(()=>g.guard.beginOrdinary(),{code:'connection_busy'});
 });

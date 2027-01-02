@@ -30,6 +30,12 @@ router.post('/preflight',limit,async(req,res)=>{
         });
         const result=await bindings.preflight({owner:req.user.id,sessionId:req.authSession?.sid,
             authEpoch:req.authSession?.authEpoch,channels:req.body?.channels});
+        const preview=req.app?.locals?.burstSyncPreflight;
+        if(result.reason==='provider_verification_required'&&typeof preview==='function'){
+            const candidate=await preview({owner:req.user.id,sessionId:req.authSession?.sid,
+                authEpoch:req.authSession?.authEpoch,channels:req.body?.channels});
+            if(candidate?.canAttempt===true)return res.json({...result,canAttempt:true});
+        }
         return res.json(result);
     }catch{return res.status(503).json({supported:false,mode:'single',state:'unavailable',reason:'preflight_unavailable'});}
 });

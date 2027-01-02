@@ -103,6 +103,7 @@ test('mounted runtime denies ordinary user claims before initialization and with
     assert.equal(runtime.router.admission.media,runtime.router.media);
     assert.equal((await runtime.router.admission.admit(request)).reason,'admission_unavailable');
     await runtime.initialize();
+    assert.equal((await runtime.preflight(request)).canAttempt,undefined);
     const ordinary=guard.beginOrdinary();
     const result=await runtime.router.admission.admit({...request,supported:true,globalExclusivityVerified:true});
     assert.equal(result.reason,'provider_replay_unverified');

@@ -277,6 +277,7 @@ burstSyncRuntime=require('./services/burstSyncRuntime').createBurstSyncRuntime({
     database,getContentDb,secret:securityConfig.jwtSecret,recordings:recordingRoutes,requireAuth:auth.requireAuth
 });
 app.locals.burstSyncStatus=()=>burstSyncRuntime.status();
+app.locals.burstSyncPreflight=request=>burstSyncRuntime.preflight(request);
 app.use('/api/burstsync/local', burstSyncRuntime.router);
 app.use('/api/burstsync', require('./routes/burstSyncStatus'));
 app.use('/api/recordings', recordingRoutes);

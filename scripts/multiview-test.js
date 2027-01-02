@@ -203,9 +203,41 @@ async function run() {
     await secondButton.onclick();
     assert.equal(resolutions,0);
     assert.equal(picker.app.player.timeshiftControls.client,dvr);
+    // Only an explicit attempt offer opens the managed DVR panel. It still
+    // waits for the real admission receipt before hiding the ordinary player.
+    const transition={};
+    let attempted=0,accepted=0,finished=0,callbacks;
+    picker.primaryContainer=new Element('div');picker.primaryContainer.style={display:''};
+    picker.section=new Element('section');
+    picker.app.player.beginBurstSyncTransition=()=>transition;
+    picker.app.player.acceptBurstSyncHandoff=value=>{assert.equal(value,transition);accepted++;return true;};
+    picker.app.player.finishBurstSyncTransition=async(value,result,options)=>{
+        assert.equal(value,transition);assert.equal(result.canResumeSingle,true);assert.equal(options.resume,true);finished++;return true;
+    };
+    global.NodeCastUrl={resolve:url=>url};
+    global.window={Hls:global.Hls,BurstSyncPanel:class{
+        constructor(options){callbacks=options;}
+        async open(pair,options){
+            attempted++;assert.equal(options.requireDvrHandoff,true);assert.equal(pair[1].itemId,'2');
+            assert.equal(picker.primaryContainer.style.display,'');
+            callbacks.onAdmission({supported:true,dvrState:'released'});
+            return {supported:true,dvrState:'released'};
+        }
+        async dispose(){callbacks.onEnd({dvrState:'released',canResumeSingle:true});}
+    }};
+    preflight=async()=>({supported:false,canAttempt:true});
+    await secondButton.onclick();
+    assert.equal(attempted,1);assert.equal(accepted,1);assert.equal(picker.primaryContainer.style.display,'none');
+    callbacks.onEnd({dvrState:'released',canResumeSingle:true});
+    await Promise.resolve();await Promise.resolve();
+    assert.equal(finished,1);assert.equal(picker.primaryContainer.style.display,'');
+    assert.equal(picker.burstSyncOperation,null);
+    delete global.window;delete global.NodeCastUrl;
+    picker.openPicker();await searchPending;
+    const nextButton=picker.results.children[1];
     // Ignore a result if the dialog was closed during the request.
     const latePreflight=deferred();preflight=()=>latePreflight.promise;
-    const click=secondButton.onclick();picker.dialog.close();
+    const click=nextButton.onclick();picker.dialog.close();
     picker.pickerStatus.textContent='Closed';
     latePreflight.resolve({supported:false,reason:'channel_pair_unavailable'});await click;
     assert.equal(picker.pickerStatus.textContent,'Closed');
@@ -283,7 +315,7 @@ async function run() {
     for (const id of ['multiview-open', 'multiview-picker', 'multiview-add', 'multiview-main-audio', 'multiview-close', 'multiview-source', 'multiview-limit']) {
         assert.equal((html.match(new RegExp('id="' + id + '"', 'g')) || []).length, 1);
     }
-    assert.match(html, /Multiview\.js\?v=3/, 'Updated player code is cache-busted.');
+    assert.match(html, /Multiview\.js\?v=4/, 'Updated player code is cache-busted.');
     assert.match(html, /id="btn-pip"/, 'Existing native PiP stays available.');
     console.log('Multiview DVR picker, dual/quad admission, duplicate/limit protection, cancellation, cleanup, independent HLS/audio/fullscreen and existing PiP tests passed.');
 }

@@ -9,11 +9,11 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 class BurstSyncClient {
     constructor({videos,Hls,basePath='/api/burstsync/local',origin=globalThis.location?.origin,
-        fetcher=globalThis.fetch?.bind(globalThis),onStatus=()=>{},onEnd=()=>{}}={}){
+        fetcher=globalThis.fetch?.bind(globalThis),onStatus=()=>{},onEnd=()=>{},onAdmission=()=>{}}={}){
         const url=new URL(basePath,origin);
         if(url.origin!==origin||url.search||url.hash||!/\/api\/burstsync\/local\/?$/.test(url.pathname)||
             typeof fetcher!=='function'||typeof Browser!=='function')throw new Error('Invalid local BurstSync interface');
-        this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;
+        this.base=url.href.replace(/\/$/,'');this.fetcher=fetcher;this.onStatus=onStatus;this.onEnd=onEnd;this.onAdmission=onAdmission;this.dvrState=null;
         this.player=new Browser({videos,Hls,origin,onFailure:reason=>{void this.stop(reason);}});
         this.id=null;this.started=false;this.stopping=false;this.timer=null;this.queue=Promise.resolve();
         this.stopPromise=null;this.admissionRequest=null;this.lastGood=0;this.used=false;
@@ -33,18 +33,26 @@ class BurstSyncClient {
         if(!this.player.apply({tiles:status.tiles.map(t=>({tile:t.tile,muted:t.muted,rate:1}))}))
             throw new Error('Local presentation failed');
     }
-    async admit(channels){
+    async admit(channels,{requireDvrHandoff=false}={}){
         if(this.used||this.stopping)throw new Error('Local client already used');
         this.used=true;
         // Only catalogue selections, never a provider URL, proof or account.
         if(!Array.isArray(channels)||channels.length!==2)throw new Error('Select two channels');
         // Retain the raw admission request (not the subsequent attach work).
         // Cancellation must wait for a possible late server-owned session ID.
-        this.admissionRequest=this.request('/admit',{channels:channels.map(c=>({sourceId:c.sourceId,itemId:c.itemId}))});
+        this.admissionRequest=this.request('/admit',{channels:channels.map(c=>({sourceId:c.sourceId,itemId:c.itemId})),
+            ...(requireDvrHandoff?{requireDvrHandoff:true}:{})});
         const result=await this.admissionRequest;
         if(this.stopping)throw new Error('Local client stopped');
         if(result.supported!==true){this.#report(result);return result;}
-        await this.#attach(result.sessionId);
+        this.dvrState=result.dvrState==='released'?'released':null;
+        // A managed-DVR attempt may not attach local media unless the server
+        // confirms the exact DVR was released. Stop even a malformed positive.
+        try{
+            if(requireDvrHandoff&&!this.dvrState)throw new Error('DVR handoff receipt missing');
+            await this.onAdmission(result);
+            await this.#attach(result.sessionId);
+        }catch(error){await this.stop('local_start_failed');throw error;}
         return result;
     }
     async attachExisting(id){
@@ -147,15 +155,19 @@ class BurstSyncClient {
         this.stopPromise=Promise.resolve().then(async()=>{
             let result={state:'closing',canResumeSingle:false,reason};
             try{this.onStatus(result);}catch{}
-            let id=this.id;
-            if(!id&&pendingAdmission)try{
+            let id=this.id,dvrState=this.dvrState;
+            if(pendingAdmission)try{
                 const admitted=await pendingAdmission;
-                if(admitted?.supported===true&&uuid(admitted.sessionId))id=admitted.sessionId;
+                if(admitted?.dvrState==='released'||admitted?.dvrState==='unchanged')dvrState=admitted.dvrState;
+                if(!id&&admitted?.supported===true&&uuid(admitted.sessionId))id=admitted.sessionId;
+                if(admitted?.supported===false&&dvrState==='released'&&admitted.canResumeSingle===true)
+                    result={state:'stopped',canResumeSingle:true,reason};
             }catch{}
             if(id)try{
                 const stopped=await this.request('/'+id+'/stop',{});
                 result={state:stopped.state,canResumeSingle:stopped.canResumeSingle===true,reason};
             }catch{}
+            if(dvrState)result.dvrState=dvrState;
             // No automatic normal-live fallback, even on a failed HTTP request.
             // The caller may resume only on explicit positive release receipt.
             try{this.onEnd(result);}catch{}

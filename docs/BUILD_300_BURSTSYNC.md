@@ -587,3 +587,22 @@ DVR, including when the client claims support. The existing read-only
 preflight remains non-authorizing. Actual positive production enablement
 still requires a reviewed provider adapter, independently measured replay
 and closure evidence, and the browser handoff/return lifecycle.
+
+### Browser admission and DVR return
+
+The browser's managed-DVR multiview flow now distinguishes a non-authorizing
+attempt offer from actual admission. A reviewed server adapter is necessary
+even for the offer; the default registry provides none. The ordinary DVR
+remains active while preflight and admission run. The player locks ordinary
+playback and suppresses automatic fallback during transfer, and only forgets
+its old local capture after the server's explicit DVR-release receipt.
+The local dual player is attached only after successful admission with that
+receipt. An explicit DVR handoff request cannot silently become an ordinary
+admission.
+
+Stop, cancellation and denied admission distinguish an unchanged DVR from a
+released DVR and an uncertain release. Automatic single-channel playback
+returns only after an explicit safe-resume receipt and only in the same live
+view. A lost or uncertain result remains fail-closed. Tests use synthetic
+providers and browser fixtures; they do not establish real-provider support
+or physical Windows/Android acceptance.

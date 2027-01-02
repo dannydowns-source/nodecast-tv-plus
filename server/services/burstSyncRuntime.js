@@ -32,6 +32,7 @@ function createBurstSyncRuntime({database,getContentDb,secret,recordings,require
             if(!initialization)initialization=admission.initialize();
             return initialization;
         },
+        preflight:request=>admission.preflight(request),
         status(){
             // Only coarse recovery/readiness state, never session IDs,
             // provider identity, URLs or journal receipts.

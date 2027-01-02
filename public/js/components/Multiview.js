@@ -189,7 +189,7 @@
                     e.stopPropagation();
                 });
             }
-            this.main.addEventListener('emptied', () => this.close());
+            this.main.addEventListener('emptied', () => {if(!this.burstSyncOperation)this.close();});
             this.main.addEventListener('enterpictureinpicture', () => this.close());
             this.main.addEventListener('volumechange', () => {
                 // The main mute button can reclaim audio; never mix two streams.
@@ -223,7 +223,7 @@
 
         canSelect(channel) {
             const main = this.activePrimary();
-            return !!main && key(channel) !== key(main) && !this.session.tiles.has(key(channel));
+            return !this.burstSyncOperation && !!main && key(channel) !== key(main) && !this.session.tiles.has(key(channel));
         }
 
         async checkBurstSyncPair(channel, button) {
@@ -244,8 +244,13 @@
                 }));
                 const result = await API.burstSync.preflight(pair);
                 if (!current()) return;
-                // No preflight result can authorize a new upstream connection
-                // or release DVR. A future trusted admission flow is separate.
+                // A reviewed adapter may offer an attempt, never a proof.
+                // The authenticated admission endpoint alone can release DVR.
+                if(result?.canAttempt===true&&!this.primary()&&!this.session.tiles.size&&
+                    typeof window.BurstSyncPanel==='function'){
+                    await this.startBurstSync(main,channel);
+                    return;
+                }
                 this.pickerStatus.textContent = result?.reason === 'channel_pair_unavailable'
                     ? prefix + 'This pair cannot be verified for BurstSync; main playback is unchanged.'
                     : generic;
@@ -254,7 +259,53 @@
             }
         }
 
+        async startBurstSync(main,secondary) {
+            if(this.burstSyncOperation||this.activePrimary()!==main||this.primary())return;
+            const player=this.app.player;
+            const transition=player.beginBurstSyncTransition?.();
+            if(!transition)return;
+            const root=document.createElement('div');
+            const operation={root,transition,panel:null,resume:true,ended:false,previousDisplay:this.primaryContainer.style.display};
+            this.burstSyncOperation=operation;
+            const finish=async result=>{
+                if(this.burstSyncOperation!==operation||operation.ended)return;
+                operation.ended=true;
+                let released=false;
+                if(result?.dvrState==='released'&&result.canResumeSingle===true)
+                    this.primaryContainer.style.display=operation.previousDisplay;
+                try{released=await player.finishBurstSyncTransition(transition,result,{resume:operation.resume});}
+                catch{}
+                if(released){
+                    this.primaryContainer.style.display=operation.previousDisplay;
+                    root.remove();this.burstSyncOperation=null;
+                    this.status.textContent=result.dvrState==='unchanged'?'BurstSync unavailable; live DVR is unchanged.':'';
+                }else{
+                    this.status.textContent='BurstSync connection release is unconfirmed. Ordinary playback remains blocked.';
+                }
+            };
+            try{
+                operation.panel=new window.BurstSyncPanel({root,Hls:window.Hls,
+                    basePath:NodeCastUrl.resolve('/api/burstsync/local'),
+                    onAdmission:result=>{
+                        if(result.dvrState!=='released'||!player.acceptBurstSyncHandoff(transition))
+                            throw new Error('Managed DVR handoff not confirmed');
+                        this.primaryContainer.style.display='none';
+                    },onEnd:result=>{void finish(result);}
+                });
+                this.section.append(root);
+                if(this.dialog.open)this.dialog.close();
+                const result=await operation.panel.open([main,secondary].map(c=>({
+                    sourceId:Number(c.sourceId),itemId:String(c.streamId??c.id),name:c.name
+                })),{requireDvrHandoff:true});
+                if(result?.supported!==true)await operation.panel.dispose();
+            }catch{
+                if(operation.panel)await operation.panel.dispose();
+                else await finish({dvrState:'unchanged',canResumeSingle:false});
+            }
+        }
+
         openPicker() {
+            if(this.burstSyncOperation)return;
             this.status.textContent = '';
             const main = this.activePrimary();
             if (!main) { this.status.textContent = 'Start live TV before opening multiview.'; return; }
@@ -456,6 +507,10 @@
         }
 
         close() {
+            if(this.burstSyncOperation){
+                this.burstSyncOperation.resume=false;
+                if(!this.burstSyncOperation.ended)void this.burstSyncOperation.panel?.dispose();
+            }
             if (!this.session) return;
             if (this.dialog?.open) this.dialog.close();
             this.searchGeneration++;

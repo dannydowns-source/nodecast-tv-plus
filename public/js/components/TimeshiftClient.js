@@ -174,6 +174,17 @@ class TimeshiftClient {
         return this.handoffPromise;
     }
 
+    // Only called after the authenticated BurstSync admission reports that
+    // this managed DVR capture was stopped. Do not issue a second detach.
+    forgetReleasedCapture() {
+        if(this.closed||!this.capture||this.pendingAttaches.size||this.attachOutcomeUncertain||
+            this.nonStrictReleaseStarted||this.handoffPromise)return false;
+        this.closed=true;this.handoffRequested=true;++this.generation;
+        this.stopStatusPolling();this.capture=null;
+        this.handoffPromise=Promise.resolve(true);
+        return true;
+    }
+
     async close() {
         if (this.closed) return;
         this.closed = true;

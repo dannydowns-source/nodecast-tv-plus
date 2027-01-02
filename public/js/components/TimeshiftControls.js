@@ -76,7 +76,7 @@ class TimeshiftControls {
             const terminal = ['unavailable', 'failed', 'stopped', 'interrupted'].includes(status.state)
                 || (status.phase === 'error' && [401, 403, 404].includes(status.error?.status));
             if (terminal) {
-                if (this.ready) onFailure();
+                if (this.ready) { if(!this.player.burstSyncTransition)onFailure(); }
                 else finish(null);
             } else if (status.state === 'live') {
                 const measured = Number.isFinite(status.bufferDurationMs) && status.bufferDurationMs >= 0;
@@ -102,6 +102,14 @@ class TimeshiftControls {
         this.ready = true;
         this.render();
         return url;
+    }
+
+    acceptServerRelease(client) {
+        if(this.client!==client||!client?.forgetReleasedCapture?.())return false;
+        ++this.startGeneration;this.client=null;this.cancelWarmup?.();this.cancelWarmup=null;
+        this.ready=false;this.bufferPrepared=false;this.instantStartupSeconds=null;
+        this.status=null;this.dragging=false;this.handoff=Promise.resolve(true);
+        this.render();return true;
     }
 
     async stopForHandoff(invalidate = true) {
@@ -236,7 +244,7 @@ class TimeshiftControls {
             }
         }
         const quality = this.player.qualityChanging;
-        if (quality) toggle.disabled = true;
+        if (quality || this.player.burstSyncTransition) toggle.disabled = true;
         const range = this.range();
         seek.disabled = !range;
         this.paintAvailable(range, archive);
